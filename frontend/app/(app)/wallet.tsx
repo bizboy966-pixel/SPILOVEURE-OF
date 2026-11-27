@@ -205,7 +205,10 @@ export default function Wallet() {
         <Text style={styles.sub}>{t("wallet.subtitle")}</Text>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
+      <ScrollView
+        contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+        keyboardShouldPersistTaps="handled"
+      >
         <Card>
           <Text style={styles.step}>{t("wallet.step_country")}</Text>
           <TouchableOpacity style={styles.field} onPress={() => setShowCP(true)} testID="wallet-country-btn">
@@ -310,12 +313,14 @@ export default function Wallet() {
               <Text style={styles.hint}>
                 {t("wallet.address_warning")}
               </Text>
-              <View style={styles.cryptoUnavailable}>
-                <Ionicons name="information-circle-outline" size={17} color={theme.colors.warning} />
-                <Text style={styles.hint}>
-                  Le retrait crypto restera indisponible tant que sa disponibilité n’est pas confirmée.
-                </Text>
-              </View>
+              {cryptoAssets.length === 0 ? (
+                <View style={styles.cryptoUnavailable}>
+                  <Ionicons name="information-circle-outline" size={17} color={theme.colors.warning} />
+                  <Text style={styles.hint}>
+                    Aucun actif de retrait crypto n’est actuellement disponible pour ce compte.
+                  </Text>
+                </View>
+              ) : null}
             </>
           )}
         </Card>
