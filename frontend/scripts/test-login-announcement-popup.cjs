@@ -16,11 +16,30 @@ test("login announcement popup loads the existing active-announcements endpoint"
 
 test("each announcement is fully readable in a bounded, scrollable modal", () => {
   assert.match(popup, /<Modal\s+transparent/);
-  assert.match(popup, /minHeight: 380/);
-  assert.match(popup, /maxHeight: "84%"/);
+  assert.match(popup, /maxHeight: "100%"/);
+  assert.match(popup, /minHeight: 0/);
   assert.match(popup, /<ScrollView[\s\S]*?testID="login-announcement-message-scroll"/);
   assert.match(popup, /testID="login-announcement-message"[\s\S]*?\{announcement\.message\}/);
   assert.doesNotMatch(popup, /numberOfLines=\{[^}]+\}[\s\S]*?announcement\.message/);
+});
+
+test("announcement heading is centered and compact while the message can use available space", () => {
+  assert.match(popup, /headerCounter:\s*\{\s*width: 40/);
+  assert.match(popup, /headerIconSlot:\s*\{\s*width: 40/);
+  assert.match(popup, /headerLabel:\s*\{[^}]*textAlign: "center"/);
+  assert.match(popup, /heading:\s*\{[^}]*alignItems: "center"/);
+  assert.match(
+    popup,
+    /title:\s*\{[^}]*fontSize: 18,[\s\S]*?textAlign: "center"/,
+  );
+  assert.match(
+    popup,
+    /messageScroll:\s*\{[^}]*flexGrow: 1,[\s\S]*?minHeight: 0/,
+  );
+  assert.match(
+    popup,
+    /<View style=\{styles\.footer\}>[\s\S]*?testID="login-announcement-thanks"/,
+  );
 });
 
 test("Merci advances through the announcement queue and closes only after the last item", () => {

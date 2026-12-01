@@ -140,15 +140,23 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
           ) : announcement ? (
             <>
               <View style={styles.header}>
-                <View style={styles.headerIcon}>
-                  <Ionicons name="megaphone-outline" size={22} color={theme.colors.primary} />
+                <View style={styles.headerIconSlot}>
+                  <View style={styles.headerIcon}>
+                    <Ionicons
+                      name="megaphone-outline"
+                      size={22}
+                      color={theme.colors.primary}
+                    />
+                  </View>
                 </View>
                 <Text style={styles.headerLabel}>Annonce SPILOVEURE</Text>
-                {announcements.length > 1 ? (
-                  <Text style={styles.counter} testID="login-announcement-counter">
-                    {currentIndex + 1} / {announcements.length}
-                  </Text>
-                ) : null}
+                <View style={styles.headerCounter}>
+                  {announcements.length > 1 ? (
+                    <Text style={styles.counter} testID="login-announcement-counter">
+                      {currentIndex + 1} / {announcements.length}
+                    </Text>
+                  ) : null}
+                </View>
               </View>
 
               <View style={styles.heading}>
@@ -200,13 +208,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 18,
-    paddingVertical: 24,
+    paddingVertical: 16,
   },
   card: {
     width: "100%",
     maxWidth: 480,
-    minHeight: 380,
-    maxHeight: "84%",
+    maxHeight: "100%",
+    minHeight: 0,
+    flexDirection: "column",
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.xl,
     overflow: "hidden",
@@ -215,18 +224,27 @@ const styles = StyleSheet.create({
     ...theme.shadow.lifted,
   },
   header: {
-    minHeight: 62,
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
   },
+  headerCounter: {
+    width: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerIconSlot: {
+    width: 40,
+    alignItems: "center",
+  },
   headerIcon: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.primaryBg,
     alignItems: "center",
@@ -237,23 +255,25 @@ const styles = StyleSheet.create({
     color: theme.colors.textPrimary,
     fontSize: 14,
     fontWeight: "700",
+    textAlign: "center",
   },
   counter: {
     color: theme.colors.textSecondary,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
+    textAlign: "center",
   },
   heading: {
-    paddingHorizontal: 22,
-    paddingTop: 20,
-    paddingBottom: 8,
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 6,
   },
   priorityBadge: {
-    alignSelf: "flex-start",
     borderRadius: theme.radius.round,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginBottom: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    marginBottom: 5,
   },
   urgentBadge: { backgroundColor: theme.colors.dangerBg },
   importantBadge: { backgroundColor: theme.colors.warningBg },
@@ -264,18 +284,19 @@ const styles = StyleSheet.create({
   priorityText: { fontSize: 11, fontWeight: "700" },
   title: {
     color: theme.colors.textPrimary,
-    fontSize: 21,
-    lineHeight: 28,
+    fontSize: 18,
+    lineHeight: 24,
     fontWeight: "800",
     letterSpacing: theme.font.tightTitle,
+    textAlign: "center",
   },
   messageScroll: {
     flexGrow: 1,
     flexShrink: 1,
-    minHeight: 88,
+    minHeight: 0,
     maxHeight: 440,
     marginHorizontal: 22,
-    marginBottom: 14,
+    marginBottom: 10,
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surfaceMuted,
   },
@@ -289,8 +310,8 @@ const styles = StyleSheet.create({
   },
   footer: {
     paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 18,
+    paddingTop: 10,
+    paddingBottom: 12,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
   },
