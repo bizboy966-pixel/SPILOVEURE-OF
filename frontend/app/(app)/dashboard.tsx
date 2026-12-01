@@ -170,7 +170,7 @@ export default function Dashboard() {
           <View style={[styles.headerRow, isApkWebView && styles.apkHeaderRow]}>
             <View style={styles.brandRow}>
               <Image
-                source={require("@/assets/images/spiloveure-logo.png")}
+                source={require("@/assets/images/spiloveure-logo-ui.png")}
                 style={[styles.brandLogo, isApkWebView && styles.apkBrandLogo]} resizeMode="contain"
               />
               <View>

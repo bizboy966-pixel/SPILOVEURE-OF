@@ -13,7 +13,7 @@ import { countryDisplayName, matchesCountry } from "./countrySearch";
 type Country = { code: string; name: string; dial: string; flag: string };
 type IdentityState = { user: any; email_verified: boolean; chat_access_allowed: boolean; activated: boolean; password_created: boolean; chat_authenticated: boolean; main_authenticated: boolean };
 const ISOLATED_CHAT_PREVIEW = process.env.EXPO_PUBLIC_SPV_ISOLATED_PREVIEW === "1";
-const logo = require("@/assets/images/spiloveure-logo.png");
+const logo = require("@/assets/images/spiloveure-logo-ui.png");
 
 function Page({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   const entrance = useRef(new Animated.Value(0)).current;

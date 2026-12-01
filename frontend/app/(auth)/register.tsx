@@ -153,7 +153,7 @@ export default function Register() {
         <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
           <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
             <Image
-              source={require("@/assets/images/spiloveure-logo.png")}
+              source={require("@/assets/images/spiloveure-logo-ui.png")}
               style={styles.logo} resizeMode="contain"
             />
             <Text style={styles.h1}>{t("auth.register_welcome")}</Text>

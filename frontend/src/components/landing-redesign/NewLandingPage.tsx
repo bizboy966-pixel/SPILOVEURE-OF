@@ -112,7 +112,7 @@ export default function NewLandingPage({
             <View style={[styles.brand, compactHeader && styles.brandCompact]}>
               <View style={[styles.logoFrame, compactHeader && styles.logoFrameCompact]}>
                 <Image
-                  source={require("@/assets/images/spiloveure-logo.png")}
+                  source={require("@/assets/images/spiloveure-logo-ui.png")}
                   style={[styles.logo, compactHeader && styles.logoCompact]}
                   resizeMode="cover"
                   accessibilityLabel="SPILOVEURE"

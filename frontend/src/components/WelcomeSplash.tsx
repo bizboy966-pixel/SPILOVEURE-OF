@@ -98,7 +98,7 @@ export function WelcomeSplash() {
         style={styles.pill}
       >
         <Image
-          source={require("@/assets/images/spiloveure-logo.png")}
+          source={require("@/assets/images/spiloveure-logo-ui.png")}
           style={styles.avatar}
           resizeMode="contain"
         />

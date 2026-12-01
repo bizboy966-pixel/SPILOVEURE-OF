@@ -88,7 +88,7 @@ export function DashboardMockup({ t, compact }: { t: Translate; compact: boolean
       </View>
       <View style={styles.dashBrand}>
         <View style={styles.dashLogo}>
-          <Image source={require("@/assets/images/spiloveure-logo.png")} style={styles.dashLogoImage} resizeMode="cover" />
+          <Image source={require("@/assets/images/spiloveure-logo-ui.png")} style={styles.dashLogoImage} resizeMode="cover" />
         </View>
         <View style={styles.dashBrandText}>
           <Text style={styles.dashBrandName}>SPILOVEURE</Text>
@@ -195,7 +195,7 @@ export function ChatMockup({
     <DeviceFrame small={small} style={styles.chatDevice}>
       <View style={styles.chatHeader}>
         <View style={styles.chatAppMark}>
-          <Image source={require("@/assets/images/spiloveure-logo.png")} style={styles.chatMarkImage} resizeMode="cover" />
+          <Image source={require("@/assets/images/spiloveure-logo-ui.png")} style={styles.chatMarkImage} resizeMode="cover" />
         </View>
         <View style={styles.chatHeaderCopy}>
           <Text style={styles.chatTitle} numberOfLines={1}>{t("landingRedesign.chat.title")}</Text>

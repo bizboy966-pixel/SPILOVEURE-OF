@@ -85,7 +85,7 @@ const isEmojiOnlyMessage = (value: string) => {
   return !!text && !/[A-Za-z0-9]/.test(text) && /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(text);
 };
 const messageColors = { blue: "#dbeafe", green: chatVisual.sentBubble, gold: "#fff1cc" };
-const logo = require("../../assets/images/spiloveure-logo.png");
+const logo = require("../../assets/images/spiloveure-logo-ui.png");
 const emojiStorage = createMemoryAdapter();
 const emojiTranslation: Record<CategoryTypes, string> = {
   smileys_emotion: "Visages",

@@ -73,7 +73,7 @@ export default function LandingPage({ refCode = "", hideEntryActions = false }: 
         <View style={[styles.header, isDesktop && styles.headerDesktop]}>
           <View style={styles.brandRow}>
             <Image
-              source={require("@/assets/images/spiloveure-logo.png")}
+              source={require("@/assets/images/spiloveure-logo-ui.png")}
               style={styles.brandLogo}
               resizeMode="contain"
             />
@@ -278,7 +278,7 @@ export default function LandingPage({ refCode = "", hideEntryActions = false }: 
         <View style={styles.footer}>
           <View style={styles.brandRow}>
             <Image
-              source={require("@/assets/images/spiloveure-logo.png")}
+              source={require("@/assets/images/spiloveure-logo-ui.png")}
               style={styles.brandLogoSmall}
               resizeMode="contain"
             />
