@@ -6,7 +6,7 @@
     "preinstall": "sh -c 'case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
     "eas-build-pre-install": "node scripts/eas-test-lockfile.cjs",
     "web": "pnpm --filter @workspace/spiloveure-web run dev",
-    "test:migration": "node scripts/test-multi-artifact.cjs && node scripts/test-dev-gateway.cjs && node scripts/test-android-native-startup.cjs && node scripts/test-chat-native-startup.cjs && node frontend/scripts/test-chat-offline.cjs && node scripts/test-landing-feature-flag.cjs",
+    "test:migration": "node scripts/test-multi-artifact.cjs && node scripts/test-dev-gateway.cjs && node scripts/test-android-native-startup.cjs && node scripts/test-chat-native-startup.cjs && node frontend/scripts/test-chat-offline.cjs && node frontend/scripts/test-login-announcement-popup.cjs && node frontend/scripts/test-offline-public-api-cache.cjs && node frontend/scripts/test-offline-public-catalog-cache.cjs && node frontend/scripts/test-offline-site-cache.cjs && node scripts/test-landing-feature-flag.cjs",
     "test:migration-parity": "node scripts/test-multi-artifact.cjs --check-backup-parity",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "typecheck:libs": "tsc --build",

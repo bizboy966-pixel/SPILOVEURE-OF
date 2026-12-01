@@ -19,7 +19,7 @@ import { useRouter } from "expo-router";
 import { api, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { EmptySoon } from "@/src/components/EmptySoon";
-import { getPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
+import { getPublicCatalog, getStoredPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
 import { useAuth } from "@/src/auth";
 
 type Formation = {
@@ -49,24 +49,41 @@ export default function FormationsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const userId = user?.id;
-  const [items, setItems] = useState<Formation[]>(() => getPublicCatalog<Formation>(userId, "formations") || []);
+  const [catalog, setCatalog] = useState(() => ({
+    userId,
+    items: getPublicCatalog<Formation>(userId, "formations") || [],
+  }));
   const [loading, setLoading] = useState(() => !getPublicCatalog(userId, "formations"));
+  const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<string | null>(null); // expanded card
+  const items = catalog.userId === userId ? catalog.items : [];
 
   const load = useCallback(async () => {
+    let cached = getPublicCatalog<Formation>(userId, "formations");
+    if (!cached) cached = await getStoredPublicCatalog<Formation>(userId, "formations");
+    if (cached) {
+      setCatalog({ userId, items: cached });
+      setLoading(false);
+    }
     try {
       const r = await api.get<Formation[]>("/formations");
       const rows = Array.isArray(r) ? r : [];
       setPublicCatalog(userId, "formations", rows);
-      setItems(rows);
+      setCatalog({ userId, items: rows });
+      setLoadError(false);
     } catch {
-      if (!getPublicCatalog(userId, "formations")) setItems([]);
+      if (!cached) setLoadError(true);
     } finally {
       setLoading(false);
     }
   }, [userId]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    if (typeof window === "undefined") return;
+    window.addEventListener("online", load);
+    return () => window.removeEventListener("online", load);
+  }, [load]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -83,6 +100,14 @@ export default function FormationsScreen() {
 
       {loading ? (
         <ActivityIndicator color={theme.colors.primary} style={{ marginTop: 32 }} />
+      ) : loadError && items.length === 0 ? (
+        <View style={styles.offlineState}>
+          <Text style={styles.offlineTitle}>Connexion nécessaire</Text>
+          <Text style={styles.offlineText}>Ces formations n’ont pas encore été enregistrées sur cet appareil. Connectez-vous à Internet pour les charger.</Text>
+          <TouchableOpacity style={styles.retryButton} onPress={load}>
+            <Text style={styles.retryText}>Réessayer</Text>
+          </TouchableOpacity>
+        </View>
       ) : items.length === 0 ? (
         <EmptySoon icon="school" />
       ) : (
@@ -172,6 +197,11 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { color: "#fff", fontSize: 22, fontWeight: "800" },
   sub: { color: "#C7D9FF", marginTop: 2, fontSize: 12 },
+  offlineState: { alignItems: "center", padding: 28, gap: 8 },
+  offlineTitle: { color: theme.colors.textPrimary, fontSize: 16, fontWeight: "800" },
+  offlineText: { color: theme.colors.textSecondary, textAlign: "center", lineHeight: 20 },
+  retryButton: { marginTop: 8, backgroundColor: theme.colors.primary, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 9 },
+  retryText: { color: "#fff", fontWeight: "700" },
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: 20, marginBottom: 12, padding: 12,

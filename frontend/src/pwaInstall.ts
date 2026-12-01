@@ -41,6 +41,7 @@ export type InstallState = {
 // refresh / re-login / new device shows the correct "Déjà installée" state
 // and a published newer version re-arms the download button.
 const INSTALLED_VERSION_KEY = "spiloveure.installed.version";
+const OFFLINE_STATIC_CACHE = "spiloveure-offline-static-v2";
 
 export function getInstalledVersion(): string | null {
   if (typeof window === "undefined") return null;
@@ -176,6 +177,7 @@ async function discoverShellUrls(): Promise<string[]> {
   const urls = new Set<string>();
   urls.add(origin + "/");
   urls.add(origin + "/manifest.webmanifest");
+  urls.add(origin + "/offline-sw-core.js");
   urls.add(origin + "/favicon.ico");
   urls.add(origin + "/icon-192.png");
   urls.add(origin + "/icon-512.png");
@@ -206,6 +208,19 @@ async function discoverShellUrls(): Promise<string[]> {
   return Array.from(urls);
 }
 
+function isOfflineShellUrl(value: string): boolean {
+  try {
+    const url = new URL(value, window.location.origin);
+    return url.origin === window.location.origin && (
+      url.pathname === "/" ||
+      /^\/_expo\/static\/[a-zA-Z0-9/_.,@+-]+$/.test(url.pathname) ||
+      /^\/(offline-sw-core\.js|manifest(?:-support)?\.webmanifest|favicon\.ico|apple-touch-icon\.png|icon-(?:192|512)(?:-maskable)?\.png)$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 type ProgressCb = (p: { loaded: number; total: number; percent: number; url?: string }) => void;
 
 async function waitForController(timeoutMs = 2000): Promise<ServiceWorker | null> {
@@ -228,23 +243,42 @@ async function cacheViaServiceWorker(urls: string[], cacheName: string, onProgre
     return;
   }
   const requestId = Math.random().toString(36).slice(2);
-  await new Promise<void>((resolve, reject) => {
-    const handler = (ev: MessageEvent) => {
-      const data = ev.data || {};
-      if (data.requestId !== requestId) return;
-      if (data.type === "CACHE_PROGRESS") {
-        onProgress({ loaded: data.loaded, total: data.total, percent: data.percent, url: data.url });
-      } else if (data.type === "CACHE_DONE") {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
         navigator.serviceWorker.removeEventListener("message", handler);
-        resolve();
-      } else if (data.type === "CACHE_ERROR") {
-        navigator.serviceWorker.removeEventListener("message", handler);
-        reject(new Error(data.error || "SW cache error"));
+      };
+      const handler = (ev: MessageEvent) => {
+        const data = ev.data || {};
+        if (data.requestId !== requestId) return;
+        if (data.type === "CACHE_PROGRESS") {
+          onProgress({ loaded: data.loaded, total: data.total, percent: data.percent, url: data.url });
+        } else if (data.type === "CACHE_DONE") {
+          cleanup();
+          resolve();
+        } else if (data.type === "CACHE_ERROR") {
+          cleanup();
+          reject(new Error(data.error || "SW cache error"));
+        }
+      };
+      navigator.serviceWorker.addEventListener("message", handler);
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("Service worker did not respond to the cache request"));
+      }, 12_000);
+      try {
+        sw.postMessage({ type: "CACHE_URLS", urls, cacheName, requestId });
+      } catch (error) {
+        cleanup();
+        reject(error);
       }
-    };
-    navigator.serviceWorker.addEventListener("message", handler);
-    sw.postMessage({ type: "CACHE_URLS", urls, cacheName, requestId });
-  });
+    });
+  } catch {
+    // Older push workers may still control the page during an update.
+    await cacheFromPage(urls, cacheName, onProgress);
+  }
 }
 
 async function cacheFromPage(urls: string[], cacheName: string, onProgress: ProgressCb): Promise<void> {
@@ -287,9 +321,16 @@ async function cacheFromPage(urls: string[], cacheName: string, onProgress: Prog
           }
         }
         const blob = new Blob(chunks as any);
-        await cache.put(urls[i], new Response(blob, { headers: resp.headers }));
+        if (fileLoaded <= 8 * 1024 * 1024) {
+          await cache.put(urls[i], new Response(blob, { headers: resp.headers }));
+          await trimPageCache(cache);
+        }
       } else {
-        await cache.put(urls[i], resp.clone());
+        const size = parseInt(resp.headers.get("content-length") || "0", 10);
+        if (size > 0 && size <= 8 * 1024 * 1024) {
+          await cache.put(urls[i], resp.clone());
+          await trimPageCache(cache);
+        }
       }
       if (!useBytes) {
         loaded = i + 1;
@@ -301,10 +342,30 @@ async function cacheFromPage(urls: string[], cacheName: string, onProgress: Prog
   }
 }
 
+async function trimPageCache(cache: Cache): Promise<void> {
+  const keys = await cache.keys();
+  let bytes = 0;
+  const sizes: { key: Request; bytes: number }[] = [];
+  for (const key of keys) {
+    const response = await cache.match(key);
+    const size = parseInt(response?.headers.get("content-length") || "0", 10);
+    sizes.push({ key, bytes: size });
+    bytes += size;
+  }
+  while (sizes.length > 160 || bytes > 32 * 1024 * 1024) {
+    const oldest = sizes.shift();
+    if (!oldest) break;
+    bytes -= oldest.bytes;
+    await cache.delete(oldest.key);
+  }
+}
+
 export async function downloadApp(onProgress: ProgressCb, version?: string): Promise<void> {
-  const urls = await discoverShellUrls();
-  const name = `spiloveure-shell-${version || "latest"}`;
-  await cacheViaServiceWorker(urls, name, onProgress);
+  const urls = (await discoverShellUrls()).filter(isOfflineShellUrl);
+  // Use the same bounded shell cache as background/offline browsing. Keeping
+  // one cache avoids leaving a full asset copy behind for every app version.
+  void version;
+  await cacheViaServiceWorker(urls, OFFLINE_STATIC_CACHE, onProgress);
 }
 
 export async function installApp(): Promise<"installed" | "dismissed" | "ios-instructions" | "manual-instructions" | "unsupported"> {

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,15 +10,14 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { api } from "@/src/api";
+import * as Clipboard from "expo-clipboard";
 import { theme } from "@/src/theme";
-
-type Announcement = {
-  id: string;
-  title?: string;
-  message: string;
-  priority?: "normale" | "importante" | "urgente" | string;
-};
+import { splitAnnouncementMessage } from "@/src/components/announcementLinks";
+import {
+  getCachedAnnouncements,
+  preloadAnnouncements,
+  type Announcement,
+} from "@/src/announcements/cache";
 
 type Props = {
   userId: string;
@@ -27,13 +27,18 @@ type Props = {
 export function LoginAnnouncementPopup({ userId, onDone }: Props) {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
   const [completed, setCompleted] = useState(false);
+  const [linkFeedback, setLinkFeedback] = useState("");
   const doneRef = useRef(false);
   const requestRef = useRef(0);
+  const hasInteractedRef = useRef(false);
   const onDoneRef = useRef(onDone);
+  const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   onDoneRef.current = onDone;
+
+  useEffect(() => () => {
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
+  }, []);
 
   const finish = useCallback(() => {
     if (doneRef.current) return;
@@ -44,32 +49,46 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
 
   const loadAnnouncements = useCallback(async () => {
     const requestId = ++requestRef.current;
-    setLoading(true);
-    setError(false);
-    try {
-      const result = await api.get<Announcement[]>("/announcements");
-      if (requestRef.current !== requestId) return;
-      if (!Array.isArray(result)) {
-        throw new Error("La liste des annonces reçue est invalide.");
-      }
-      setAnnouncements(result);
+    const cachedRequest = getCachedAnnouncements(userId);
+    const freshRequest = preloadAnnouncements(userId);
+
+    const cached = await cachedRequest;
+    if (requestRef.current !== requestId) return;
+    if (cached && !hasInteractedRef.current) {
+      setAnnouncements(cached);
       setCurrentIndex(0);
+    }
+
+    try {
+      const result = await freshRequest;
+      if (requestRef.current !== requestId) return;
+      if (!hasInteractedRef.current) {
+        setAnnouncements(result);
+        setCurrentIndex(0);
+      }
       if (result.length === 0) finish();
     } catch {
-      if (requestRef.current === requestId) setError(true);
-    } finally {
-      if (requestRef.current === requestId) setLoading(false);
+      // Keep cached announcements if available. Without a cache, leave the page
+      // usable and retry when the browser reports that connectivity returned.
     }
-  }, [finish]);
+  }, [finish, userId]);
 
   useEffect(() => {
     void loadAnnouncements();
+    const onOnline = () => { void loadAnnouncements(); };
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.addEventListener("online", onOnline);
+    }
     return () => {
       requestRef.current += 1;
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.removeEventListener("online", onOnline);
+      }
     };
-  }, [userId, loadAnnouncements]);
+  }, [loadAnnouncements]);
 
   const acknowledge = () => {
+    hasInteractedRef.current = true;
     if (currentIndex + 1 < announcements.length) {
       setCurrentIndex((index) => index + 1);
       return;
@@ -77,8 +96,46 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
     finish();
   };
 
+  const showLinkFeedback = (message: string) => {
+    setLinkFeedback(message);
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
+    feedbackTimeoutRef.current = setTimeout(() => setLinkFeedback(""), 2500);
+  };
+
+  const openAnnouncementLink = (url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (
+        (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+        !parsed.hostname
+      ) {
+        showLinkFeedback("Lien invalide.");
+        return;
+      }
+
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      void Linking.openURL(parsed.href).catch(() => {
+        showLinkFeedback("Impossible d’ouvrir ce lien.");
+      });
+    } catch {
+      showLinkFeedback("Lien invalide.");
+    }
+  };
+
+  const copyAnnouncementLink = async (url: string) => {
+    try {
+      await Clipboard.setStringAsync(url);
+      showLinkFeedback("Lien copié dans le presse-papiers.");
+    } catch {
+      showLinkFeedback("Impossible de copier ce lien.");
+    }
+  };
+
   const announcement = announcements[currentIndex];
-  const visible = !completed;
+  const visible = !completed && announcements.length > 0;
   const priority = announcement?.priority || "normale";
   const priorityBadgeStyle =
     priority === "urgente" ? styles.urgentBadge :
@@ -103,41 +160,7 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
     >
       <View style={styles.backdrop} accessibilityViewIsModal>
         <View style={styles.card} testID="login-announcement-popup">
-          {loading ? (
-            <View style={styles.loadingState} testID="login-announcement-loading">
-              <ActivityIndicator size="large" color={theme.colors.primary} />
-              <Text style={styles.loadingText}>Chargement des annonces…</Text>
-            </View>
-          ) : error ? (
-            <View style={styles.errorState} testID="login-announcement-error">
-              <View style={styles.errorIcon}>
-                <Ionicons name="cloud-offline-outline" size={26} color={theme.colors.danger} />
-              </View>
-              <Text style={styles.title}>Annonce indisponible</Text>
-              <Text style={styles.errorText}>
-                Impossible de charger les annonces pour le moment. Réessayez ou continuez et elles seront vérifiées à votre prochaine connexion.
-              </Text>
-              <TouchableOpacity
-                style={styles.primaryButton}
-                onPress={loadAnnouncements}
-                activeOpacity={0.85}
-                testID="login-announcement-retry"
-                accessibilityRole="button"
-              >
-                <Ionicons name="refresh" size={18} color={theme.colors.textInverse} />
-                <Text style={styles.primaryButtonText}>Réessayer</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.continueButton}
-                onPress={finish}
-                activeOpacity={0.75}
-                testID="login-announcement-continue"
-                accessibilityRole="button"
-              >
-                <Text style={styles.continueButtonText}>Continuer</Text>
-              </TouchableOpacity>
-            </View>
-          ) : announcement ? (
+          {announcement ? (
             <>
               <View style={styles.header}>
                 <View style={styles.headerIconSlot}>
@@ -176,8 +199,36 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
                 testID="login-announcement-message-scroll"
               >
                 <Text style={styles.message} testID="login-announcement-message">
-                  {announcement.message}
+                  {splitAnnouncementMessage(announcement.message).map((part, index) =>
+                    part.type === "link" ? (
+                      <Text
+                        key={`announcement-link-${index}`}
+                        style={styles.messageLink}
+                        onPress={() => openAnnouncementLink(part.value)}
+                        onLongPress={() => void copyAnnouncementLink(part.value)}
+                        accessibilityRole="link"
+                        accessibilityLabel={part.value}
+                        accessibilityHint="Appuyez pour ouvrir ou maintenez pour copier"
+                        testID={`login-announcement-link-${index}`}
+                      >
+                        {part.value}
+                      </Text>
+                    ) : (
+                      <React.Fragment key={`announcement-text-${index}`}>
+                        {part.value}
+                      </React.Fragment>
+                    ),
+                  )}
                 </Text>
+                {linkFeedback ? (
+                  <Text
+                    style={styles.linkFeedback}
+                    accessibilityLiveRegion="polite"
+                    testID="login-announcement-link-feedback"
+                  >
+                    {linkFeedback}
+                  </Text>
+                ) : null}
               </ScrollView>
 
               <View style={styles.footer}>
@@ -308,6 +359,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 23,
   },
+  messageLink: {
+    color: theme.colors.primary,
+    fontWeight: "700",
+    textDecorationLine: "underline",
+  },
+  linkFeedback: {
+    color: theme.colors.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 10,
+  },
   footer: {
     paddingHorizontal: 20,
     paddingTop: 10,
@@ -330,48 +392,5 @@ const styles = StyleSheet.create({
     color: theme.colors.textInverse,
     fontSize: 16,
     fontWeight: "800",
-  },
-  loadingState: {
-    minHeight: 210,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 14,
-    padding: 24,
-  },
-  loadingText: {
-    color: theme.colors.textSecondary,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  errorState: {
-    alignItems: "center",
-    padding: 22,
-    gap: 12,
-  },
-  errorIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: theme.radius.round,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.colors.dangerBg,
-  },
-  errorText: {
-    color: theme.colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: "center",
-    marginBottom: 4,
-  },
-  continueButton: {
-    minHeight: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 18,
-  },
-  continueButtonText: {
-    color: theme.colors.textSecondary,
-    fontSize: 14,
-    fontWeight: "700",
   },
 });

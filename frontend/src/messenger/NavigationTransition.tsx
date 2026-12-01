@@ -12,7 +12,7 @@ type NavigationTransition = {
 const Context = createContext<NavigationTransition>({
   active: false, toChat: navigate => navigate(), toHome: navigate => navigate(),
 });
-const logo = require("../../assets/images/spiloveure-logo.png");
+const logo = require("../../assets/images/spiloveure-logo-ui.png");
 
 export function useNavigationTransition() {
   return useContext(Context);

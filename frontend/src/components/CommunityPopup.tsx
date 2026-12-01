@@ -121,7 +121,7 @@ export const CommunityPopup: React.FC<{ userId: string | null | undefined; onDon
           <LinearGradient colors={theme.colors.primaryGradient} style={styles.headerBand}>
             <View style={styles.logoCircle}>
               <Image
-                source={require("@/assets/images/spiloveure-logo.png")}
+                source={require("@/assets/images/spiloveure-logo-ui.png")}
                 style={{ width: 44, height: 44 }}
                 resizeMode="contain"
               />

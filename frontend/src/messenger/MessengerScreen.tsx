@@ -22,7 +22,7 @@ import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { chatVisual } from "./chatVisualTokens";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 
-const logo = require("../../assets/images/spiloveure-logo.png");
+const logo = require("../../assets/images/spiloveure-logo-ui.png");
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = "#8993a4";
 type Filter = "Tous" | "Messages privés" | "Groupes" | "Canaux";
 type Tab = "Échanges" | "Contacts" | "Actus" | "Profil";

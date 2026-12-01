@@ -235,7 +235,7 @@ export default function ForgotPassword() {
           <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
             <View style={styles.logoBox}>
               <Image
-                source={require("@/assets/images/spiloveure-logo.png")}
+                source={require("@/assets/images/spiloveure-logo-ui.png")}
                 style={styles.logo}
                 resizeMode="contain"
               />

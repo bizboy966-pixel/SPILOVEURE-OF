@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { storage } from "@/src/utils/storage";
 import { api, setAdminStepUpToken, setAuthToken, setUnauthorizedHandler } from "@/src/api";
+import { clearOfflineCatalogOwner, rememberOfflineCatalogOwner } from "@/src/media/publicCatalogCache";
 
 export type User = {
   id: string;
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // this value and redirects to /pay when it looks pending.
       const me = await api.get<User>(`/auth/me?_t=${Date.now()}`);
       setUser(me);
+      rememberOfflineCatalogOwner(me.id);
     } catch (e: any) {
       // v27aa (2026-03-04) — CRITICAL fix : previous version wiped the
       // user + token on ANY error, which meant a single aborted fetch
@@ -71,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setAuthToken(null);
         await storage.secureRemove("auth_token");
+        await clearOfflineCatalogOwner();
       } else if (isAbort) {
         // silent — component unmount / navigation cancelled our request
       } else {
@@ -105,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthToken(null);
       // fire-and-forget — no need to block on storage flush
       storage.secureRemove("auth_token").catch(() => {});
+      clearOfflineCatalogOwner().catch(() => {});
       if (typeof window !== "undefined") {
         const pathname = window.location.pathname;
         const isRecoveryRoute = /\/(account-access|verify-email|messenger)(\/|$)/.test(pathname);
@@ -131,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(r.access_token); // sync update BEFORE any subsequent request
     await storage.secureSet("auth_token", r.access_token);
     setUser(r.user);
+    rememberOfflineCatalogOwner(r.user.id);
   };
 
   const signUp = async (payload: any) => {
@@ -143,12 +148,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(r.access_token);
     await storage.secureSet("auth_token", r.access_token);
     setUser(r.user);
+    rememberOfflineCatalogOwner(r.user.id);
   };
 
   const signOut = async () => {
     setAdminStepUpToken(null);
     setAuthToken(null);
     await storage.secureRemove("auth_token");
+    await clearOfflineCatalogOwner();
     setUser(null);
   };
 
@@ -157,6 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(accessToken);
     await storage.secureSet("auth_token", accessToken);
     setUser(nextUser);
+    rememberOfflineCatalogOwner(nextUser.id);
   }, []);
 
   return (

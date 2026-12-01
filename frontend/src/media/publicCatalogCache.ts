@@ -1,5 +1,7 @@
 import { Image as CachedImage } from "expo-image";
+import { Platform } from "react-native";
 import { resolveMediaUrl } from "@/src/api";
+import { storage } from "@/src/utils/storage";
 
 export type PublicCatalogName = "ebooks" | "formations" | "marketplace";
 
@@ -11,6 +13,104 @@ type CatalogRow = {
 const catalogs = new Map<string, unknown[]>();
 const prefetching = new Set<string>();
 const MAX_CACHED_CATALOGS = 3;
+const PERSISTED_CATALOGS_KEY = "spiloveure.offline.public-catalogs.v1";
+const OFFLINE_CATALOG_OWNER_KEY = "spiloveure.offline.public-catalog-owner.v1";
+const MAX_PERSISTED_CATALOGS = 6;
+const MAX_CATALOG_BYTES = 350_000;
+const CATALOG_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+type PersistedCatalog = { version: 1; savedAt: number; rows: unknown[] };
+
+const PUBLIC_FIELDS: Record<"ebooks" | "formations", string[]> = {
+  formations: ["id", "title", "description", "image_url", "video_url", "pdf_url", "audio_url", "category"],
+  ebooks: ["id", "title", "description", "image_url", "pdf_url"],
+};
+
+function persistedKey(userId: string, name: "ebooks" | "formations") {
+  return `spiloveure.offline.catalog.${encodeURIComponent(userId)}.${name}.v1`;
+}
+
+export function rememberOfflineCatalogOwner(userId: string | undefined): void {
+  if (Platform.OS === "web" && userId && userId.length <= 160) {
+    void storage.setItem(OFFLINE_CATALOG_OWNER_KEY, userId);
+  }
+}
+
+export async function getOfflineCatalogOwner(): Promise<string | null> {
+  if (Platform.OS !== "web") return null;
+  try {
+    const owner = await storage.getItem(OFFLINE_CATALOG_OWNER_KEY, "");
+    return typeof owner === "string" && owner.length > 0 && owner.length <= 160 ? owner : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearOfflineCatalogOwner(): Promise<void> {
+  if (Platform.OS === "web") await storage.removeItem(OFFLINE_CATALOG_OWNER_KEY);
+}
+
+function sanitizeRows(rows: unknown[], name: "ebooks" | "formations") {
+  const allowed = PUBLIC_FIELDS[name];
+  return rows.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
+    const source = candidate as Record<string, unknown>;
+    if (typeof source.id !== "string" || typeof source.title !== "string") return [];
+    const row: Record<string, string> = {};
+    for (const field of allowed) {
+      const value = source[field];
+      if (typeof value === "string") row[field] = value;
+    }
+    return [row];
+  });
+}
+
+function parseCatalog(raw: string | null): PersistedCatalog | null {
+  if (!raw || raw.length > MAX_CATALOG_BYTES) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (value?.version !== 1 || !Array.isArray(value.rows) ||
+        typeof value.savedAt !== "number" || Date.now() - value.savedAt > CATALOG_TTL_MS) return null;
+    return value as PersistedCatalog;
+  } catch {
+    return null;
+  }
+}
+
+async function touchPersistedCatalog(key: string) {
+  if (Platform.OS !== "web") return;
+  try {
+    const current = await storage.getItem(PERSISTED_CATALOGS_KEY, "[]");
+    const keys = JSON.parse(String(current || "[]"));
+    const next = [key, ...(Array.isArray(keys) ? keys.filter((item) => item !== key) : [])]
+      .slice(0, MAX_PERSISTED_CATALOGS);
+    await storage.setItem(PERSISTED_CATALOGS_KEY, JSON.stringify(next));
+    for (const staleKey of Array.isArray(keys) ? keys.slice(MAX_PERSISTED_CATALOGS - 1) : []) {
+      if (typeof staleKey === "string" && !next.includes(staleKey)) await storage.removeItem(staleKey);
+    }
+  } catch { /* A storage quota issue must not block the online catalog. */ }
+}
+
+export async function getStoredPublicCatalog<T>(
+  userId: string | undefined,
+  name: "ebooks" | "formations",
+): Promise<T[] | null> {
+  if (Platform.OS !== "web" || !userId || userId.length > 160) return null;
+  const key = persistedKey(userId, name);
+  try {
+    const raw = await storage.getItem(key, "");
+    const record = parseCatalog(typeof raw === "string" ? raw : null);
+    if (!record) return null;
+    await touchPersistedCatalog(key);
+    const rows = sanitizeRows(record.rows, name) as T[];
+    const memoryKey = catalogKey(userId, name);
+    catalogs.delete(memoryKey);
+    catalogs.set(memoryKey, rows);
+    return rows;
+  } catch {
+    return null;
+  }
+}
 
 function catalogKey(userId: string | undefined, name: PublicCatalogName) {
   return `${userId || "anonymous"}:${name}`;
@@ -50,6 +150,15 @@ export function setPublicCatalog<T extends CatalogRow>(
     const oldestKey = catalogs.keys().next().value;
     if (!oldestKey) break;
     catalogs.delete(oldestKey);
+  }
+
+  if ((name === "ebooks" || name === "formations") && Platform.OS === "web" && userId && userId.length <= 160) {
+    const safeRows = sanitizeRows(rows, name);
+    const serialized = JSON.stringify({ version: 1, savedAt: Date.now(), rows: safeRows } satisfies PersistedCatalog);
+    if (serialized.length <= MAX_CATALOG_BYTES) {
+      const key = persistedKey(userId, name);
+      void storage.setItem(key, serialized).then(() => touchPersistedCatalog(key));
+    }
   }
 
   const imageUrls = name === "marketplace"

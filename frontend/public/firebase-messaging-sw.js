@@ -18,6 +18,10 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+// This worker owns the root scope when Web Push is enabled. Share the same
+// allowlisted offline shell without caching API, Chat, or account responses.
+importScripts("/offline-sw-core.js");
+
 // Background messages: browser tab closed / not focused.
 messaging.onBackgroundMessage(async (payload) => {
   const n = payload.notification || {};

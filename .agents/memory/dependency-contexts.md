@@ -19,11 +19,11 @@ plus ancienne que celle exigée par un outil de lint transitif.
 **How to apply:** Vérifier la version Node dans les journaux du build EAS et
 respecter les moteurs exigés par le lockfile, sans désactiver leurs contrôles.
 
-L’utilisateur confirme mettre à jour le site sur le VPS Hostinger manuellement avec des commandes. Séparer explicitement l’envoi du code sur GitHub du déploiement sur le VPS.
+L’utilisateur confirme mettre à jour le site sur le VPS Hostinger manuellement avec des commandes. Séparer explicitement l’envoi du code sur GitHub du déploiement sur le VPS. La branche que Hostinger a montrée pour ses pulls est `origin/main`; un push sur une branche de travail ne suffit donc pas pour que le VPS voie les changements.
 
-**Why:** L’utilisateur veut préparer Android sans perturber son site en service et demande à être prévenu avant une action pouvant affecter Hostinger.
+**Why:** L’utilisateur veut préparer Android sans perturber son site en service et demande à être prévenu avant une action pouvant affecter Hostinger. Un push antérieur avait bien atteint GitHub, mais seulement une branche qui n’était pas celle lue par Hostinger.
 
-**How to apply:** Un push GitHub n’est pas une autorisation de déployer sur Hostinger. Ne pas exécuter les commandes de mise à jour du VPS sans demande explicite ; revérifier les déclenchements si une automatisation est ajoutée ultérieurement.
+**How to apply:** Vérifier la branche distante réellement utilisée avant de demander un redémarrage; préserver les changements déjà sur `main` lors d’une fusion et ne jamais forcer son écrasement. Un push GitHub n’est pas une autorisation de déployer sur Hostinger : ne pas exécuter les commandes de mise à jour du VPS sans demande explicite.
 
 Pour les vérifications navigateur locales, préférer le Chromium déjà disponible dans le `PATH` au navigateur téléchargé automatiquement par Playwright.
 

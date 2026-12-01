@@ -59,7 +59,7 @@ export default function ProtectedMessageMedia({
     };
   }, [url, isVideo, compact]);
 
-  if (error) return <View style={[styles.failed, { width, height, maxWidth: "100%" }]}><Image source={require("../../assets/images/spiloveure-logo.png")} style={styles.failedLogo} /></View>;
+  if (error) return <View style={[styles.failed, { width, height, maxWidth: "100%" }]}><Image source={require("../../assets/images/spiloveure-logo-ui.png")} style={styles.failedLogo} /></View>;
   if (!url && !requested) return <TouchableOpacity onPress={() => setRequested(true)} onLongPress={event => { event.stopPropagation?.(); onLongPress?.(event); }} delayLongPress={420} accessibilityRole="button" accessibilityLabel={isSticker ? "Charger le sticker" : `Charger le média ${file.name}`} style={[styles.loading, { width, height, maxWidth: "100%" }]} testID={`${isSticker ? "messenger-sticker" : "messenger-media"}-load-${file.id}`}>
     <Ionicons name={isSticker ? "happy-outline" : "download-outline"} size={25} color={chatVisual.brand} /><Text style={styles.loadText}>{isSticker ? "Charger le sticker" : "Charger le média"}</Text>
   </TouchableOpacity>;
