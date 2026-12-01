@@ -64,7 +64,8 @@ export function FeaturesProvider({ children }: { children: React.ReactNode }) {
       // Merge over defaults to avoid undefined feature checks while loading.
       // Deposit/send defaults match the backend seed; server-side guards remain
       // authoritative for every wallet operation.
-      setFeatures({ ...DEFAULT, ...(r?.features || {}) });
+      const next = { ...DEFAULT, ...(r?.features || {}) };
+      setFeatures(next);
     } catch {
       // On error keep last-known state — do not "open the gates".
     } finally {
@@ -73,9 +74,18 @@ export function FeaturesProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refresh();
+    let mounted = true;
+    (async () => {
+      if (mounted) await refresh();
+    })();
     const id = setInterval(refresh, 60_000);
-    return () => clearInterval(id);
+    const onOnline = () => { refresh(); };
+    if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+    return () => {
+      mounted = false;
+      clearInterval(id);
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+    };
   }, [refresh]);
 
   const value = useMemo(() => ({ features, loading, refresh }), [features, loading, refresh]);

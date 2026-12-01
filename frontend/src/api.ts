@@ -85,6 +85,26 @@ const AUTH_ERROR_STRINGS = new Set([
   "Utilisateur introuvable.",
 ]);
 
+const OFFLINE_PUBLIC_ENDPOINTS: Record<string, string> = {
+  "/config": "spiloveure.offline.api.config.v1",
+  "/features": "spiloveure.offline.api.features.v1",
+};
+const MAX_PUBLIC_RESPONSE_CHARS = 250_000;
+const PUBLIC_RESPONSE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+async function readOfflinePublicResponse(key: string): Promise<unknown | null> {
+  try {
+    const raw = await storage.getItem(key, "");
+    if (typeof raw !== "string" || raw.length > MAX_PUBLIC_RESPONSE_CHARS) return null;
+    const record = JSON.parse(raw);
+    if (record?.version !== 1 || typeof record.savedAt !== "number" ||
+        Date.now() - record.savedAt > PUBLIC_RESPONSE_TTL_MS || !("data" in record)) return null;
+    return record.data;
+  } catch {
+    return null;
+  }
+}
+
 async function request<T = any>(
   path: string,
   opts: RequestInit & { auth?: boolean; pwdConfirm?: string } = {}
@@ -95,6 +115,12 @@ async function request<T = any>(
   const isChat = path.startsWith("/messenger/");
   const isIdentity = path.startsWith("/identity/");
   const { auth = !isChat, pwdConfirm, headers, ...rest } = opts;
+  const offlinePublicKey = Platform.OS === "web" &&
+    (rest.method || "GET").toUpperCase() === "GET" &&
+    !auth &&
+    rest.credentials !== "include"
+      ? OFFLINE_PUBLIC_ENDPOINTS[path.split("?")[0]]
+      : undefined;
   const h: Record<string, string> = {
     "Content-Type": "application/json",
     ...(headers as any),
@@ -118,17 +144,24 @@ async function request<T = any>(
   const adminStepUpToken = isAdminRequest(path) ? getAdminStepUpToken() : null;
   if (adminStepUpToken) h["X-Admin-Step-Up"] = adminStepUpToken;
   if (pwdConfirm) h["X-Password-Confirm"] = pwdConfirm;
-  const res = await fetch(`${BASE}/api${path}`, {
-    ...rest,
-    credentials: isChat || rest.credentials ? "include" : undefined,
-    headers: h,
-    // Never let the browser or any intermediate CDN serve a cached
-    // response for authenticated calls — /auth/me, /payments/*/status
-    // and everything downstream MUST reflect the fresh DB state right
-    // after an activation, otherwise the layout guard reads a stale
-    // `max_level=0` and bounces the user to /pay (2026-09-07 bug).
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      ...rest,
+      credentials: isChat || rest.credentials ? "include" : undefined,
+      headers: h,
+      // Never let the browser or an intermediate CDN serve a cached
+      // response for authenticated calls; only the explicit public allowlist
+      // below has an application-managed offline fallback.
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (offlinePublicKey) {
+      const cached = await readOfflinePublicResponse(offlinePublicKey);
+      if (cached !== null) return cached as T;
+    }
+    throw error;
+  }
   const text = await res.text();
   let data: any = null;
   try {
@@ -186,6 +219,12 @@ async function request<T = any>(
     }
     const err: ApiError = { detail: message, status: res.status };
     throw err;
+  }
+  if (offlinePublicKey) {
+    const serialized = JSON.stringify({ version: 1, savedAt: Date.now(), data });
+    if (serialized.length <= MAX_PUBLIC_RESPONSE_CHARS) {
+      await storage.setItem(offlinePublicKey, serialized);
+    }
   }
   return data as T;
 }

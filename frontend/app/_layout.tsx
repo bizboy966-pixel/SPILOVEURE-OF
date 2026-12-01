@@ -15,6 +15,8 @@ import { GlobalFonts } from "@/src/components/GlobalFonts";
 import { ChatProvider } from "@/src/chat/ChatContext";
 import ChatPushBootstrap from "@/src/components/ChatPushBootstrap";
 import AndroidApkUpdateManager from "@/src/components/AndroidApkUpdateManager";
+import { OfflineStatus } from "@/src/components/OfflineStatus";
+import { OfflinePublicContentSync } from "@/src/components/OfflinePublicContentSync";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 
 SplashScreen.preventAutoHideAsync();
@@ -103,7 +105,12 @@ export default function RootLayout() {
         // Both workers use root scope: never replace an active push subscription
         // with the installability-only worker on the next page load.
         const worker = existing?.active || existing?.waiting || existing?.installing;
-        if (worker?.scriptURL.includes("/firebase-messaging-sw.js")) return existing;
+        if (worker?.scriptURL.includes("/firebase-messaging-sw.js")) {
+          // Refresh the push worker in place; it now also carries the shared
+          // offline shell, so do not replace it with a second root-scope worker.
+          existing?.update().catch(() => {});
+          return existing;
+        }
         return navigator.serviceWorker.register("/sw.js", { scope: "/" });
       }).catch(() => {
         /* installabilité facultative — ne jamais bloquer l'app */
@@ -129,6 +136,7 @@ export default function RootLayout() {
       <GlobalFonts />
       <I18nProvider>
         <AuthProvider>
+          <OfflinePublicContentSync />
           <ChatProvider>
           <FeaturesProvider>
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#F8FAFC" } }}>
@@ -136,6 +144,7 @@ export default function RootLayout() {
             </Stack>
             <AnimatedSplash />
             <WelcomeSplash />
+            <OfflineStatus />
             {process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1" && <ChatPushBootstrap />}
             <AndroidApkUpdateManager />
           </FeaturesProvider>
