@@ -56,6 +56,13 @@ function harness(platform) {
         typingByConversation: {}, readReceipts: {},
       }),
     },
+    "./offlineCache": {
+      addPendingRead: async () => {},
+      getCachedConversations: async () => null,
+      getPendingReads: async () => [],
+      removePendingRead: async () => {},
+      saveCachedConversations: async () => {},
+    },
     "./NavigationTransition": { useNavigationTransition: () => ({ active: false }) },
     "./notificationRuntime": { setActiveNotificationConversation: noop },
     "@/src/chat/chatLaunchState": { wasChatExplicitlyLoggedOut: async () => false },
