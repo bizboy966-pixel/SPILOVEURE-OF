@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Linking,
   Platform,
   RefreshControl,
@@ -14,11 +13,14 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 
 import { api, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { EmptySoon } from "@/src/components/EmptySoon";
+import { getPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
+import { useAuth } from "@/src/auth";
 
 type Formation = {
   id: string;
@@ -45,21 +47,25 @@ async function openUrl(url: string) {
 
 export default function FormationsScreen() {
   const router = useRouter();
-  const [items, setItems] = useState<Formation[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [items, setItems] = useState<Formation[]>(() => getPublicCatalog<Formation>(userId, "formations") || []);
+  const [loading, setLoading] = useState(() => !getPublicCatalog(userId, "formations"));
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<string | null>(null); // expanded card
 
   const load = useCallback(async () => {
     try {
       const r = await api.get<Formation[]>("/formations");
-      setItems(Array.isArray(r) ? r : []);
+      const rows = Array.isArray(r) ? r : [];
+      setPublicCatalog(userId, "formations", rows);
+      setItems(rows);
     } catch {
-      setItems([]);
+      if (!getPublicCatalog(userId, "formations")) setItems([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -98,7 +104,14 @@ export default function FormationsScreen() {
             <View style={styles.card} testID={`formation-card-${item.id}`}>
               <View style={styles.cardTop}>
                 {item.image_url ? (
-                  <Image source={{ uri: resolveMediaUrl(item.image_url) }} style={styles.cover} resizeMode="cover" />
+                  <Image
+                    source={{ uri: resolveMediaUrl(item.image_url) }}
+                    style={styles.cover}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    transition={120}
+                    recyclingKey={item.id}
+                  />
                 ) : (
                   <View style={[styles.cover, styles.coverPlaceholder]}>
                     <Ionicons name="school" size={28} color={theme.colors.primary} />

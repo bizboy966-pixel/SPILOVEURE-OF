@@ -9,13 +9,19 @@ from fastapi.responses import FileResponse, Response
 
 from apk_validation import APK_CONTENT_TYPE, apk_download_headers
 
+PUBLIC_MEDIA_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
 
 def serve_uploaded_file(filename: str, uploads_dir: Path, storage) -> Response:
     """Serve from object storage, the persistent volume, then legacy local disk."""
     if not filename or Path(filename).name != filename or filename in {".", ".."}:
         raise HTTPException(status_code=404, detail="Fichier introuvable.")
     is_apk = filename.lower().endswith(".apk")
-    headers = apk_download_headers(filename) if is_apk else {}
+    # Uploads are written with collision-resistant names and are never
+    # overwritten; clients can safely keep public media in memory/disk caches.
+    headers = apk_download_headers(filename) if is_apk else {
+        "Cache-Control": PUBLIC_MEDIA_CACHE_CONTROL,
+    }
 
     if storage.is_enabled():
         try:

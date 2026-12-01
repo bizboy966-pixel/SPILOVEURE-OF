@@ -68,6 +68,9 @@ def _moneyfusion_rows(db, *, status="dispatched", token="mf-token", withdrawal_s
 def test_moneyfusion_poll_reconciles_success_once_without_submission(monkeypatch):
     db = _db()
     _moneyfusion_rows(db)
+    run(db.wallet_sends.insert_one({
+        "id": "wd-mf", "user_id": "member", "status": "pending",
+    }))
     calls = []
 
     async def verified(token, private_key):
@@ -85,13 +88,108 @@ def test_moneyfusion_poll_reconciles_success_once_without_submission(monkeypatch
     second = run(moneyfusion.reconcile_all_dispatched(db, max_docs=5))
 
     withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+    wallet_send = run(db.wallet_sends.find_one({"id": "wd-mf"}))
     user = run(db.users.find_one({"id": "member"}))
     assert first["updated"] == 1
     assert second["scanned"] == 0
     assert withdrawal["status"] == "completed"
+    assert wallet_send["status"] == "pending"
     assert user["total_withdrawn"] == 3000
     assert len(calls) == 1
     assert run(db.notifications.count_documents({"user_id": "member"})) == 1
+
+
+def test_moneyfusion_poll_normalizes_method_and_accepts_success_alias(monkeypatch):
+    db = _db()
+    _moneyfusion_rows(db)
+
+    async def verified(token, private_key):
+        return {"statut": True, "data": {
+            "tokenPay": token, "Montant": 2650, "phone": "90123456",
+            "withdraw_mode": "T-Money TG", "statut": "succeeded",
+        }}
+
+    monkeypatch.setattr(moneyfusion, "load_credentials",
+                        AsyncMock(return_value={"payout_private_key": "test-only"}))
+    monkeypatch.setattr(moneyfusion, "_verify_payout", verified)
+
+    result = run(moneyfusion.reconcile_all_dispatched(db, max_docs=5))
+    withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+
+    assert result["updated"] == 1
+    assert withdrawal["status"] == "completed"
+    assert withdrawal["gateway_status"] == "success"
+
+
+def test_moneyfusion_verified_mismatch_is_visible_on_admin_withdrawal(monkeypatch):
+    db = _db()
+    _moneyfusion_rows(db)
+
+    async def verified(token, private_key):
+        return {"statut": True, "data": {
+            "tokenPay": token, "Montant": 1, "phone": "90123456",
+            "withdraw_mode": "tmoney-tg", "statut": "paid",
+        }}
+
+    monkeypatch.setattr(moneyfusion, "load_credentials",
+                        AsyncMock(return_value={"payout_private_key": "test-only"}))
+    monkeypatch.setattr(moneyfusion, "_verify_payout", verified)
+
+    with pytest.raises(moneyfusion.HTTPException) as error:
+        run(moneyfusion.reconcile_withdrawal(db, "wd-mf"))
+    withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+    payout = run(db.moneyfusion_payouts.find_one({"wd_id": "wd-mf"}))
+
+    assert error.value.status_code == 400
+    assert withdrawal["status"] == "processing"
+    assert withdrawal["gateway_status"] == "paid"
+    assert withdrawal["gateway_error_code"] == "moneyfusion_verified_details_mismatch"
+    assert "ne correspond pas" in withdrawal["gateway_error"]
+    assert payout["last_reconcile_error"] == "verified_details_mismatch"
+
+
+def test_moneyfusion_nonterminal_provider_status_is_reflected_on_withdrawal(monkeypatch):
+    db = _db()
+    _moneyfusion_rows(db)
+
+    async def verified(token, private_key):
+        return {"statut": True, "data": {
+            "tokenPay": token, "Montant": 2650, "phone": "90123456",
+            "withdraw_mode": "tmoney-tg", "statut": "processing",
+        }}
+
+    monkeypatch.setattr(moneyfusion, "load_credentials",
+                        AsyncMock(return_value={"payout_private_key": "test-only"}))
+    monkeypatch.setattr(moneyfusion, "_verify_payout", verified)
+
+    result = run(moneyfusion.reconcile_withdrawal(db, "wd-mf"))
+    withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+
+    assert result["status"] == "pending"
+    assert withdrawal["status"] == "processing"
+    assert withdrawal["gateway_status"] == "processing"
+
+
+def test_moneyfusion_repairs_stale_withdrawal_from_verified_terminal_payout(monkeypatch):
+    db = _db()
+    _moneyfusion_rows(db, status="completed")
+    run(db.moneyfusion_payouts.update_one(
+        {"wd_id": "wd-mf"},
+        {"$set": {"verified_status": "paid"}},
+    ))
+    verify = AsyncMock()
+    monkeypatch.setattr(moneyfusion, "_verify_payout", verify)
+
+    first = run(moneyfusion.reconcile_all_dispatched(db, max_docs=5))
+    second = run(moneyfusion.reconcile_all_dispatched(db, max_docs=5))
+    withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+    user = run(db.users.find_one({"id": "member"}))
+
+    assert first["updated"] == 1
+    assert second["scanned"] == 0
+    assert withdrawal["status"] == "completed"
+    assert user["total_withdrawn"] == 3000
+    verify.assert_not_awaited()
 
 
 def test_moneyfusion_settlement_supports_non_truthy_wallet_collection():

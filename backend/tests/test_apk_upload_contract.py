@@ -148,6 +148,7 @@ def test_download_route_serves_apk_bytes_with_android_headers(tmp_path, use_obje
     assert response.headers["content-type"].split(";")[0] == APK_CONTENT_TYPE
     assert response.headers["content-disposition"] == 'attachment; filename="release.apk"'
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert "cache-control" not in response.headers
 
 
 def test_official_apk_download_uses_the_vps_persistent_volume(monkeypatch, tmp_path):
