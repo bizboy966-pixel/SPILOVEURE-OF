@@ -7,6 +7,10 @@ import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhe
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import type { Attachment, ContactState, Conversation, Message, Person, ReadReceipts } from "./types";
+import {
+  cacheableMessage, getCachedMessages, getQueuedMessages, removeQueuedMessage,
+  saveCachedMessages, saveQueuedMessage, type QueuedMessage,
+} from "./offlineCache";
 import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
 import MediaComposer from "./MediaComposer";
@@ -241,6 +245,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const [failedMessages, setFailedMessages] = useState<Record<string, string>>({});
+  const [queuedIds, setQueuedIds] = useState<string[]>([]);
   const [sharingContact, setSharingContact] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [silent, setSilent] = useState(false);
@@ -299,6 +304,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const composerInput = useRef<TextInput>(null);
   const focusPendingMessage = useRef<string | null>(null);
   const focusedMessageRequest = useRef("");
+  const syncingQueue = useRef(false);
+  const syncQueueRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     if (focusComposer) requestAnimationFrame(() => composerInput.current?.focus());
   }, [focusComposer, conversation.id]);
@@ -333,21 +340,107 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }
   };
 
+  const syncQueuedMessages = async () => {
+    if (syncingQueue.current || !userId || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    syncingQueue.current = true;
+    try {
+      const pending = await getQueuedMessages(userId, conversation.id);
+      for (const item of pending) {
+        if (!item.retryable) continue;
+        try {
+          const sent = await messengerApi.send(conversation.id, item.payload);
+          await removeQueuedMessage(userId, item.payload.client_id);
+          setMessages(previous => mergeMessages(previous, [sent]));
+          setQueuedIds(previous => previous.filter(id => id !== item.payload.client_id));
+          setFailedIds(previous => previous.filter(id => id !== item.payload.client_id));
+          clearFailedMessage(item.payload.client_id);
+          delete retries.current[item.payload.client_id];
+          onChanged();
+        } catch (error: any) {
+          const status = Number(error?.status);
+          const retryable = !status || status === 408 || status === 429 || status >= 500;
+          await saveQueuedMessage(userId, { ...item, retryable, error: messengerErrorMessage(error, "L’envoi du message a échoué.") });
+          setFailedIds(previous => previous.includes(item.payload.client_id) ? previous : [...previous, item.payload.client_id]);
+          setFailedMessages(previous => ({ ...previous, [item.payload.client_id]: messengerErrorMessage(error, "L’envoi du message a échoué.") }));
+          if (!retryable) continue;
+          break;
+        }
+      }
+      const remaining = await getQueuedMessages(userId, conversation.id);
+      const pendingIds = new Set(remaining.map(item => item.payload.client_id));
+      setQueuedIds(previous => [...new Set([...previous.filter(id => pendingIds.has(id)), ...pendingIds])]);
+      setMessages(previous => {
+        const withPending = remaining.map(item => item.message);
+        const merged = mergeMessages(previous, withPending);
+        void saveCachedMessages(userId, conversation.id, merged);
+        return merged;
+      });
+    } finally {
+      syncingQueue.current = false;
+    }
+  };
+  syncQueueRef.current = syncQueuedMessages;
+
   const loadMessages = async (q?: string, mode: "replace" | "merge" = "replace") => {
-    setLoading(true);
+    let hasCachedHistory = messages.length > 0;
+    if (!q && mode === "replace") {
+      try {
+        const [cached, queued] = await Promise.all([
+          getCachedMessages(userId, conversation.id),
+          getQueuedMessages(userId, conversation.id),
+        ]);
+        if (cached?.length || queued.length) {
+          const pending = queued.map(item => item.message);
+          setMessages(previous => mergeMessages(cached || [], [...pending, ...previous.filter(message => message.id.startsWith("pending:"))]));
+          setQueuedIds(queued.map(item => item.payload.client_id));
+          const failed = queued.filter(item => item.error);
+          setFailedIds(failed.map(item => item.payload.client_id));
+          setFailedMessages(Object.fromEntries(failed.map(item => [item.payload.client_id, item.error || ""])));
+          hasCachedHistory = true;
+        }
+      } catch {
+        // Fall back to the network without clearing the in-memory history.
+      }
+    }
+    if (!hasCachedHistory) setLoading(true);
+    else setLoading(false);
     try {
       const result = await messengerApi.messages(conversation.id, undefined, q);
-      setMessages(previous => mode === "merge" || (focusMessageId && !q)
-        ? mergeMessages(previous, result.items)
-        : result.items);
-      if (mode === "merge") {
-        const resolved = new Set(result.items.filter(message => message.sender_id === userId).map(message => message.client_id).filter(Boolean));
-        setFailedIds(previous => previous.filter(id => !resolved.has(id)));
-        setFailedMessages(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !resolved.has(id))));
-        resolved.forEach(id => { if (id) delete retries.current[id]; });
+      const resolved = new Set(result.items
+        .filter(message => message.sender_id === userId)
+        .map(message => message.client_id)
+        .filter((id): id is string => Boolean(id)));
+      for (const id of resolved) {
+        await removeQueuedMessage(userId, id);
+        delete retries.current[id];
       }
+      const queued = q ? [] : await getQueuedMessages(userId, conversation.id);
+      const base = q
+        ? []
+        : mode === "merge" || focusMessageId
+          ? messages
+          : messages.filter(message => message.id.startsWith("pending:"));
+      const oldestRecent = result.items[0];
+      const retained = mode === "merge" && !q
+        ? base.filter(message => {
+          if (message.id.startsWith("pending:")) return true;
+          const expiresAt = message.expires_at ? Date.parse(message.expires_at) : Number.POSITIVE_INFINITY;
+          if (message.deleted || expiresAt <= Date.now()) return false;
+          if (!oldestRecent) return false;
+          const messageTime = Date.parse(message.created_at);
+          const oldestTime = Date.parse(oldestRecent.created_at);
+          return messageTime < oldestTime || (messageTime === oldestTime && message.id < oldestRecent.id);
+        })
+        : base;
+      const combined = mergeMessages(retained, [...result.items, ...queued.map(item => item.message)]);
+      setMessages(combined);
+      setQueuedIds(queued.map(item => item.payload.client_id));
+      setFailedIds(previous => previous.filter(id => !resolved.has(id)));
+      setFailedMessages(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !resolved.has(id))));
+      if (!q) void saveCachedMessages(userId, conversation.id, combined);
       setMore(result.has_more);
       setMessageError("");
+      if (!q && queued.some(item => item.retryable)) void syncQueuedMessages();
     } catch (e: any) { setMessageError(e?.detail || "Impossible de charger l’historique."); }
     finally { setLoading(false); }
   };
@@ -368,6 +461,13 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   // The thread belongs to a conversation id; text is intentionally not a fetch dependency.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.id]);
+  useEffect(() => {
+    void syncQueueRef.current();
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onOnline = () => { void syncQueueRef.current(); };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [conversation.id, userId, version]);
   useEffect(() => {
     if (!focusMessageId) return;
     const requestKey = `${conversation.id}:${focusMessageId}`;
@@ -457,8 +557,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     localVoiceUrls.current.forEach(url => URL.revokeObjectURL(url));
     localVoiceUrls.current.clear();
   }, []);
-  const read = () => api.post(`/messenger/conversations/${encodeURIComponent(conversation.id)}/read`).catch(() => {});
-  useEffect(() => { if (!loading) read(); }, [loading, conversation.id]);
   const fetchOlder = async () => {
     const oldest = messages[0];
     if (!oldest || !more) return;
@@ -531,16 +629,62 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     });
     setSilent(false);
     retries.current[client_id] = transmit;
+    const persistable = !extra.attachments?.some(file => file.view_once)
+      && (extra.attachments || []).every(file => !file.local_url && !file.uploading);
+    let queuePersisted = false;
+    if (persistable && userId) {
+      const safeMessage = cacheableMessage({
+        ...optimistic,
+        offline_attachments: Boolean(extra.attachments?.length),
+      }) || { ...optimistic, attachments: [], offline_attachments: true };
+      const queued: QueuedMessage = {
+        message: safeMessage,
+        payload: {
+          text: content,
+          client_id,
+          ...(extra.attachments?.length ? { attachments: extra.attachments.map(file => ({ id: file.id })) } : {}),
+          ...(optimistic.reply_to ? { reply_to: optimistic.reply_to } : {}),
+          ...(extra.forwarded_from ? { forwarded_from: extra.forwarded_from } : {}),
+          ...(silentSend ? { silent: true } : {}),
+        },
+        queued_at: Date.now(),
+        retryable: true,
+      };
+      setQueuedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
+      queuePersisted = await saveQueuedMessage(userId, queued);
+    }
     try {
       const sent = await transmit();
-      setMessages(prev => prev.map(m => m.client_id === client_id ? sent : m)); onChanged();
+      setMessages(prev => {
+        const next = prev.map(m => m.client_id === client_id ? sent : m);
+        if (userId) void saveCachedMessages(userId, conversation.id, next);
+        return next;
+      });
+      onChanged();
       delete retries.current[client_id];
+      if (persistable && userId) await removeQueuedMessage(userId, client_id);
+      setQueuedIds(previous => previous.filter(id => id !== client_id));
     } catch (error) {
       setFailedIds(prev => prev.includes(client_id) ? prev : [...prev, client_id]);
+      const status = Number((error as any)?.status);
+      const retryable = !status || status === 408 || status === 429 || status >= 500;
       setFailedMessages(previous => ({
         ...previous,
         [client_id]: messengerErrorMessage(error, "L’envoi du message a échoué."),
       }));
+      if (persistable && userId) {
+        const saved = (await getQueuedMessages(userId, conversation.id)).find(item => item.payload.client_id === client_id);
+        if (saved) await saveQueuedMessage(userId, {
+          ...saved, retryable,
+          error: messengerErrorMessage(error, "L’envoi du message a échoué."),
+        });
+      }
+      if (persistable && !queuePersisted) {
+        setFailedMessages(previous => ({
+          ...previous,
+          [client_id]: "Échec de l’envoi. La reprise après fermeture n’a pas pu être enregistrée sur cet appareil.",
+        }));
+      }
     }
   };
   const updateComposer = (value: string) => {
@@ -611,7 +755,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     setEmojiPickerOpen(true);
   };
   const retrySend = async (clientId: string) => {
-    const retry = retries.current[clientId];
+    const stored = (await getQueuedMessages(userId, conversation.id)).find(item => item.payload.client_id === clientId);
+    const retry = retries.current[clientId] || (stored
+      ? () => messengerApi.send(conversation.id, stored.payload)
+      : null);
     if (!retry) return;
     const pendingUrls = messages
       .find(message => message.client_id === clientId)?.attachments
@@ -627,8 +774,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     } : message));
     try {
       const sent = await retry();
-      setMessages(prev => prev.map(m => m.client_id === clientId ? sent : m));
+      setMessages(prev => {
+        const next = prev.map(m => m.client_id === clientId ? sent : m);
+        void saveCachedMessages(userId, conversation.id, next);
+        return next;
+      });
       delete retries.current[clientId];
+      await removeQueuedMessage(userId, clientId);
+      setQueuedIds(previous => previous.filter(id => id !== clientId));
       clearFailedMessage(clientId);
       pendingUrls.forEach(url => {
         URL.revokeObjectURL(url);
@@ -636,11 +789,15 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       });
       onChanged();
     } catch (error) {
-      setFailedIds(prev => [...prev, clientId]);
+      setFailedIds(prev => prev.includes(clientId) ? prev : [...prev, clientId]);
+      const status = Number((error as any)?.status);
+      const retryable = !status || status === 408 || status === 429 || status >= 500;
+      const failureMessage = messengerErrorMessage(error, "L’envoi du message a échoué.");
       setFailedMessages(previous => ({
         ...previous,
-        [clientId]: messengerErrorMessage(error, "L’envoi du message a échoué."),
+        [clientId]: failureMessage,
       }));
+      if (stored) await saveQueuedMessage(userId, { ...stored, retryable, error: failureMessage });
       setMessages(previous => previous.map(message => message.client_id === clientId ? {
         ...message,
         attachments: message.attachments.map(file => file.local_url
@@ -873,6 +1030,24 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       let uploaded: Attachment | null = null;
       const transmit = async () => {
         if (!uploaded) uploaded = await messengerApi.file(conversation.id, file, durationSeconds, viewOnce);
+        if (!viewOnce && userId) {
+          const safeMessage = cacheableMessage({ ...optimistic, offline_attachments: true });
+          if (safeMessage) {
+            setQueuedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
+            await saveQueuedMessage(userId, {
+              message: safeMessage,
+              payload: {
+                text: "",
+                client_id,
+                attachments: [{ id: uploaded.id }],
+                ...(replyTo ? { reply_to: replyTo } : {}),
+                ...(silentSend ? { silent: true } : {}),
+              },
+              queued_at: Date.now(),
+              retryable: true,
+            });
+          }
+        }
         return messengerApi.send(conversation.id, {
           text: "", client_id, attachments: [uploaded], reply_to: replyTo,
           silent: silentSend || undefined,
@@ -881,18 +1056,31 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       retries.current[client_id] = transmit;
       try {
         const sent = await transmit();
-        setMessages(previous => previous.map(message => message.client_id === client_id ? sent : message));
+        setMessages(previous => {
+          const next = previous.map(message => message.client_id === client_id ? sent : message);
+          if (userId) void saveCachedMessages(userId, conversation.id, next);
+          return next;
+        });
         setFailedIds(previous => previous.filter(id => id !== client_id));
         delete retries.current[client_id];
+        if (!viewOnce && userId) await removeQueuedMessage(userId, client_id);
+        setQueuedIds(previous => previous.filter(id => id !== client_id));
         localVoiceUrls.current.delete(localUrl);
         URL.revokeObjectURL(localUrl);
         onChanged();
       } catch (error) {
         setFailedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
+        const status = Number((error as any)?.status);
+        const retryable = !status || status === 408 || status === 429 || status >= 500;
+        const failureMessage = messengerErrorMessage(error, "L’envoi du vocal a échoué.");
         setFailedMessages(previous => ({
           ...previous,
-          [client_id]: messengerErrorMessage(error, "L’envoi du vocal a échoué."),
+          [client_id]: failureMessage,
         }));
+        if (uploaded && !viewOnce && userId) {
+          const saved = (await getQueuedMessages(userId, conversation.id)).find(item => item.payload.client_id === client_id);
+          if (saved) await saveQueuedMessage(userId, { ...saved, retryable, error: failureMessage });
+        }
         setMessages(previous => previous.map(message => message.client_id === client_id ? {
           ...message,
           attachments: message.attachments.map(item => item.local_url === localUrl
@@ -1282,6 +1470,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                     styles.messageText,
                     { fontSize: 17 * textScale, color: visualSettings.high_contrast ? (darkMode && !own ? "#fff" : "#0b111b") : darkMode && !own ? "#f5f7fa" : undefined },
                   ]}>{renderText(message.text)}</Text>)}
+                {message.offline_attachments && <Text style={styles.offlineAttachmentHint}>
+                  {message.client_id && queuedIds.includes(message.client_id)
+                    ? "Pièce jointe prête à être envoyée avec la connexion."
+                    : "Pièce jointe indisponible hors connexion."}
+                </Text>}
                 {message.attachments?.filter(file => file.mime.startsWith("audio/")).map(file =>
                   <View key={file.id} style={[styles.voiceCard, own && styles.ownAttachment]}>
                     {file.local_url
@@ -1310,6 +1503,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   <Text style={styles.retryText}>Réessayer</Text>
                 </TouchableOpacity>
               </View>}
+              {message.client_id && queuedIds.includes(message.client_id) && !failedIds.includes(message.client_id)
+                && <Text style={styles.offlinePending}>En attente de connexion…</Text>}
               {Object.entries(message.reactions || {}).filter(([, ids]) => ids.length).map(([emoji, ids]) => <AnimatedReactionChip
                 key={`${emoji}-${ids.length}`}
                 emoji={emoji}
@@ -1643,7 +1838,7 @@ const styles = StyleSheet.create({
   statusReplyText: ({ color: muted, fontSize: 11, marginTop: 2, overflowWrap: "anywhere" } as any),
   statusReplyMedia: { marginTop: 6, maxWidth: 220, alignSelf: "flex-start" },
    replyQuoteSender: ({ color: blue, fontSize: 11, fontWeight: "800", maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere" } as any),
-  fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 250, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
+  fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 250, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, offlinePending: { alignSelf: "flex-end", paddingTop: 3, color: "#8a6a2b", fontSize: 11 }, offlineAttachmentHint: { color: "#748198", fontSize: 11, lineHeight: 15, marginTop: 4 }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
   meta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 5 }, time: { fontSize: 10, color: "#71836d" }, receipt: { color: "#71836d", fontSize: 11, fontWeight: "700" }, receiptDelivered: { color: "#71836d" }, receiptRead: { color: blue }, retryText: { color: "#c33", fontWeight: "800", fontSize: 10 },
   reactionChip: { alignSelf: "flex-start", marginTop: 3, borderRadius: 12, borderWidth: 1, borderColor: "#e4e9ef", backgroundColor: "#fff" }, reactionChipMine: { borderColor: "#8db4f3", backgroundColor: "#edf4ff" }, reaction: { color: ink, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2 },
   uploadingText: { color: muted, fontSize: 11, marginTop: 3, alignSelf: "flex-end" },

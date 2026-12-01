@@ -1,0 +1,222 @@
+import { storage } from "@/src/utils/storage";
+import type { Conversation, Message } from "./types";
+
+const CACHE_VERSION = "v1";
+const LAST_ACCOUNT_KEY = "spv_messenger_offline_last_account";
+const MESSAGE_CACHE_LIMIT = 50;
+const MESSAGE_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export type QueuedMessage = {
+  message: Message;
+  payload: {
+    text: string;
+    client_id: string;
+    attachments?: { id: string }[];
+    reply_to?: string;
+    forwarded_from?: string;
+    silent?: boolean;
+  };
+  queued_at: number;
+  retryable: boolean;
+  error?: string;
+};
+
+const accountPrefix = (userId: string) => `spv_messenger_offline_${CACHE_VERSION}:${encodeURIComponent(userId)}`;
+const listKey = (userId: string, archived = false) => `${accountPrefix(userId)}:conversations:${archived ? "archived" : "active"}`;
+const indexKey = (userId: string) => `${accountPrefix(userId)}:index`;
+const queueKey = (userId: string) => `${accountPrefix(userId)}:queue`;
+const readsKey = (userId: string) => `${accountPrefix(userId)}:reads`;
+const revokedKey = (userId: string) => `${accountPrefix(userId)}:revoked`;
+const messagesKey = (userId: string, conversationId: string) =>
+  `${accountPrefix(userId)}:messages:${encodeURIComponent(conversationId)}`;
+
+async function readJson<T>(key: string, fallback: T): Promise<T> {
+  const raw = await storage.getItem<string>(key, "");
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    await storage.removeItem(key);
+    return fallback;
+  }
+}
+
+async function writeJson(key: string, value: unknown): Promise<boolean> {
+  return storage.setItem(key, JSON.stringify(value));
+}
+
+async function cacheAllowed(userId: string): Promise<boolean> {
+  return (await storage.getItem<string>(revokedKey(userId), "")) !== "true";
+}
+
+export async function activateChatOfflineCache(userId: string): Promise<void> {
+  await storage.setItem(LAST_ACCOUNT_KEY, userId);
+  await storage.removeItem(revokedKey(userId));
+}
+
+export function cacheableMessage(message: Message, now = Date.now()): Message | null {
+  if (message.deleted || message.id.startsWith("pending:") && !message.client_id) return null;
+  if (now - Date.parse(message.created_at) > MESSAGE_CACHE_MAX_AGE_MS) return null;
+  const expiresAt = (message as Message & { expires_at?: string | null }).expires_at;
+  if (expiresAt && Date.parse(expiresAt) <= now) return null;
+  if (message.attachments?.some(attachment => attachment.view_once)
+    || message.status_reply?.attachments?.some(attachment => attachment.view_once)) return null;
+  const hasAttachments = Boolean(message.attachments?.length || message.status_reply?.attachments?.length);
+  const statusReply = message.status_reply
+    ? { ...message.status_reply, attachments: [] }
+    : undefined;
+  return {
+    ...message,
+    attachments: [],
+    ...(statusReply ? { status_reply: statusReply } : {}),
+    ...(hasAttachments || message.offline_attachments ? { offline_attachments: true } : {}),
+  };
+}
+
+export function cacheableMessages(messages: Message[], now = Date.now()): Message[] {
+  return messages
+    .map(message => cacheableMessage(message, now))
+    .filter((message): message is Message => Boolean(message))
+    .slice(-MESSAGE_CACHE_LIMIT);
+}
+
+export function cacheableConversations(rows: Conversation[]): Conversation[] {
+  return rows.map(row => {
+    const last = row.last_message ? cacheableMessage(row.last_message) : null;
+    return {
+      ...row,
+      photo: "",
+      member_profiles: row.member_profiles.map(person => ({ ...person, avatar: "" })),
+      last_message: last || undefined,
+    };
+  });
+}
+
+export async function getCachedConversations(userId: string, archived = false): Promise<Conversation[] | null> {
+  if (!(await cacheAllowed(userId))) return null;
+  const value = await readJson<Conversation[] | null>(listKey(userId, archived), null);
+  if (!Array.isArray(value)) return null;
+  const now = Date.now();
+  return value.map(row => {
+    const expiresAt = (row.last_message as Message & { expires_at?: string | null } | undefined)?.expires_at;
+    if (expiresAt && Date.parse(expiresAt) <= now) return { ...row, last_message: undefined, unread: 0 };
+    return row;
+  });
+}
+
+export async function saveCachedConversations(userId: string, rows: Conversation[], archived = false): Promise<void> {
+  if (!(await cacheAllowed(userId))) return;
+  const key = listKey(userId, archived);
+  await writeJson(key, cacheableConversations(rows));
+  if (!(await cacheAllowed(userId))) await storage.removeItem(key);
+}
+
+export async function getCachedMessages(userId: string, conversationId: string): Promise<Message[] | null> {
+  if (!(await cacheAllowed(userId))) return null;
+  const rows = await readJson<Message[] | null>(messagesKey(userId, conversationId), null);
+  if (!Array.isArray(rows)) return null;
+  const now = Date.now();
+  return rows.filter(message => {
+    const expiresAt = (message as Message & { expires_at?: string | null }).expires_at;
+    const createdAt = Date.parse(message.created_at);
+    return (!expiresAt || Date.parse(expiresAt) > now)
+      && (!Number.isFinite(createdAt) || now - createdAt <= MESSAGE_CACHE_MAX_AGE_MS);
+  });
+}
+
+export async function saveCachedMessages(userId: string, conversationId: string, messages: Message[]): Promise<void> {
+  if (!userId || !(await cacheAllowed(userId))) return;
+  const key = messagesKey(userId, conversationId);
+  const safe = cacheableMessages(messages);
+  await writeJson(key, safe);
+  if (!(await cacheAllowed(userId))) {
+    await storage.removeItem(key);
+    return;
+  }
+  const index = await readJson<string[]>(indexKey(userId), []);
+  if (!index.includes(conversationId)) {
+    await writeJson(indexKey(userId), [...index, conversationId]);
+  }
+}
+
+let queueWrite = Promise.resolve();
+async function updateQueue(userId: string, update: (rows: QueuedMessage[]) => QueuedMessage[]): Promise<boolean> {
+  let result: QueuedMessage[] = [];
+  let saved = false;
+  const operation = queueWrite.catch(() => {}).then(async () => {
+    if (!(await cacheAllowed(userId))) return;
+    const current = await readJson<QueuedMessage[]>(queueKey(userId), []);
+    result = update(Array.isArray(current) ? current : []);
+    saved = await writeJson(queueKey(userId), result);
+    if (!(await cacheAllowed(userId))) {
+      await storage.removeItem(queueKey(userId));
+      saved = false;
+    }
+  });
+  queueWrite = operation;
+  await operation;
+  return saved;
+}
+
+export async function getQueuedMessages(userId: string, conversationId?: string): Promise<QueuedMessage[]> {
+  if (!(await cacheAllowed(userId))) return [];
+  const rows = await readJson<QueuedMessage[]>(queueKey(userId), []);
+  if (!Array.isArray(rows)) return [];
+  return conversationId ? rows.filter(row => row.message.conversation_id === conversationId) : rows;
+}
+
+export async function saveQueuedMessage(userId: string, item: QueuedMessage): Promise<boolean> {
+  return updateQueue(userId, rows => [
+    ...rows.filter(row => row.payload.client_id !== item.payload.client_id),
+    item,
+  ]);
+}
+
+export async function removeQueuedMessage(userId: string, clientId: string): Promise<void> {
+  await updateQueue(userId, rows => rows.filter(row => row.payload.client_id !== clientId));
+}
+
+export async function addPendingRead(userId: string, conversationId: string): Promise<void> {
+  if (!(await cacheAllowed(userId))) return;
+  const key = readsKey(userId);
+  const rows = await readJson<string[]>(key, []);
+  if (!rows.includes(conversationId)) {
+    await writeJson(key, [...rows, conversationId]);
+    if (!(await cacheAllowed(userId))) await storage.removeItem(key);
+  }
+}
+
+export async function getPendingReads(userId: string): Promise<string[]> {
+  if (!(await cacheAllowed(userId))) return [];
+  const rows = await readJson<string[]>(readsKey(userId), []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function removePendingRead(userId: string, conversationId: string): Promise<void> {
+  const key = readsKey(userId);
+  const rows = await readJson<string[]>(key, []);
+  await writeJson(key, rows.filter(id => id !== conversationId));
+}
+
+export async function clearChatOfflineCache(userId: string): Promise<void> {
+  await storage.setItem(revokedKey(userId), "true");
+  const conversations = await readJson<string[]>(indexKey(userId), []);
+  await Promise.all([
+    storage.removeItem(listKey(userId)),
+    storage.removeItem(listKey(userId, true)),
+    storage.removeItem(indexKey(userId)),
+    storage.removeItem(queueKey(userId)),
+    storage.removeItem(readsKey(userId)),
+    ...conversations.map(id => storage.removeItem(messagesKey(userId, id))),
+  ]);
+  if ((await storage.getItem<string>(LAST_ACCOUNT_KEY, "")) === userId) {
+    await storage.removeItem(LAST_ACCOUNT_KEY);
+  }
+}
+
+export async function clearLastChatOfflineCache(): Promise<void> {
+  const userId = await storage.getItem<string>(LAST_ACCOUNT_KEY, "");
+  if (userId) await clearChatOfflineCache(userId);
+}
+
+export const offlineCacheLimits = { messages: MESSAGE_CACHE_LIMIT, maxAgeMs: MESSAGE_CACHE_MAX_AGE_MS };

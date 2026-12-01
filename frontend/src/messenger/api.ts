@@ -21,12 +21,14 @@ export const messengerApi = {
   message: (conversationId: string, messageId: string) =>
     api.get<Message>(`/messenger/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`),
   send: (id: string, payload: {
-    text: string; client_id: string; attachments?: Attachment[]; reply_to?: string;
+    text: string; client_id: string; attachments?: (Pick<Attachment, "id"> & Partial<Attachment>)[]; reply_to?: string;
     forwarded_from?: string; silent?: boolean; status_reply_id?: string;
   }) =>
     api.post<Message>(`/messenger/conversations/${encodeURIComponent(id)}/messages`, payload),
   markConversationDelivered: (conversationId: string) =>
     api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/delivered`, {}),
+  markConversationRead: (conversationId: string) =>
+    api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/read`, {}),
   file: (id: string, file: File, durationSeconds?: number, viewOnce = false, sticker = false) =>
     uploadChatFile(
       `/messenger/conversations/${encodeURIComponent(id)}/files/upload-url`,

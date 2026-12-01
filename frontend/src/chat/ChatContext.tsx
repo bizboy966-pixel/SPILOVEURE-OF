@@ -1,6 +1,7 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, setChatUnauthorizedHandler } from "@/src/api";
 import { markChatLoggedOut } from "./chatLaunchState";
+import { activateChatOfflineCache, clearChatOfflineCache, clearLastChatOfflineCache } from "@/src/messenger/offlineCache";
 
 export type ChatUser = { id: string; username: string; account_username?: string; chat_username?: string; email?: string; profile_photo?: string };
 type ChatContextType = { user: ChatUser | null; loading: boolean; sessionExpired: boolean; refresh: () => Promise<ChatUser | null>; logout: () => Promise<void> };
@@ -20,11 +21,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         account_username: state.user.username,
         username: state.user.chat_username || state.user.username,
       };
+      await activateChatOfflineCache(chatUser.id);
       setUser(chatUser);
       setSessionExpired(false);
       return chatUser;
     } catch (error: any) {
       if (error?.status === 401) {
+        const previousUserId = userRef.current?.id;
+        if (previousUserId) await clearChatOfflineCache(previousUserId);
+        else await clearLastChatOfflineCache();
         setUser(null);
         setSessionExpired(true);
         return null;
@@ -41,6 +46,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try { await api.post("/identity/chat/logout", undefined, { auth: false, credentials: "include" }); }
     finally {
+      if (userRef.current?.id) await clearChatOfflineCache(userRef.current.id);
+      else await clearLastChatOfflineCache();
       await markChatLoggedOut();
       setUser(null);
       setSessionExpired(false);
