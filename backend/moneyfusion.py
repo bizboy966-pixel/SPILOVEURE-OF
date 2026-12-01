@@ -1350,13 +1350,46 @@ def _payout_details_match(payout: dict, data: dict) -> bool:
             return False
     except (KeyError, ValueError, TypeError):
         return False
+    method = re.sub(
+        r"[^a-z0-9]", "",
+        str(_payout_field(data, "method", "withdraw_mode", "operator") or "").casefold(),
+    )
+    expected_method = re.sub(
+        r"[^a-z0-9]", "", str(payout.get("operator_code") or "").casefold(),
+    )
     return (
-        str(_payout_field(data, "method", "withdraw_mode", "operator") or "")
-        == payout["operator_code"]
+        method == expected_method
         and _local_phone(
             str(_payout_field(data, "phone", "numero", "numeroSend") or ""),
             payout["country_code"],
         ) == payout["phone"]
+    )
+
+
+async def _record_reconcile_issue(
+    db, wd_id: str, code: str, message: str, *, provider_status: str = "",
+) -> None:
+    """Make provider-check failures visible beside the pending admin withdrawal."""
+    now = _now()
+    payout_fields = {
+        "last_reconcile_error": code,
+        "last_reconcile_error_at": now,
+    }
+    withdrawal_fields = {
+        "gateway_error_code": f"moneyfusion_{code}"[:80],
+        "gateway_error": message[:240],
+        "updated_at": now,
+    }
+    if provider_status:
+        normalized_status = str(provider_status).strip().lower()[:80]
+        payout_fields["verified_status"] = normalized_status
+        withdrawal_fields["gateway_status"] = normalized_status
+    await db.moneyfusion_payouts.update_one(
+        {"wd_id": wd_id}, {"$set": payout_fields},
+    )
+    await db.withdrawals.update_one(
+        {"id": wd_id, "status": {"$nin": ["completed", "validated", "rejected", "failed"]}},
+        {"$set": withdrawal_fields},
     )
 
 
@@ -1401,16 +1434,18 @@ async def _notify_payout_terminal(db, withdrawal: dict, status: str, *, push: bo
             log.debug("MoneyFusion withdrawal push notification failed wd=%s", wd_id)
 
 
-async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) -> dict:
+async def _apply_payout_status(
+    db, payout: dict, status: str, event_data: dict, *, prefer_withdrawal: bool = False,
+) -> dict:
     wd_id = payout.get("wd_id")
     wallet_sends = getattr(db, "wallet_sends", None)
     wallet_send = (
         await wallet_sends.find_one({"id": wd_id}, {"_id": 0})
-        if wallet_sends is not None else None
+        if wallet_sends is not None and not prefer_withdrawal else None
     )
     if wallet_send:
-        normalized = str(status or "").lower()
-        if normalized in {"success", "completed", "paid", "confirmed"}:
+        normalized = str(status or "").strip().casefold()
+        if normalized in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
             outcome = await __import__("wallet_finance").settle_wallet_send(
                 db, wallet_send, "completed", normalized,
                 source="moneyfusion", provider_id=payout.get("tokenPay"),
@@ -1436,6 +1471,7 @@ async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) 
                     "status": terminal, "verified_status": normalized,
                     "verified_data": event_data, "updated_at": _now(),
                     f"{terminal}_at": _now(),
+                    "status_reconciled_at": _now(),
                 }},
             )
         else:
@@ -1452,8 +1488,8 @@ async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) 
     wd = await db.withdrawals.find_one({"id": wd_id})
     if not wd:
         return {"handled": False, "reason": "withdrawal_not_found"}
-    status = status.lower()
-    if status in {"success", "completed", "paid", "confirmed"}:
+    status = str(status or "").strip().casefold()
+    if status in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
         status = "success"
     elif status in {"failed", "rejected", "declined", "canceled", "cancelled", "expired"}:
         status = "failed"
@@ -1470,7 +1506,12 @@ async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) 
         await db.moneyfusion_payouts.update_one(
             {"wd_id": wd_id},
             {"$set": {"status": "completed", "verified_status": status,
-                      "verified_data": event_data, "completed_at": now, "updated_at": now}},
+                      "verified_data": event_data, "completed_at": now, "updated_at": now,
+                      "status_reconciled_at": now}},
+        )
+        await db.withdrawals.update_one(
+            {"id": wd_id, "status": "completed"},
+            {"$unset": {"gateway_error": "", "gateway_error_code": ""}},
         )
         # Per-user markers make accounting re-entrant after a worker crash.
         if wd.get("status") not in ("failed", "rejected"):
@@ -1494,7 +1535,12 @@ async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) 
         await db.moneyfusion_payouts.update_one(
             {"wd_id": wd_id},
             {"$set": {"status": "failed", "verified_status": status,
-                      "verified_data": event_data, "failed_at": now, "updated_at": now}},
+                      "verified_data": event_data, "failed_at": now, "updated_at": now,
+                      "status_reconciled_at": now}},
+        )
+        await db.withdrawals.update_one(
+            {"id": wd_id, "status": "failed"},
+            {"$unset": {"gateway_error": "", "gateway_error_code": ""}},
         )
         if wd.get("status") not in ("completed", "rejected"):
             await db.users.update_one(
@@ -1509,6 +1555,11 @@ async def _apply_payout_status(db, payout: dict, status: str, event_data: dict) 
         {"wd_id": wd_id},
         {"$set": {"verified_status": status, "verified_data": event_data,
                   "updated_at": now}},
+    )
+    await db.withdrawals.update_one(
+        {"id": wd_id, "status": {"$nin": ["completed", "failed", "rejected", "validated"]}},
+        {"$set": {"gateway_status": status or "unknown", "updated_at": now},
+         "$unset": {"gateway_error": "", "gateway_error_code": ""}},
     )
     return {"handled": True, "outcome": "pending"}
 
@@ -1538,7 +1589,11 @@ async def payout_webhook(request: Request):
         return {"received": True, "verified": False}
     if not _payout_details_match(payout, data):
         return {"received": True, "verified": False}
-    outcome = await _apply_payout_status(db, payout, _payout_status_value(data), data)
+    withdrawal = await db.withdrawals.find_one({"id": payout.get("wd_id")}, {"_id": 1})
+    outcome = await _apply_payout_status(
+        db, payout, _payout_status_value(data), data,
+        prefer_withdrawal=withdrawal is not None,
+    )
     return {"received": True, "verified": True, "status": outcome.get("outcome")}
 
 
@@ -1567,6 +1622,26 @@ async def reconcile_withdrawal(
     if not payout:
         raise HTTPException(404, "Retrait MoneyFusion introuvable.")
     if payout.get("status") in ("completed", "failed", "refused", "not_submitted"):
+        withdrawal = await db.withdrawals.find_one({"id": wd_id}, {"_id": 0})
+        if withdrawal and withdrawal.get("status") not in (
+            "completed", "validated", "failed", "rejected",
+        ) and payout.get("status") in ("completed", "failed"):
+            outcome = await _apply_payout_status(
+                db, payout,
+                "success" if payout.get("status") == "completed" else "failed",
+                payout.get("verified_data") or {},
+                prefer_withdrawal=True,
+            )
+            return {
+                "ok": bool(outcome.get("handled")),
+                "status": outcome.get("outcome") or outcome.get("reason"),
+                "changed": outcome.get("changed", False),
+                "repaired_from_verified_payout": True,
+            }
+        await db.moneyfusion_payouts.update_one(
+            {"wd_id": wd_id, "status": payout.get("status")},
+            {"$set": {"status_reconciled_at": _now()}},
+        )
         return {"ok": True, "status": payout.get("status"), "changed": False}
 
     stored_token = str(payout.get("tokenPay") or "")
@@ -1575,6 +1650,10 @@ async def reconcile_withdrawal(
         raise HTTPException(409, "Un token est déjà associé à cette demande. Il ne peut pas être remplacé.")
     verify_token = stored_token or supplied_token
     if not _valid_token(verify_token):
+        await _record_reconcile_issue(
+            db, wd_id, "token_missing",
+            "Token du retrait MoneyFusion manquant; vérifiez la demande d’origine avant toute action.",
+        )
         return {
             "ok": False, "reason": "token_required",
             "message": "Token MoneyFusion manquant. Récupérez le token du retrait initial; ne soumettez pas une nouvelle demande.",
@@ -1596,29 +1675,56 @@ async def reconcile_withdrawal(
 
     if schedule_next:
         await _schedule_next_payout_check(db, payout)
-    credentials = await load_credentials(db, strict=True)
+    try:
+        credentials = await load_credentials(db, strict=True)
+    except HTTPException as exc:
+        await _record_reconcile_issue(
+            db, wd_id, "credentials_unavailable",
+            str(exc.detail or "Identifiants MoneyFusion indisponibles."),
+        )
+        raise
     if not credentials.get("payout_private_key"):
+        await _record_reconcile_issue(
+            db, wd_id, "credentials_unavailable",
+            "Clé privée MoneyFusion manquante; le retrait n’a pas été renvoyé.",
+        )
         raise HTTPException(503, "Clé privée MoneyFusion manquante.")
     try:
         verified = await _verify_payout(verify_token, credentials["payout_private_key"])
     except Exception:
         log.warning("MoneyFusion payout status check failed wd=%s", wd_id)
-        await db.moneyfusion_payouts.update_one(
-            {"wd_id": wd_id},
-            {"$set": {"last_reconcile_error": "status_check_unavailable",
-                      "last_reconcile_error_at": _now()}},
+        await _record_reconcile_issue(
+            db, wd_id, "status_check_unavailable",
+            "Vérification MoneyFusion indisponible; le statut du virement reste à confirmer.",
         )
         raise HTTPException(502, "Vérification MoneyFusion indisponible. Ne renvoyez pas le retrait.")
     data = _verified_payout_data(verified)
-    if (data is None or str(data.get("tokenPay") or "") != verify_token
-            or not _payout_details_match(payout, data)):
-        await db.moneyfusion_payouts.update_one(
-            {"wd_id": wd_id},
-            {"$set": {"last_reconcile_error": "verified_details_mismatch",
-                      "last_reconcile_error_at": _now()}},
+    if data is None:
+        await _record_reconcile_issue(
+            db, wd_id, "unverified_response",
+            "MoneyFusion n’a pas renvoyé de réponse de statut vérifiable.",
         )
-        raise HTTPException(400, "Le token ne correspond pas au montant, numéro et opérateur du retrait.")
-    outcome = await _apply_payout_status(db, payout, _payout_status_value(data), data)
+        raise HTTPException(400, "MoneyFusion n’a pas renvoyé de réponse vérifiable pour ce retrait.")
+    returned_token = str(data.get("tokenPay") or "")
+    if returned_token != verify_token:
+        await _record_reconcile_issue(
+            db, wd_id, "token_mismatch",
+            "Le token de vérification ne correspond pas au retrait enregistré.",
+            provider_status=_payout_status_value(data),
+        )
+        raise HTTPException(400, "Le token vérifié ne correspond pas au retrait enregistré.")
+    if not _payout_details_match(payout, data):
+        await _record_reconcile_issue(
+            db, wd_id, "verified_details_mismatch",
+            "MoneyFusion a répondu, mais le montant, l’opérateur ou le numéro ne correspond pas au retrait.",
+            provider_status=_payout_status_value(data),
+        )
+        raise HTTPException(400, "La réponse MoneyFusion ne correspond pas au montant, à l’opérateur et au numéro du retrait.")
+    withdrawal = await db.withdrawals.find_one({"id": wd_id}, {"_id": 1})
+    outcome = await _apply_payout_status(
+        db, payout, _payout_status_value(data), data,
+        prefer_withdrawal=withdrawal is not None,
+    )
     return {"ok": bool(outcome.get("handled")),
             "status": outcome.get("outcome") or outcome.get("reason"),
             "changed": outcome.get("changed", False)}
@@ -1670,6 +1776,19 @@ async def reconcile_all_dispatched(db, max_docs: int = 50) -> dict:
     }
     results = {"scanned": 0, "updated": 0, "errors": 0,
                "stale_marked_unknown": stale_count}
+    async for payout in db.moneyfusion_payouts.find({
+        "status": {"$in": ["completed", "failed"]},
+        "status_reconciled_at": {"$exists": False},
+    }).sort("updated_at", 1).limit(max_docs):
+        results["scanned"] += 1
+        try:
+            outcome = await reconcile_withdrawal(
+                db, payout["wd_id"], schedule_next=False,
+            )
+            if outcome.get("changed"):
+                results["updated"] += 1
+        except Exception:
+            results["errors"] += 1
     async for payout in db.moneyfusion_payouts.find(query).sort("created_at", 1).limit(max_docs):
         attempts = int(payout.get("reconcile_attempts") or 0) + 1
         next_at = now + timedelta(seconds=_payout_poll_delay(attempts))
@@ -1700,7 +1819,9 @@ async def payout_polling_loop(db, *, interval_seconds: int = 30) -> None:
     while True:
         try:
             outcome = await reconcile_all_dispatched(db, max_docs=50)
-            if outcome.get("updated") or outcome.get("stale_marked_unknown"):
+            if outcome.get("errors"):
+                log.warning("MoneyFusion payout reconciliation had errors: %s", outcome)
+            elif outcome.get("updated") or outcome.get("stale_marked_unknown"):
                 log.info("MoneyFusion payout reconciliation: %s", outcome)
         except asyncio.CancelledError:
             raise

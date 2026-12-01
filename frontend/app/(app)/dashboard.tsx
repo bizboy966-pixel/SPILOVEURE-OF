@@ -24,6 +24,7 @@ import { useServiceBadges } from "@/src/hooks/useServiceBadges";
 import { useActivationGuard } from "@/src/components/ActivationGuard";
 import { useI18n } from "@/src/i18n";
 import { isAndroidApkWebView } from "@/src/utils/isAndroidApkWebView";
+import { setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 /* -------------------------------------------------------------
  * Quick action pills — Dépôt / Retrait / Envoyer / Échange général.
@@ -90,6 +91,18 @@ export default function Dashboard() {
     const stop = setTimeout(() => clearInterval(id), 60_000 - (Date.now() - flag.ts));
     return () => { clearInterval(id); clearTimeout(stop); };
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    // Warm the two small content catalogs while the dashboard is open so
+    // their cards and covers are ready before a user enters either section.
+    api.get<any[]>("/formations")
+      .then(rows => { if (Array.isArray(rows)) setPublicCatalog(user.id, "formations", rows); })
+      .catch(() => {});
+    api.get<any[]>("/ebooks")
+      .then(rows => { if (Array.isArray(rows)) setPublicCatalog(user.id, "ebooks", rows); })
+      .catch(() => {});
+  }, [user?.id]);
 
   const load = useCallback(async () => {
     try {
