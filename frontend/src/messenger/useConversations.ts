@@ -3,10 +3,14 @@ import { AppState, Platform } from "react-native";
 import { api, reportChatUnauthorized } from "@/src/api";
 import { messengerApi } from "./api";
 import type { Conversation, ReadReceipts } from "./types";
+import {
+  addPendingRead, getCachedConversations, getPendingReads, removePendingRead, saveCachedConversations,
+} from "./offlineCache";
 
 type TypingPresence = { userId?: string; username?: string };
 export function useConversations(currentUserId?: string) {
   const [items, setItems] = useState<Conversation[]>([]);
+  const [itemsUserId, setItemsUserId] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [archived, setArchived] = useState(false);
@@ -15,19 +19,111 @@ export function useConversations(currentUserId?: string) {
   const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceipts>>({});
   const [typingByConversation, setTypingByConversation] = useState<Record<string, TypingPresence>>({});
   const typingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const refresh = useCallback(async () => {
+  const currentUserIdRef = useRef(currentUserId);
+  const archivedRef = useRef(archived);
+  const pendingReads = useRef(new Set<string>());
+  const pendingReadOwner = useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
+  archivedRef.current = archived;
+
+  const syncRead = useCallback(async (userId: string, conversationId: string) => {
+    if (currentUserIdRef.current !== userId) return;
     try {
+      await messengerApi.markConversationRead(conversationId);
+      await removePendingRead(userId, conversationId);
+      pendingReads.current.delete(conversationId);
+    } catch {
+      // Keep the local unread override and retry on the next refresh/reconnect.
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const userId = currentUserId;
+    if (!userId) {
+      setItems([]);
+      setItemsUserId(undefined);
+      setError("");
+      setLoading(false);
+      return;
+    }
+    try {
+      const savedReads = await getPendingReads(userId);
+      savedReads.forEach(id => pendingReads.current.add(id));
+      await Promise.all([...pendingReads.current].map(id => syncRead(userId, id)));
       const rows = await messengerApi.conversations(archived);
-      setItems(rows); setError("");
+      if (currentUserIdRef.current !== userId || archivedRef.current !== archived) return;
+      const visibleRows = rows.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row);
+      setItems(visibleRows);
+      setItemsUserId(userId);
+      setError("");
+      void saveCachedConversations(userId, visibleRows, archived);
       rows.filter(row => row.unread > 0).forEach(row => {
         void messengerApi.markConversationDelivered(row.id).catch(() => undefined);
       });
-    } catch (e: any) { setError(e?.detail || "Impossible de charger les conversations."); }
-    finally { setLoading(false); }
-  }, [archived]);
-  useEffect(() => { setLoading(true); refresh(); }, [refresh]);
+    } catch (e: any) {
+      if (currentUserIdRef.current === userId) setError(e?.detail || "Impossible de charger les conversations.");
+    }
+    finally {
+      if (currentUserIdRef.current === userId && archivedRef.current === archived) setLoading(false);
+    }
+  }, [archived, currentUserId, syncRead]);
+
+  const markConversationReadLocal = useCallback((conversationId: string) => {
+    const userId = currentUserId;
+    if (!userId) return;
+    pendingReads.current.add(conversationId);
+    const readAt = new Date().toISOString();
+    setItems(previous => {
+      if (!previous.some(row => row.id === conversationId)) return previous;
+      const next = previous.map(row => row.id === conversationId
+        ? { ...row, unread: 0, read_at: readAt }
+        : row);
+      void saveCachedConversations(userId, next, archivedRef.current);
+      return next;
+    });
+    void addPendingRead(userId, conversationId).then(() => syncRead(userId, conversationId));
+  }, [currentUserId, syncRead]);
+
   useEffect(() => {
-    if (typeof WebSocket === "undefined") return;
+    let active = true;
+    const userId = currentUserId;
+    if (pendingReadOwner.current !== userId) {
+      pendingReads.current.clear();
+      pendingReadOwner.current = userId;
+    }
+    setError("");
+    setLoading(true);
+    setItemsUserId(undefined);
+    setItems([]);
+    if (!userId) {
+      setItems([]);
+      setItemsUserId(undefined);
+      setLoading(false);
+      return () => { active = false; };
+    }
+    void (async () => {
+      try {
+        const [cached, savedReads] = await Promise.all([
+          getCachedConversations(userId, archived),
+          getPendingReads(userId),
+        ]);
+        if (!active || currentUserIdRef.current !== userId) return;
+        savedReads.forEach(id => pendingReads.current.add(id));
+        setItemsUserId(userId);
+        if (cached) {
+          setItems(cached.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row));
+          setLoading(false);
+        }
+      } catch {
+        // A corrupt/unavailable cache must not prevent the network refresh.
+      }
+      if (active) await refresh();
+    })();
+    return () => { active = false; };
+  }, [currentUserId, archived, refresh]);
+
+  useEffect(() => {
+    if (!currentUserId || typeof WebSocket === "undefined") return;
     let stopped = false, socket: WebSocket | null = null, timer: ReturnType<typeof setTimeout>, attempt = 0;
     const connect = async () => {
       try {
@@ -104,5 +200,10 @@ export function useConversations(currentUserId?: string) {
       typingTimers.current = {};
     };
   }, [refresh, currentUserId]);
-  return { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts };
+  return {
+    items: itemsUserId === currentUserId ? items : [],
+    setItems, loading: itemsUserId === currentUserId ? loading : true,
+    error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts,
+    markConversationReadLocal,
+  };
 }

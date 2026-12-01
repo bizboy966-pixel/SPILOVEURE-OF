@@ -86,7 +86,7 @@ export default function MessengerScreen() {
   const handledUserLink = useRef<string | null>(null);
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat } = useChat();
   const navTransition = useNavigationTransition();
-  const { items, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts } = useConversations(user?.id);
+  const { items, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const [photoPreview, setPhotoPreview] = useState<{ uri: string; label: string } | null>(null);
@@ -160,6 +160,17 @@ export default function MessengerScreen() {
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [selectedMessageConversationId, setSelectedMessageConversationId] = useState<string | null>(null);
+  const selectedUserId = useRef(user?.id);
+  useEffect(() => {
+    if (selectedUserId.current !== user?.id) {
+      selectedUserId.current = user?.id;
+      setSelected(null);
+      setSelectedMessageId(null);
+      setSelectedMessageConversationId(null);
+      return;
+    }
+    if (selected?.id) markConversationReadLocal(selected.id);
+  }, [selected?.id, user?.id, markConversationReadLocal]);
   const [appearance, setAppearance] = useState<"light" | "dark">("light");
   const [notificationReplyTarget, setNotificationReplyTarget] = useState<string | null>(null);
   useEffect(() => {
@@ -500,7 +511,9 @@ export default function MessengerScreen() {
     void refreshStatusAuthors();
   };
   const renderConversation = (item: Conversation, onSelect?: () => void) => {
-    const preview = item.last_message?.deleted ? "Message supprimé" : item.last_message?.text || item.draft || (item.last_message?.attachments?.length ? "Pièce jointe" : "");
+    const preview = item.last_message?.deleted ? "Message supprimé"
+      : item.last_message?.text || item.draft
+        || (item.last_message?.offline_attachments ? "Pièce jointe indisponible hors connexion" : item.last_message?.attachments?.length ? "Pièce jointe" : "");
     const otherPerson = item.is_saved
       ? item.member_profiles.find(person => person.id === user?.id)
       : item.member_profiles.find(person => person.id !== user?.id);
@@ -621,9 +634,9 @@ export default function MessengerScreen() {
       <Text style={styles.emptyCopy}>Nous préparons les {filter.toLowerCase()}. Pour le moment, les messages privés sont disponibles.</Text>
       <TouchableOpacity onPress={() => chooseFilter("Messages privés")} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Voir les messages privés</Text></TouchableOpacity>
     </View> : loading ? <View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View>
-      : error ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
-         : visible.length ? <ScrollView contentContainerStyle={{ paddingBottom: 92 }}>{visible.map(item => renderConversation(item))}</ScrollView>
-         : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}
+      : error && !items.length ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
+         : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView contentContainerStyle={{ paddingBottom: 92 }}>{visible.map(item => renderConversation(item))}</ScrollView>
+         : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity style={styles.fab} onPress={() => openCreate()} accessibilityLabel="Nouvelle conversation"><Ionicons name="add" size={31} color="#fff" /></TouchableOpacity>
   </View>;
 
