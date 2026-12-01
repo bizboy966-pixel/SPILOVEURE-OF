@@ -9,6 +9,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -587,7 +588,7 @@ const styles = StyleSheet.create({
     padding: 18,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    ...Platform.select({
+    ...Platform.select<ViewStyle>({
       web: { boxShadow: "0 4px 20px rgba(11,45,111,0.06)" },
       default: theme.shadow.card,
     }),

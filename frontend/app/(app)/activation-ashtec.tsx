@@ -386,7 +386,7 @@ export default function ActivationAshtec() {
               <Text style={[styles.hint, { textAlign: "center" }]}>
                 {t("activation.ashtec_phone_hint", { amount: fmtMoney(session.amount, session.currency) })}
                 {"\n"}<Text style={{ fontWeight: "700" }}>{session.operator}</Text>
-                {" · "}<Text style={{ fontWeight: "700" }}>{session.phone || phone}</Text>
+                {" · "}<Text style={{ fontWeight: "700" }}>{phone}</Text>
               </Text>
 
               {statusMsg && (
