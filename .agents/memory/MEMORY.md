@@ -28,3 +28,4 @@
 - [Exécution des tests Python](python-test-runner.md) — vérifier l’alignement interpréteur/site-packages avant de réinstaller pytest.
 - [Collections Mongo non booléennes](mongo-collection-truthiness.md) — vérifier la présence d’une collection avec `is not None`, jamais par sa valeur booléenne.
 - [Dates MongoDB et fuseaux horaires](mongodb-datetime-comparisons.md) — normaliser les dates relues sans fuseau avant toute comparaison avec une date UTC.
+- [Cache hors ligne du site](offline-site-content.md) — garder hors ligne uniquement les contenus non sensibles; exclure les données personnelles et financières.
