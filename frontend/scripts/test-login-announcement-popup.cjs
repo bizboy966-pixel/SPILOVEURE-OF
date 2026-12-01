@@ -2,11 +2,55 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
+const ts = require("typescript");
 
 const root = path.join(__dirname, "..");
 const popup = fs.readFileSync(path.join(root, "src/components/LoginAnnouncementPopup.tsx"), "utf8");
+const announcementLinks = fs.readFileSync(path.join(root, "src/components/announcementLinks.ts"), "utf8");
 const layout = fs.readFileSync(path.join(root, "app/(app)/_layout.tsx"), "utf8");
 const backend = fs.readFileSync(path.join(root, "../backend/server.py"), "utf8");
+
+function loadAnnouncementLinkParser() {
+  const compiled = ts.transpileModule(announcementLinks, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const module = { exports: {} };
+  vm.runInNewContext(compiled, { module, exports: module.exports });
+  return module.exports.splitAnnouncementMessage;
+}
+
+test("announcement messages preserve plain text and split HTTP(S) links cleanly", () => {
+  const split = loadAnnouncementLinkParser();
+  const cases = [
+    ["https://example.com/path", [{ type: "link", value: "https://example.com/path" }]],
+    [
+      "Visitez https://example.com/a(b),\nPuis 👋 https://secure.example.org.",
+      [
+        { type: "text", value: "Visitez " },
+        { type: "link", value: "https://example.com/a(b)" },
+        { type: "text", value: ",\nPuis 👋 " },
+        { type: "link", value: "https://secure.example.org" },
+        { type: "text", value: "." },
+      ],
+    ],
+    ["Aucun lien ici\n🙂", [{ type: "text", value: "Aucun lien ici\n🙂" }]],
+  ];
+
+  for (const [message, expected] of cases) {
+    assert.deepEqual(JSON.parse(JSON.stringify(split(message))), expected);
+  }
+});
+
+test("announcement links open safely and support long-press clipboard feedback", () => {
+  assert.match(popup, /window\.open\(parsed\.href,\s*"_blank",\s*"noopener,noreferrer"\)/);
+  assert.match(popup, /Linking\.openURL\(parsed\.href\)/);
+  assert.match(popup, /parsed\.protocol !== "http:" && parsed\.protocol !== "https:"/);
+  assert.match(popup, /onLongPress=\{\(\) => void copyAnnouncementLink\(part\.value\)\}/);
+  assert.match(popup, /Clipboard\.setStringAsync\(url\)/);
+  assert.match(popup, /Lien copié dans le presse-papiers\./);
+  assert.match(popup, /accessibilityLiveRegion="polite"/);
+});
 
 test("login announcement popup loads the existing active-announcements endpoint", () => {
   assert.match(popup, /api\.get<Announcement\[\]>\("\/announcements"\)/);
@@ -19,7 +63,10 @@ test("each announcement is fully readable in a bounded, scrollable modal", () =>
   assert.match(popup, /maxHeight: "100%"/);
   assert.match(popup, /minHeight: 0/);
   assert.match(popup, /<ScrollView[\s\S]*?testID="login-announcement-message-scroll"/);
-  assert.match(popup, /testID="login-announcement-message"[\s\S]*?\{announcement\.message\}/);
+  assert.match(
+    popup,
+    /testID="login-announcement-message"[\s\S]*?splitAnnouncementMessage\(announcement\.message\)/,
+  );
   assert.doesNotMatch(popup, /numberOfLines=\{[^}]+\}[\s\S]*?announcement\.message/);
 });
 

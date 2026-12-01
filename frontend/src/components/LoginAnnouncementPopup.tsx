@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +11,10 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import { api } from "@/src/api";
 import { theme } from "@/src/theme";
+import { splitAnnouncementMessage } from "@/src/components/announcementLinks";
 
 type Announcement = {
   id: string;
@@ -30,10 +34,16 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [completed, setCompleted] = useState(false);
+  const [linkFeedback, setLinkFeedback] = useState("");
   const doneRef = useRef(false);
   const requestRef = useRef(0);
   const onDoneRef = useRef(onDone);
+  const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   onDoneRef.current = onDone;
+
+  useEffect(() => () => {
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
+  }, []);
 
   const finish = useCallback(() => {
     if (doneRef.current) return;
@@ -75,6 +85,44 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
       return;
     }
     finish();
+  };
+
+  const showLinkFeedback = (message: string) => {
+    setLinkFeedback(message);
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
+    feedbackTimeoutRef.current = setTimeout(() => setLinkFeedback(""), 2500);
+  };
+
+  const openAnnouncementLink = (url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (
+        (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+        !parsed.hostname
+      ) {
+        showLinkFeedback("Lien invalide.");
+        return;
+      }
+
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      void Linking.openURL(parsed.href).catch(() => {
+        showLinkFeedback("Impossible d’ouvrir ce lien.");
+      });
+    } catch {
+      showLinkFeedback("Lien invalide.");
+    }
+  };
+
+  const copyAnnouncementLink = async (url: string) => {
+    try {
+      await Clipboard.setStringAsync(url);
+      showLinkFeedback("Lien copié dans le presse-papiers.");
+    } catch {
+      showLinkFeedback("Impossible de copier ce lien.");
+    }
   };
 
   const announcement = announcements[currentIndex];
@@ -176,8 +224,36 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
                 testID="login-announcement-message-scroll"
               >
                 <Text style={styles.message} testID="login-announcement-message">
-                  {announcement.message}
+                  {splitAnnouncementMessage(announcement.message).map((part, index) =>
+                    part.type === "link" ? (
+                      <Text
+                        key={`announcement-link-${index}`}
+                        style={styles.messageLink}
+                        onPress={() => openAnnouncementLink(part.value)}
+                        onLongPress={() => void copyAnnouncementLink(part.value)}
+                        accessibilityRole="link"
+                        accessibilityLabel={part.value}
+                        accessibilityHint="Appuyez pour ouvrir ou maintenez pour copier"
+                        testID={`login-announcement-link-${index}`}
+                      >
+                        {part.value}
+                      </Text>
+                    ) : (
+                      <React.Fragment key={`announcement-text-${index}`}>
+                        {part.value}
+                      </React.Fragment>
+                    ),
+                  )}
                 </Text>
+                {linkFeedback ? (
+                  <Text
+                    style={styles.linkFeedback}
+                    accessibilityLiveRegion="polite"
+                    testID="login-announcement-link-feedback"
+                  >
+                    {linkFeedback}
+                  </Text>
+                ) : null}
               </ScrollView>
 
               <View style={styles.footer}>
@@ -307,6 +383,17 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     fontSize: 15,
     lineHeight: 23,
+  },
+  messageLink: {
+    color: theme.colors.primary,
+    fontWeight: "700",
+    textDecorationLine: "underline",
+  },
+  linkFeedback: {
+    color: theme.colors.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 10,
   },
   footer: {
     paddingHorizontal: 20,
