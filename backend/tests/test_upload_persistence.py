@@ -80,6 +80,7 @@ def test_upload_route_reads_the_configured_persistent_volume(tmp_path, monkeypat
 
     assert response.status_code == 200
     assert response.content == b"persistent-media"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 @pytest.mark.asyncio

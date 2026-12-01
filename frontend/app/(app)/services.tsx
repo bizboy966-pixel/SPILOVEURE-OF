@@ -19,6 +19,7 @@ import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { theme } from "@/src/theme";
 import { SideMenu } from "@/src/components/SideMenu";
+import { getPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 const ORANGE = "#FF7A00";
 const ORANGE_DARK = "#E26A00";
@@ -79,19 +80,23 @@ export default function Services() {
   const load = useCallback(async () => {
     try {
       const [f, e, p, t] = await Promise.all([
-        api.get<any[]>("/formations").catch(() => []),
-        api.get<any[]>("/ebooks").catch(() => []),
+        api.get<any[]>("/formations").catch(() => null),
+        api.get<any[]>("/ebooks").catch(() => null),
         api.get<any[]>("/premium-apps").catch(() => []),
         api.get<any>("/settings/trading").catch(() => ({})),
       ]);
+      if (Array.isArray(f)) setPublicCatalog(user?.id, "formations", f);
+      if (Array.isArray(e)) setPublicCatalog(user?.id, "ebooks", e);
+      const formations = Array.isArray(f) ? f : getPublicCatalog<any>(user?.id, "formations") || [];
+      const ebooks = Array.isArray(e) ? e : getPublicCatalog<any>(user?.id, "ebooks") || [];
       setCounts({
-        formations: Array.isArray(f) ? f.length : 0,
-        ebooks: Array.isArray(e) ? e.length : 0,
+        formations: formations.length,
+        ebooks: ebooks.length,
         premium_apps: Array.isArray(p) ? p.length : 0,
         trading_enabled: !!(t?.enabled && t?.telegram_url),
       });
     } catch {}
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     load();
