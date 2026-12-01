@@ -1,6 +1,6 @@
 - [Périmètre SPILOVEURE Chat](chat-scope.md) — ajout isolé, référence visuelle imposée et architecture à présenter avant développement.
 - [Style professionnel SPILOVEURE](visual-standard.md) — conserver l’identité de marque et le rendu professionnel de la refonte pour toutes les constructions et modifications.
-- [Contextes de dépendances](dependency-contexts.md) — distinguer les dépendances locales de l’application construite sur Hostinger.
+- [Contextes de déploiement et dépendances](dependency-contexts.md) — vérifier `origin/main` pour Hostinger et distinguer le push du déploiement VPS.
 - [Inscription et sessions distinctes](registration-sessions.md) — le Chat vérifié par e-mail doit rester accessible sans activation ni session principale valide.
 - [Identifiants legacy en double](login-duplicate-identifiers.md) — un identifiant partagé n’authentifie qu’un compte si un seul hash correspond au mot de passe.
 - [Mot de passe admin au démarrage](admin-bootstrap-password.md) — les variables d’environnement initialisent le compte admin, mais ne doivent pas réécrire son mot de passe à chaque redémarrage.
