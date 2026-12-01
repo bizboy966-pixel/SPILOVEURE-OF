@@ -70,7 +70,7 @@ export function InstallAppCard() {
   const [error, setError] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState<null | "ios" | "manual">(null);
   const [helpAcked, setHelpAcked] = useState(false);
-  const unsubRef = useRef<() => void>();
+  const unsubRef = useRef<(() => void) | null>(null);
 
   const platform: PwaPlatform = state.platform || getPlatform();
 
