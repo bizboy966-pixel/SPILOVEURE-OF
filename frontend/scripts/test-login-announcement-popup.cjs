@@ -8,6 +8,8 @@ const ts = require("typescript");
 const root = path.join(__dirname, "..");
 const popup = fs.readFileSync(path.join(root, "src/components/LoginAnnouncementPopup.tsx"), "utf8");
 const announcementLinks = fs.readFileSync(path.join(root, "src/components/announcementLinks.ts"), "utf8");
+const announcementCache = fs.readFileSync(path.join(root, "src/announcements/cache.ts"), "utf8");
+const backgroundSync = fs.readFileSync(path.join(root, "src/components/OfflinePublicContentSync.tsx"), "utf8");
 const layout = fs.readFileSync(path.join(root, "app/(app)/_layout.tsx"), "utf8");
 const backend = fs.readFileSync(path.join(root, "../backend/server.py"), "utf8");
 
@@ -18,6 +20,52 @@ function loadAnnouncementLinkParser() {
   const module = { exports: {} };
   vm.runInNewContext(compiled, { module, exports: module.exports });
   return module.exports.splitAnnouncementMessage;
+}
+
+function loadAnnouncementCache() {
+  const stored = new Map();
+  let resolveResponse;
+  let requests = 0;
+  const response = new Promise(resolve => { resolveResponse = resolve; });
+  const storage = {
+    async getItem(key, fallback) {
+      return stored.has(key) ? stored.get(key) : fallback;
+    },
+    async setItem(key, value) {
+      stored.set(key, value);
+      return true;
+    },
+  };
+  const compiled = ts.transpileModule(announcementCache, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const module = { exports: {} };
+  vm.runInNewContext(compiled, {
+    module,
+    exports: module.exports,
+    Date,
+    JSON,
+    Map,
+    Promise,
+    encodeURIComponent,
+    require(name) {
+      if (name === "@/src/api") {
+        return { api: { get: path => {
+          assert.equal(path, "/announcements");
+          requests++;
+          return response;
+        } } };
+      }
+      if (name === "@/src/utils/storage") return { storage };
+      throw new Error(`Unexpected import: ${name}`);
+    },
+  });
+  return {
+    cache: module.exports,
+    stored,
+    resolveResponse,
+    requestCount: () => requests,
+  };
 }
 
 test("announcement messages preserve plain text and split HTTP(S) links cleanly", () => {
@@ -53,9 +101,52 @@ test("announcement links open safely and support long-press clipboard feedback",
 });
 
 test("login announcement popup loads the existing active-announcements endpoint", () => {
-  assert.match(popup, /api\.get<Announcement\[\]>\("\/announcements"\)/);
-  assert.match(popup, /if \(!Array\.isArray\(result\)\)/);
+  assert.match(announcementCache, /api\.get<unknown>\("\/announcements"\)/);
+  assert.match(popup, /preloadAnnouncements\(userId\)/);
   assert.match(popup, /if \(result\.length === 0\) finish\(\)/);
+});
+
+test("announcements are cached per account and preloaded without blocking the page", () => {
+  assert.match(announcementCache, /CACHE_KEY_PREFIX/);
+  assert.match(announcementCache, /encodeURIComponent\(userId\)/);
+  assert.match(announcementCache, /CACHE_TTL_MS/);
+  assert.match(backgroundSync, /preloadAnnouncements\(userId\)/);
+  assert.match(popup, /getCachedAnnouncements\(userId\)/);
+  assert.match(popup, /window\.addEventListener\("online"/);
+  assert.match(popup, /const visible = !completed && announcements\.length > 0/);
+  assert.doesNotMatch(popup, /Chargement des annonces|login-announcement-loading/);
+});
+
+test("announcement preloads are deduplicated and cache only public announcement fields per account", async () => {
+  const harness = loadAnnouncementCache();
+  const firstRequest = harness.cache.preloadAnnouncements("user-a");
+  const secondRequest = harness.cache.preloadAnnouncements("user-a");
+  await Promise.resolve();
+  assert.equal(harness.requestCount(), 1);
+
+  harness.resolveResponse([
+    {
+      id: "notice-1",
+      title: "Important",
+      message: "Message public",
+      priority: "importante",
+      email: "private@example.invalid",
+    },
+    { id: "notice-old", message: "Désactivée", active: false },
+    { id: "notice-expired", message: "Expirée", ends_at: "2000-01-01T00:00:00Z" },
+  ]);
+
+  const [first, second] = await Promise.all([firstRequest, secondRequest]);
+  assert.deepEqual(JSON.parse(JSON.stringify(first)), [
+    { id: "notice-1", title: "Important", message: "Message public", priority: "importante" },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(second)), JSON.parse(JSON.stringify(first)));
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await harness.cache.getCachedAnnouncements("user-a"))),
+    JSON.parse(JSON.stringify(first)),
+  );
+  assert.equal(await harness.cache.getCachedAnnouncements("user-b"), null);
+  assert.equal(JSON.stringify(first).includes("private@example.invalid"), false);
 });
 
 test("each announcement is fully readable in a bounded, scrollable modal", () => {

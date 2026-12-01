@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 
 import { useAuth } from "@/src/auth";
 import { api } from "@/src/api";
+import { preloadAnnouncements } from "@/src/announcements/cache";
 import { setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 export function OfflinePublicContentSync() {
@@ -12,6 +13,7 @@ export function OfflinePublicContentSync() {
   const refreshPublicContent = useCallback(() => {
     api.get("/config", { auth: false }).catch(() => {});
     if (!userId) return;
+    void preloadAnnouncements(userId).catch(() => {});
     api.get<any[]>("/formations")
       .then((rows) => { if (Array.isArray(rows)) setPublicCatalog(userId, "formations", rows); })
       .catch(() => {});
