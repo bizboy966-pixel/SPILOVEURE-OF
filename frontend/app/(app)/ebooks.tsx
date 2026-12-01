@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator, FlatList, Image, Linking, Platform, RefreshControl,
+  ActivityIndicator, FlatList, Linking, Platform, RefreshControl,
   StyleSheet, Text, TouchableOpacity, View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 
 import { api, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { EmptySoon } from "@/src/components/EmptySoon";
+import { getPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
+import { useAuth } from "@/src/auth";
 
 type Ebook = { id: string; title: string; description?: string; image_url?: string; pdf_url?: string };
 
@@ -26,17 +29,23 @@ async function openUrl(url: string) {
 
 export default function EbooksScreen() {
   const router = useRouter();
-  const [items, setItems] = useState<Ebook[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [items, setItems] = useState<Ebook[]>(() => getPublicCatalog<Ebook>(userId, "ebooks") || []);
+  const [loading, setLoading] = useState(() => !getPublicCatalog(userId, "ebooks"));
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const r = await api.get<Ebook[]>("/ebooks");
-      setItems(Array.isArray(r) ? r : []);
-    } catch { setItems([]); }
+      const rows = Array.isArray(r) ? r : [];
+      setPublicCatalog(userId, "ebooks", rows);
+      setItems(rows);
+    } catch {
+      if (!getPublicCatalog(userId, "ebooks")) setItems([]);
+    }
     finally { setLoading(false); }
-  }, []);
+  }, [userId]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -66,7 +75,14 @@ export default function EbooksScreen() {
             <View style={styles.card} testID={`ebook-card-${item.id}`}>
               <View style={{ flexDirection: "row", gap: 12 }}>
                 {item.image_url ? (
-                  <Image source={{ uri: resolveMediaUrl(item.image_url) }} style={styles.cover} resizeMode="cover" />
+                  <Image
+                    source={{ uri: resolveMediaUrl(item.image_url) }}
+                    style={styles.cover}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    transition={120}
+                    recyclingKey={item.id}
+                  />
                 ) : (
                   <View style={[styles.cover, styles.coverPlaceholder]}>
                     <Ionicons name="book" size={32} color={theme.colors.primary} />

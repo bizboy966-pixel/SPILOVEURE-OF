@@ -200,37 +200,38 @@ async def lifespan(app: FastAPI):
     try:
         from chat import start_retention_worker as _start_retention  # noqa: WPS433
         retention_task = asyncio.create_task(_start_retention(db))
-        # Reconcile supported automatic payments if a webhook was lost.
-        asyncio.create_task(_automatic_payment_reconciliation_loop(db))
-        # v27m (Phase 5) — Biz-transPay server-side polling every 4s.
-        try:
-            from biztranspay import polling_loop as _btp_poll
-            asyncio.create_task(_btp_poll(db))
-            log.info("Biz-transPay polling worker scheduled (4-sec interval)")
-        except Exception as _btp_e:
-            log.warning(f"Biz-transPay polling worker failed to start: {_btp_e}")
-        try:
-            from moneyfusion import payout_polling_loop as _mf_payout_poll
-            moneyfusion_payout_task = asyncio.create_task(_mf_payout_poll(db))
-            log.info("MoneyFusion payout polling worker scheduled (30-sec interval)")
-        except Exception as _mf_e:
-            log.warning("MoneyFusion payout polling worker failed to start: %s", _mf_e)
-        # v27o (2026-02-20) — Mission window opener notification watcher.
-        try:
-            from missions import mission_window_watcher as _mission_watch
-            asyncio.create_task(_mission_watch(db))
-            log.info("Mission window watcher scheduled (60-sec interval)")
-        except Exception as _mw_e:
-            log.warning(f"Mission window watcher failed to start: {_mw_e}")
-        try:
-            from special_tasks import special_task_notify_watcher as _st_watch
-            asyncio.create_task(_st_watch(db))
-            log.info("Special task notification watcher scheduled (20-sec interval)")
-        except Exception as _st_e:
-            log.warning(f"Special task watcher failed to start: {_st_e}")
         log.info("Chat retention worker scheduled")
     except Exception as _e:
-        log.warning(f"Chat retention worker failed to start: {_e}")
+        log.warning("Chat retention worker failed to start: %s", _e)
+    # A failure importing an optional feature must not disable payment polling.
+    try:
+        asyncio.create_task(_automatic_payment_reconciliation_loop(db))
+    except Exception as _e:
+        log.warning("Automatic payment reconciliation failed to start: %s", _e)
+    try:
+        from biztranspay import polling_loop as _btp_poll
+        asyncio.create_task(_btp_poll(db))
+        log.info("Biz-transPay polling worker scheduled (4-sec interval)")
+    except Exception as _btp_e:
+        log.warning("Biz-transPay polling worker failed to start: %s", _btp_e)
+    try:
+        from moneyfusion import payout_polling_loop as _mf_payout_poll
+        moneyfusion_payout_task = asyncio.create_task(_mf_payout_poll(db))
+        log.info("MoneyFusion payout polling worker scheduled (30-sec interval)")
+    except Exception as _mf_e:
+        log.warning("MoneyFusion payout polling worker failed to start: %s", _mf_e)
+    try:
+        from missions import mission_window_watcher as _mission_watch
+        asyncio.create_task(_mission_watch(db))
+        log.info("Mission window watcher scheduled (60-sec interval)")
+    except Exception as _mw_e:
+        log.warning("Mission window watcher failed to start: %s", _mw_e)
+    try:
+        from special_tasks import special_task_notify_watcher as _st_watch
+        asyncio.create_task(_st_watch(db))
+        log.info("Special task watcher scheduled (20-sec interval)")
+    except Exception as _st_e:
+        log.warning("Special task watcher failed to start: %s", _st_e)
     from messenger_delivery import delivery_worker
     messenger_delivery_task = asyncio.create_task(delivery_worker(db))
     from messenger_files import file_retention_worker

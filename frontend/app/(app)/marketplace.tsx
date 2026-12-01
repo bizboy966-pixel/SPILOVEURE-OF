@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform,
+  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, RefreshControl, SafeAreaView, ScrollView, Share, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
+import { Image } from "expo-image";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
 import { BottomNav } from "@/src/components/BottomNav";
 import { theme } from "../../src/theme";
@@ -22,6 +23,7 @@ import {
   marketplaceConversationRoute, marketplaceListingUrl, marketplaceReturnRoute,
   marketplaceShareMessage,
 } from "@/src/marketplace/marketplaceFlow";
+import { getPublicCatalog, prefetchMediaUrls, setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 type Review = { id: string; user_id: string; username: string; rating: number; comment: string; at: string };
 type ListingComment = {
@@ -53,9 +55,10 @@ function MarketplaceScreenInner() {
   const isApkWebView = isAndroidApkWebView();
   const ScreenContainer = isApkWebView ? View : SafeAreaView;
   const { user: mainUser } = useAuth();
+  const userId = mainUser?.id;
   const { user: chatUser, loading: chatLoading, refresh: refreshChat } = useChat();
-  const [items, setItems] = useState<Listing[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<Listing[]>(() => getPublicCatalog<Listing>(userId, "marketplace") || []);
+  const [loading, setLoading] = useState(() => !getPublicCatalog(userId, "marketplace"));
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -92,15 +95,19 @@ function MarketplaceScreenInner() {
     setLoadError("");
     try {
       const result = await api.get<{ items: Listing[] }>("/marketplace");
-      setItems(result.items || []);
+      const rows = result.items || [];
+      setPublicCatalog(userId, "marketplace", rows);
+      setItems(rows);
       api.post("/marketplace/mark-seen").catch(() => {});
     } catch (error: any) {
-      setLoadError(error?.detail || "Impossible de charger les annonces. Vérifiez votre connexion puis réessayez.");
+      if (!getPublicCatalog(userId, "marketplace")?.length) {
+        setLoadError(error?.detail || "Impossible de charger les annonces. Vérifiez votre connexion puis réessayez.");
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [userId]);
   useEffect(() => { void load(); }, [load]);
 
   const markedSeenRef = useRef<Set<string>>(new Set());
@@ -111,6 +118,9 @@ function MarketplaceScreenInner() {
     catch { markedSeenRef.current.delete(id); }
   }, []);
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    prefetchMediaUrls((viewableItems || []).slice(0, 2).flatMap((visible: any) =>
+      (visible?.item?.images || []).slice(0, 2),
+    ));
     for (const visible of viewableItems || []) {
       if (visible?.item?.id) markListingSeen(visible.item.id);
     }
@@ -507,7 +517,10 @@ function MarketplaceScreenInner() {
                   <>
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
-                      resizeMode="contain"
+                      contentFit="contain"
+                      cachePolicy="memory-disk"
+                      transition={120}
+                      recyclingKey={`${item.id}-${mediaIndex}`}
                       style={StyleSheet.absoluteFill}
                       testID={`mk-image-${item.id}-${mediaIndex}`}
                     />

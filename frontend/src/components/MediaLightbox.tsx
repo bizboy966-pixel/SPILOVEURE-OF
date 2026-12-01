@@ -11,8 +11,9 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from "react-native";
+import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { resolveMediaUrl } from "@/src/api";
 
@@ -92,8 +93,13 @@ export function MediaLightbox({
                 }}
               />
             ) : (
-              <Image source={{ uri: resolveMediaUrl(current.url) }} resizeMode="contain"
-                     style={{ width: 360, height: 480 }} />
+              <Image
+                source={{ uri: resolveMediaUrl(current.url) }}
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                transition={120}
+                style={{ width: 360, height: 480 }}
+              />
             )
           ) : current?.kind === "video" ? (
             isWeb ? (
