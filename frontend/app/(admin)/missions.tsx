@@ -6,7 +6,7 @@
  *   2) Retraits   — pending mission-withdrawal requests (validate / reject).
  *   3) Statistiques — totals + per-type breakdown.
  */
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -40,31 +40,41 @@ export default function AdminMissions() {
   const [wdFilter, setWdFilter] = useState<"" | "pending" | "validated" | "rejected">("pending");
   const [schedule, setSchedule] = useState<any | null>(null);
   const [savingSched, setSavingSched] = useState(false);
+  const [savingMission, setSavingMission] = useState(false);
+  const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const saveLock = useRef(false);
+  const withdrawalActionLock = useRef(false);
   const [payout, setPayout] = useState<any | null>(null);
   const [payoutMin, setPayoutMin] = useState<string>("");
   const [payoutFee, setPayoutFee] = useState<string>("");
   const [savingPayout, setSavingPayout] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
-      const [list, s, w, sched, po] = await Promise.all([
-        api.get<any[]>(`/admin/missions${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-        api.get<any>("/admin/missions/stats"),
-        api.get<any>(`/admin/mission-withdrawals${wdFilter ? `?status=${wdFilter}` : ""}`),
-        api.get<any>("/admin/missions-schedule"),
-        api.get<any>("/admin/mission-payout"),
-      ]);
-      setItems(list || []);
-      setStats(s);
-      setWithdrawals(w.items || []);
-      setSchedule(sched || null);
-      setPayout(po || null);
-      if (po?.config) {
-        setPayoutMin(String(po.config.min_withdrawal ?? ""));
-        setPayoutFee(String(po.config.fee_percent ?? ""));
+      if (tab === "missions") {
+        setItems((await api.get<any[]>(`/admin/missions${q ? `?q=${encodeURIComponent(q)}` : ""}`)) || []);
+      } else if (tab === "stats") {
+        setStats(await api.get<any>("/admin/missions/stats"));
+      } else if (tab === "withdrawals") {
+        const result = await api.get<any>(`/admin/mission-withdrawals${wdFilter ? `?status=${wdFilter}` : ""}`);
+        setWithdrawals(result.items || []);
+      } else if (tab === "schedule") {
+        setSchedule(await api.get<any>("/admin/missions-schedule"));
+      } else if (tab === "payout") {
+        const result = await api.get<any>("/admin/mission-payout");
+        setPayout(result || null);
+        if (result?.config) {
+          setPayoutMin(String(result.config.min_withdrawal ?? ""));
+          setPayoutFee(String(result.config.fee_percent ?? ""));
+        }
       }
-    } catch {}
-  }, [q, wdFilter]);
+    } catch (e: any) {
+      const detail = e?.detail;
+      setLoadError(typeof detail === "string" ? detail : detail ? JSON.stringify(detail) : e?.message || "Impossible de charger les données.");
+    }
+  }, [q, tab, wdFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -86,21 +96,25 @@ export default function AdminMissions() {
       if (typeof window !== "undefined") window.alert("❌ Frais doit être entre 0 et 100.");
       return;
     }
+    if (saveLock.current) return;
+    saveLock.current = true;
     setSavingPayout(true);
     try {
       const r = await api.put<any>("/admin/mission-payout", { min_withdrawal: minV, fee_percent: feeV });
+      setPayout((previous: any) => ({ ...(previous || {}), config: r.config }));
       if (typeof window !== "undefined") window.alert(`✅ Configuration mise à jour\nMinimum : ${r.config.min_withdrawal} FCFA\nFrais : ${r.config.fee_percent}%`);
-      await load();
     } catch (e: any) {
       const msg = e?.detail ? (typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail)) : "Échec";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);
     } finally {
+      saveLock.current = false;
       setSavingPayout(false);
     }
   };
 
   const saveSchedule = async () => {
-    if (!schedule) return;
+    if (!schedule || saveLock.current) return;
+    saveLock.current = true;
     setSavingSched(true);
     try {
       const r = await api.put<any>("/admin/missions-schedule", schedule.schedule);
@@ -110,6 +124,7 @@ export default function AdminMissions() {
       const msg = e?.detail ? (typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail)) : "Échec";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);
     } finally {
+      saveLock.current = false;
       setSavingSched(false);
     }
   };
@@ -131,6 +146,9 @@ export default function AdminMissions() {
       if (typeof window !== "undefined") window.alert("❌ Récompense invalide");
       return;
     }
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSavingMission(true);
     try {
       const body = {
         title,
@@ -144,10 +162,13 @@ export default function AdminMissions() {
         expires_at: editing.expires_at ? String(editing.expires_at) : null,
         active: editing.active !== false,
       };
-      if (editing.id) await api.put(`/admin/missions/${editing.id}`, body);
-      else await api.post(`/admin/missions`, body);
+      const saved = editing.id
+        ? await api.put<any>(`/admin/missions/${editing.id}`, body)
+        : await api.post<any>("/admin/missions", body);
+      setItems((previous) => editing.id
+        ? previous.map((row) => row.id === editing.id ? { ...row, ...saved } : row)
+        : [saved, ...previous]);
       setEditing(null);
-      await load();
       if (typeof window !== "undefined") window.alert("✅ Mission enregistrée");
     } catch (e: any) {
       const msg = e?.detail
@@ -155,12 +176,18 @@ export default function AdminMissions() {
         : "Échec de l'enregistrement";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);
       else Alert.alert("Erreur", msg);
+    } finally {
+      saveLock.current = false;
+      setSavingMission(false);
     }
   };
 
   const del = async (m: any) => {
     if (typeof window !== "undefined" && !window.confirm(`Supprimer "${m.title}" ?`)) return;
-    try { await api.delete(`/admin/missions/${m.id}`); await load(); } catch (e: any) {
+    try {
+      await api.delete(`/admin/missions/${m.id}`);
+      setItems((previous) => previous.filter((row) => row.id !== m.id));
+    } catch (e: any) {
       const msg = e?.detail ? (typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail)) : "Échec";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);
       else Alert.alert("Erreur", msg);
@@ -170,14 +197,24 @@ export default function AdminMissions() {
   const decide = async (w: any, action: "validate" | "reject") => {
     const label = action === "validate" ? "Valider" : "Rejeter";
     if (typeof window !== "undefined" && !window.confirm(`${label} le retrait de ${Math.round(w.amount)} FCFA (${TYPE_LABEL[w.wallet] || w.wallet}) pour ${w.username || w.user_id} ?`)) return;
+    if (withdrawalActionLock.current) return;
+    withdrawalActionLock.current = true;
+    setBusyWithdrawalId(w.id);
     try {
-      await api.post(`/admin/mission-withdrawals/${w.id}/action`, { action });
-      await load();
+      const result = await api.post<any>(`/admin/mission-withdrawals/${w.id}/action`, { action });
+      if (result?.ok === false) throw new Error(result.message || result.detail || "Le serveur n’a pas confirmé l’opération.");
+      const status = result?.status || (action === "validate" ? "validated" : "rejected");
+      setWithdrawals((previous) => wdFilter
+        ? previous.filter((row) => row.id !== w.id)
+        : previous.map((row) => row.id === w.id ? { ...row, status } : row));
       if (typeof window !== "undefined") window.alert(`✅ Retrait ${action === "validate" ? "validé" : "rejeté"}`);
     } catch (e: any) {
       const msg = e?.detail ? (typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail)) : "Échec";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);
       else Alert.alert("Erreur", msg);
+    } finally {
+      withdrawalActionLock.current = false;
+      setBusyWithdrawalId(null);
     }
   };
 
@@ -219,6 +256,9 @@ export default function AdminMissions() {
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 80 }}>
+        {loadError ? (
+          <Text testID="missions-admin-load-error" style={styles.loadError}>{loadError}</Text>
+        ) : null}
         {tab === "missions" && (
           <>
             <View style={styles.searchBox}>
@@ -311,8 +351,8 @@ export default function AdminMissions() {
                 </TouchableOpacity>
 
                 <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: theme.colors.success }]} onPress={save} testID="m-save">
-                    <Text style={styles.btnTxt}>💾 Enregistrer</Text>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: theme.colors.success, opacity: savingMission ? 0.65 : 1 }]} onPress={save} disabled={savingMission} testID="m-save">
+                    <Text style={styles.btnTxt}>{savingMission ? "Enregistrement…" : "💾 Enregistrer"}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={[styles.btn, { backgroundColor: theme.colors.surfaceSecondary }]} onPress={() => setEditing(null)} testID="m-cancel">
                     <Text style={[styles.btnTxt, { color: theme.colors.textPrimary }]}>Annuler</Text>
@@ -575,11 +615,13 @@ export default function AdminMissions() {
                 </View>
                 {w.status === "pending" && (
                   <View style={{ flexDirection: "column", gap: 6, marginLeft: 6 }}>
-                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} onPress={() => decide(w, "validate")} testID={`mwd-validate-${w.id}`}>
+                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success, opacity: busyWithdrawalId === w.id ? 0.65 : 1 }]} onPress={() => decide(w, "validate")} disabled={busyWithdrawalId === w.id} testID={`mwd-validate-${w.id}`}>
                       <Ionicons name="checkmark" size={14} color="#fff" />
+                      {busyWithdrawalId === w.id ? <Text style={styles.btnTxt}>Traitement…</Text> : null}
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.danger }]} onPress={() => decide(w, "reject")} testID={`mwd-reject-${w.id}`}>
+                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.danger, opacity: busyWithdrawalId === w.id ? 0.65 : 1 }]} onPress={() => decide(w, "reject")} disabled={busyWithdrawalId === w.id} testID={`mwd-reject-${w.id}`}>
                       <Ionicons name="close" size={14} color="#fff" />
+                      {busyWithdrawalId === w.id ? <Text style={styles.btnTxt}>Traitement…</Text> : null}
                     </TouchableOpacity>
                   </View>
                 )}
@@ -626,6 +668,7 @@ export default function AdminMissions() {
 const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 12 },
   hTitle: { color: "#fff", fontWeight: "800", fontSize: 16 },
+  loadError: { color: theme.colors.danger, backgroundColor: theme.colors.dangerBg, borderRadius: 10, padding: 10, marginBottom: 10, fontSize: 12, fontWeight: "700" },
   tabRow: { flexDirection: "row", gap: 6, padding: 10, paddingBottom: 0 },
   tab: { flex: 1, paddingVertical: 9, borderRadius: 22, backgroundColor: theme.colors.surfaceSecondary, alignItems: "center", borderWidth: 1, borderColor: theme.colors.border },
   tabOn: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
