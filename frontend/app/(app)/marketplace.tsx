@@ -65,8 +65,12 @@ function MarketplaceScreenInner() {
   const [mediaIdx, setMediaIdx] = useState<Record<string, number>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [audioPlaying, setAudioPlaying] = useState<string | null>(null);
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState<string | null>(null);
+  const [videoSoundBlocked, setVideoSoundBlocked] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
+  const [bottomNavHeight, setBottomNavHeight] = useState(0);
+  const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [contactTarget, setContactTarget] = useState<Listing | null>(null);
@@ -82,8 +86,11 @@ function MarketplaceScreenInner() {
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<Record<string, boolean>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const mediaScrollRefs = useRef<Record<string, ScrollView | null>>({});
+  const mediaIdxRef = useRef<Record<string, number>>({});
   const listRef = useRef<FlatList<Listing> | null>(null);
+  const filteredItemsRef = useRef<Listing[]>([]);
   const handledAction = useRef<string | null>(null);
   const lightbox = useMediaLightbox();
   const actionParam = firstParam(params.marketplaceAction);
@@ -118,14 +125,30 @@ function MarketplaceScreenInner() {
     catch { markedSeenRef.current.delete(id); }
   }, []);
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
-    prefetchMediaUrls((viewableItems || []).slice(0, 2).flatMap((visible: any) =>
-      (visible?.item?.images || []).slice(0, 2),
-    ));
-    for (const visible of viewableItems || []) {
-      if (visible?.item?.id) markListingSeen(visible.item.id);
+    const active = (viewableItems || []).find((visible: any) => visible?.isViewable && visible?.item?.id);
+    if (!active) {
+      setActiveListingId(null);
+      return;
     }
+    const listing: Listing = active.item;
+    setActiveListingId(listing.id);
+    markListingSeen(listing.id);
+
+    const currentIndex = Math.max(0, Number(active.index) || 0);
+    const currentMediaIndex = mediaIdxRef.current[listing.id] || 0;
+    const currentMedia = [
+      ...(listing.images || []).map(url => ({ kind: "image" as const, url })),
+      ...(listing.videos || []).map(url => ({ kind: "video" as const, url })),
+    ];
+    const nextListing = filteredItemsRef.current[currentIndex + 1];
+    const warmImages = [
+      currentMedia[currentMediaIndex]?.kind === "image" ? currentMedia[currentMediaIndex].url : null,
+      currentMedia[currentMediaIndex + 1]?.kind === "image" ? currentMedia[currentMediaIndex + 1].url : null,
+      nextListing?.images?.[0],
+    ];
+    prefetchMediaUrls(warmImages);
   }).current;
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 500 }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 80, minimumViewTime: 100 }).current;
 
   const fetchContacts = useCallback(async () => {
     const response = await api.get<ContactState>("/messenger/contacts");
@@ -440,15 +463,88 @@ function MarketplaceScreenInner() {
         if (id !== listing.id && audio) audio.pause();
       });
       element.currentTime = 0;
-      element.play().catch(() => {});
-      setAudioPlaying(listing.id);
+      element.play().then(() => {
+        setAudioPlaying(listing.id);
+        setAudioAutoplayBlocked(null);
+      }).catch(() => {
+        setAudioPlaying(null);
+        setAudioAutoplayBlocked(listing.id);
+      });
     }
+  };
+
+  const enableVideoSound = (listingId: string) => {
+    const video = videoRefs.current[listingId];
+    if (!video) return;
+    video.muted = false;
+    video.play().then(() => setVideoSoundBlocked(null)).catch(() => {
+      video.muted = true;
+      setVideoSoundBlocked(listingId);
+    });
   };
 
   const filteredItems = searchText.trim()
     ? items.filter(row => `${row.name} ${row.description} ${row.category} ${row.city} ${row.seller_username}`
       .toLocaleLowerCase().includes(searchText.trim().toLocaleLowerCase()))
     : items;
+  filteredItemsRef.current = filteredItems;
+  const activeListingIndex = filteredItems.findIndex(row => row.id === activeListingId);
+  const activeListing = activeListingIndex >= 0 ? filteredItems[activeListingIndex] : null;
+  const activeMedia = activeListing ? [
+    ...(activeListing.images || []).map(url => ({ kind: "image" as const, url })),
+    ...(activeListing.videos || []).map(url => ({ kind: "video" as const, url })),
+  ][mediaIdxRef.current[activeListing.id] || 0] : null;
+  const activeMediaKind = activeMedia?.kind || null;
+  const activePlaybackKey = activeMedia?.kind === "video" ? activeMedia.url : activeMedia?.kind;
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const activeId = activeListing?.id || null;
+    const activeKind = activeMediaKind;
+
+    Object.entries(audioRefs.current).forEach(([id, audio]) => {
+      if (audio && (id !== activeId || activeKind !== "image")) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+    });
+    Object.entries(videoRefs.current).forEach(([id, video]) => {
+      if (video && (id !== activeId || activeKind !== "video")) video.pause();
+    });
+    setAudioPlaying(previous => previous === activeId && activeKind === "image" ? previous : null);
+
+    if (!activeId || !activeKind) return;
+    if (activeKind === "video") {
+      const audio = audioRefs.current[activeId];
+      if (audio) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      setAudioAutoplayBlocked(null);
+      const video = videoRefs.current[activeId];
+      if (!video) return;
+      video.muted = false;
+      video.play().then(() => setVideoSoundBlocked(null)).catch(() => {
+        video.muted = true;
+        setVideoSoundBlocked(activeId);
+      });
+      return;
+    }
+
+    setVideoSoundBlocked(null);
+    if (activeListing?.audio) {
+      const audio = audioRefs.current[activeId];
+      if (!audio) return;
+      audio.currentTime = 0;
+      audio.play().then(() => {
+        setAudioPlaying(activeId);
+        setAudioAutoplayBlocked(null);
+      }).catch(() => {
+        setAudioPlaying(null);
+        setAudioAutoplayBlocked(activeId);
+      });
+    }
+  }, [activeListing?.id, activeListing?.audio, activeMediaKind, activePlaybackKey]);
 
   const renderItem = ({ item }: { item: Listing }) => {
     const media = [
@@ -456,6 +552,11 @@ function MarketplaceScreenInner() {
       ...(item.videos || []).map(url => ({ kind: "video" as const, url })),
     ];
     const index = Math.min(mediaIdx[item.id] || 0, Math.max(media.length - 1, 0));
+    const itemPosition = filteredItems.findIndex(row => row.id === item.id);
+    const isActiveListing = item.id === activeListingId;
+    const shouldPrepareListing = activeListingIndex >= 0
+      && itemPosition >= activeListingIndex
+      && itemPosition <= activeListingIndex + 1;
     const seller = item.seller_profile;
     const username = seller?.username || item.seller_username || "Vendeur";
     const avatar = seller?.avatar || "";
@@ -490,13 +591,23 @@ function MarketplaceScreenInner() {
             alwaysBounceVertical={false}
             showsHorizontalScrollIndicator={false}
             style={StyleSheet.absoluteFill}
+            onScroll={event => {
+              const width = mediaWidth || event.nativeEvent.layoutMeasurement.width;
+              if (!width || media.length < 2) return;
+              const nextIndex = Math.max(0, Math.min(media.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
+              if (mediaIdxRef.current[item.id] !== nextIndex) {
+                mediaIdxRef.current[item.id] = nextIndex;
+                setMediaIdx(previous => previous[item.id] === nextIndex
+                  ? previous
+                  : { ...previous, [item.id]: nextIndex });
+              }
+            }}
             onMomentumScrollEnd={event => {
               const width = mediaWidth || event.nativeEvent.layoutMeasurement.width;
               if (!width) return;
               const nextIndex = Math.max(0, Math.min(media.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
-              setMediaIdx(previous => previous[item.id] === nextIndex
-                ? previous
-                : { ...previous, [item.id]: nextIndex });
+              mediaIdxRef.current[item.id] = nextIndex;
+              setMediaIdx(previous => previous[item.id] === nextIndex ? previous : { ...previous, [item.id]: nextIndex });
             }}
             testID={`mk-media-carousel-${item.id}`}
           >
@@ -505,16 +616,22 @@ function MarketplaceScreenInner() {
                 key={`${entry.kind}-${entry.url}-${mediaIndex}`}
                 style={[styles.mediaSlide, { width: mediaWidth || "100%" }]}
               >
-                {entry.kind === "video" && Platform.OS === "web" && mediaIndex === index ? (
+                {entry.kind === "video" && Platform.OS === "web" && mediaIndex === index && shouldPrepareListing ? (
                   // @ts-ignore raw HTML video is supported by the Android WebView build.
                   <video
+                    ref={(element: HTMLVideoElement | null) => { videoRefs.current[item.id] = element; }}
                     src={resolveMediaUrl(entry.url)}
-                    autoPlay muted loop playsInline controls
+                    autoPlay={isActiveListing}
+                    muted={!isActiveListing}
+                    loop
+                    playsInline
+                    controls
+                    preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
                     style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#050914" }}
                     data-testid={`mk-video-${item.id}`}
                   />
                 ) : entry.kind === "image" ? (
-                  <>
+                  shouldPrepareListing && Math.abs(mediaIndex - index) <= 1 ? <>
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
                       contentFit="contain"
@@ -532,7 +649,7 @@ function MarketplaceScreenInner() {
                       accessibilityLabel="Afficher le média en plein écran"
                       testID={`mk-open-media-${item.id}`}
                     />
-                  </>
+                  </> : <View style={StyleSheet.absoluteFill} />
                 ) : (
                   <View style={styles.noMedia}>
                     <Ionicons name="image-outline" size={48} color="rgba(255,255,255,0.65)" />
@@ -558,19 +675,26 @@ function MarketplaceScreenInner() {
           <View style={styles.topOverlay} pointerEvents="box-none">
             {!!item.audio && Platform.OS === "web" && (
               <>
-                <TouchableOpacity style={styles.audioButton} onPress={() => toggleAudio(item)} testID={`mk-audio-toggle-${item.id}`}>
+                {isActiveListing && media[index]?.kind === "image" && <TouchableOpacity style={styles.audioButton} onPress={() => toggleAudio(item)} testID={`mk-audio-toggle-${item.id}`}>
                   <Ionicons name={isPlaying ? "pause" : "musical-notes"} size={15} color="#fff" />
-                  <Text style={styles.audioText}>{isPlaying ? "Pause" : "Musique"}</Text>
-                </TouchableOpacity>
+                  <Text style={styles.audioText}>{isPlaying ? "Pause" : audioAutoplayBlocked === item.id ? "Activer musique" : "Musique"}</Text>
+                </TouchableOpacity>}
                 {/* @ts-ignore RN Web audio element */}
                 <audio
                   ref={(element: HTMLAudioElement | null) => { audioRefs.current[item.id] = element; }}
                   src={resolveMediaUrl(item.audio || "")}
                   loop
-                  onEnded={() => setAudioPlaying(null)}
+                  preload={isActiveListing ? "auto" : "none"}
+                  onEnded={() => setAudioPlaying(previous => previous === item.id ? null : previous)}
                   style={{ display: "none" }}
                 />
               </>
+            )}
+            {videoSoundBlocked === item.id && isActiveListing && media[index]?.kind === "video" && (
+              <TouchableOpacity style={styles.audioButton} onPress={() => enableVideoSound(item.id)} testID={`mk-video-sound-${item.id}`}>
+                <Ionicons name="volume-high" size={15} color="#fff" />
+                <Text style={styles.audioText}>Activer le son</Text>
+              </TouchableOpacity>
             )}
             {media.length > 1 && (
               <View style={styles.mediaCount}>
@@ -750,7 +874,7 @@ function MarketplaceScreenInner() {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={styles.feedArea} onLayout={event => {
+        <View style={[styles.feedArea, { marginBottom: bottomNavHeight }]} onLayout={event => {
           const height = Math.round(event.nativeEvent.layout.height);
           if (height > 0 && height !== pageHeight) setPageHeight(height);
         }}>
@@ -760,6 +884,7 @@ function MarketplaceScreenInner() {
             contentContainerStyle={{ flexGrow: 1, backgroundColor: "#fff" }}
             keyExtractor={row => row.id}
             renderItem={renderItem}
+            scrollEnabled={filteredItems.length > 0}
             getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
@@ -981,7 +1106,9 @@ function MarketplaceScreenInner() {
           </KeyboardAvoidingView>
         </View>
       </Modal>
-      {mainUser ? <BottomNav /> : null}
+      {mainUser ? <BottomNav onHeightChange={height => {
+        setBottomNavHeight(previous => previous === height ? previous : height);
+      }} /> : null}
     </ScreenContainer>
   );
 }

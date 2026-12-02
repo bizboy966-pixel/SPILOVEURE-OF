@@ -60,7 +60,7 @@ function isActive(pathname: string, matchers: string[] | undefined): boolean {
   return matchers.some((m) => pathname.includes(m));
 }
 
-export const BottomNav: React.FC = () => {
+export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> = ({ onHeightChange }) => {
   const { t } = useI18n();
   const router = useRouter();
   const pathname = usePathname() || "";
@@ -288,7 +288,11 @@ export const BottomNav: React.FC = () => {
 
   return (
     <>
-      {!navTransition.active && <Animated.View style={[styles.floater, { transform: [{ translateY: navY }] }]} pointerEvents="box-none">
+      {!navTransition.active && <Animated.View
+        style={[styles.floater, { transform: [{ translateY: navY }] }]}
+        pointerEvents="box-none"
+        onLayout={event => onHeightChange?.(Math.round(event.nativeEvent.layout.height))}
+      >
         <View style={styles.bar} testID="bottom-nav">
           {LEFT.map((it) => renderItem(it, "L"))}
 

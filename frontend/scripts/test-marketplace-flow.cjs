@@ -58,7 +58,7 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
     assert.ok(marketplace.includes(token), `Missing Marketplace interaction: ${token}`);
   }
   assert.match(marketplace, /import \{ BottomNav \} from "@\/src\/components\/BottomNav"/);
-  assert.match(marketplace, /\{mainUser \? <BottomNav \/> : null\}/);
+  assert.match(marketplace, /\{mainUser \? <BottomNav onHeightChange=/);
 });
 
 test("Marketplace empty states are white while the media feed remains dark", () => {
@@ -72,6 +72,7 @@ test("Marketplace empty states are white while the media feed remains dark", () 
 
 test("Marketplace media swipes horizontally and details stay folded until requested", () => {
   assert.match(marketplace, /<ScrollView[\s\S]*?horizontal[\s\S]*?pagingEnabled[\s\S]*?nestedScrollEnabled/);
+  assert.match(marketplace, /onScroll=\{event => \{[\s\S]*?mediaIdxRef\.current\[item\.id\] = nextIndex/);
   assert.match(marketplace, /onMomentumScrollEnd=\{event =>/);
   assert.match(marketplace, /testID=\{`mk-media-carousel-/);
   assert.match(marketplace, /media\.length > 1 && \([\s\S]*?mediaCount/);
@@ -81,6 +82,22 @@ test("Marketplace media swipes horizontally and details stay folded until reques
   assert.match(marketplace, /const detailsExpanded = Boolean\(expanded\[item\.id\]\)/);
   assert.match(marketplace, /detailsExpanded \? "Voir moins" : "Voir plus"/);
   assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
+});
+
+test("Marketplace feed reserves the measured navigation and snaps one full listing at a time", () => {
+  assert.match(marketplace, /onHeightChange=\{height => \{/);
+  assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
+  assert.match(marketplace, /snapToInterval=\{pageHeight\}/);
+  assert.match(marketplace, /itemVisiblePercentThreshold: 80/);
+});
+
+test("Marketplace plays only the active listing audio or video and exposes sound fallbacks", () => {
+  assert.match(marketplace, /if \(audio && \(id !== activeId \|\| activeKind !== "image"\)\) \{/);
+  assert.match(marketplace, /if \(video && \(id !== activeId \|\| activeKind !== "video"\)\) video\.pause\(\)/);
+  assert.match(marketplace, /audio\.play\(\)\.then\(\(\) => \{/);
+  assert.match(marketplace, /testID=\{`mk-video-sound-\$\{item\.id\}`\}/);
+  assert.match(marketplace, /audioAutoplayBlocked === item\.id \? "Activer musique"/);
+  assert.match(marketplace, /preload=\{isActiveListing \? "auto" : "none"\}/);
 });
 
 test("Marketplace users can reply to a comment thread", () => {
