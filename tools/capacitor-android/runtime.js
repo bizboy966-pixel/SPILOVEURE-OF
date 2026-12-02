@@ -5,6 +5,7 @@ import { installApiTransport } from "./transport";
 if (Capacitor.isNativePlatform()) {
   installApiTransport(window, CapacitorHttp);
   window.__SPV_APK_INSTALLER__ = registerPlugin("ApkInstaller");
+  window.__SPV_SCREEN_PROTECTION__ = registerPlugin("ScreenProtection");
   App.addListener("appStateChange", state => {
     window.dispatchEvent(new CustomEvent("spv-capacitor-app-state", { detail: state }));
   }).catch(error => console.error("Suivi de l’état de l’application indisponible", error));

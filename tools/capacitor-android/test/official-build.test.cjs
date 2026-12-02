@@ -52,6 +52,18 @@ test("official Capacitor identity matches Expo package and embeds the frontend",
   assert.ok(gradle.includes("validateOfficialReleaseSigning"));
 });
 
+test("training video protection is wired to Android and hides the direct download action", () => {
+  const main = local("android/app/src/main/java/com/spilivere/app/MainActivity.java");
+  const plugin = local("android/app/src/main/java/com/spilivere/app/ScreenProtectionPlugin.java");
+  const runtime = local("runtime.js");
+  const frontend = read("frontend/app/(app)/formations.tsx");
+  assert.match(main, /registerPlugin\(ScreenProtectionPlugin\.class\)/);
+  assert.match(plugin, /FLAG_SECURE/);
+  assert.match(runtime, /registerPlugin\("ScreenProtection"\)/);
+  assert.match(frontend, /controlsList="nodownload noremoteplayback"/);
+  assert.match(frontend, /Suivre la formation/);
+});
+
 test("VPS test build verifies and saves the signed APK without publishing it", () => {
   const buildScript = local("build-official.cjs");
   const compose = read("deploy/hostinger/docker-compose.android.yml");

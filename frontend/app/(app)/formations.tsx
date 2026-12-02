@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Linking,
+  Modal,
   Platform,
   RefreshControl,
   StyleSheet,
@@ -21,6 +22,7 @@ import { theme } from "@/src/theme";
 import { EmptySoon } from "@/src/components/EmptySoon";
 import { getPublicCatalog, getStoredPublicCatalog, setPublicCatalog } from "@/src/media/publicCatalogCache";
 import { useAuth } from "@/src/auth";
+import { setScreenProtection } from "@/src/utils/screenProtection";
 
 type Formation = {
   id: string;
@@ -30,6 +32,7 @@ type Formation = {
   video_url?: string;
   pdf_url?: string;
   audio_url?: string;
+  server_video?: boolean;
   category?: string;
 };
 
@@ -57,7 +60,46 @@ export default function FormationsScreen() {
   const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<string | null>(null); // expanded card
+  const [player, setPlayer] = useState<Formation | null>(null);
+  const [videoSource, setVideoSource] = useState("");
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoError, setVideoError] = useState("");
+  const playerRequest = useRef(0);
   const items = catalog.userId === userId ? catalog.items : [];
+
+  const playServerVideo = async (item: Formation) => {
+    const requestId = ++playerRequest.current;
+    setPlayer(item);
+    setVideoSource("");
+    setVideoError("");
+    setVideoLoading(true);
+    void setScreenProtection(true);
+    try {
+      const ticket = await api.get<{ url: string }>(
+        `/formations/${encodeURIComponent(item.id)}/video-ticket`,
+      );
+      if (playerRequest.current === requestId) setVideoSource(resolveMediaUrl(ticket.url));
+    } catch (error: any) {
+      if (playerRequest.current === requestId) {
+        setVideoError(error?.detail || error?.message || "La vidéo n’a pas pu être ouverte.");
+      }
+    } finally {
+      if (playerRequest.current === requestId) setVideoLoading(false);
+    }
+  };
+
+  const closePlayer = () => {
+    playerRequest.current += 1;
+    setPlayer(null);
+    setVideoSource("");
+    setVideoLoading(false);
+    setVideoError("");
+    void setScreenProtection(false);
+  };
+
+  useEffect(() => () => {
+    void setScreenProtection(false);
+  }, []);
 
   const load = useCallback(async () => {
     let cached = getPublicCatalog<Formation>(userId, "formations");
@@ -160,8 +202,18 @@ export default function FormationsScreen() {
                 </View>
               </View>
 
+              {item.server_video ? (
+                <TouchableOpacity
+                  style={styles.followButton}
+                  onPress={() => playServerVideo(item)}
+                  testID={`formation-follow-${item.id}`}
+                >
+                  <Ionicons name="play-circle" size={20} color="#fff" />
+                  <Text style={styles.followButtonTxt}>Suivre la formation</Text>
+                </TouchableOpacity>
+              ) : null}
               <View style={styles.actions}>
-                {item.video_url ? (
+                {!item.server_video && item.video_url ? (
                   <ActionChip icon="play-circle" label="Vidéo" onPress={() => openUrl(item.video_url!)} testID={`formation-video-${item.id}`} />
                 ) : null}
                 {item.pdf_url ? (
@@ -175,6 +227,62 @@ export default function FormationsScreen() {
           )}
         />
       )}
+
+      <Modal
+        visible={!!player}
+        animationType="slide"
+        onRequestClose={closePlayer}
+        statusBarTranslucent
+      >
+        <SafeAreaView style={styles.playerScreen}>
+          <View style={styles.playerHeader}>
+            <TouchableOpacity style={styles.playerClose} onPress={closePlayer} accessibilityLabel="Fermer la vidéo">
+              <Ionicons name="close" size={23} color="#fff" />
+            </TouchableOpacity>
+            <Text style={styles.playerTitle} numberOfLines={2}>{player?.title || "Formation"}</Text>
+          </View>
+          <View style={styles.playerBody}>
+            {videoLoading ? (
+              <View style={styles.playerMessage}>
+                <ActivityIndicator color="#fff" size="large" />
+                <Text style={styles.playerMessageText}>Ouverture de la vidéo…</Text>
+              </View>
+            ) : videoError ? (
+              <View style={styles.playerMessage}>
+                <Ionicons name="alert-circle" size={32} color="#FCA5A5" />
+                <Text style={styles.playerMessageText}>{videoError}</Text>
+              </View>
+            ) : videoSource && Platform.OS === "web" ? (
+              // @ts-ignore RN Web uses the browser's native video controls.
+              <video
+                src={videoSource}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                controlsList="nodownload noremoteplayback"
+                disablePictureInPicture
+                draggable={false}
+                onContextMenu={(event: any) => event.preventDefault()}
+                onError={() => setVideoError("La lecture a échoué. Vérifiez votre connexion puis rouvrez la vidéo.")}
+                style={{
+                  width: "100%",
+                  maxHeight: "82vh",
+                  borderRadius: 14,
+                  backgroundColor: "#000",
+                  objectFit: "contain",
+                } as any}
+              />
+            ) : videoSource ? (
+              <View style={styles.playerMessage}>
+                <Ionicons name="play-circle" size={32} color="#fff" />
+                <Text style={styles.playerMessageText}>La lecture intégrée est disponible dans l’application Android officielle.</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.playerHint}>Lecture en ligne — aucun bouton de téléchargement n’est proposé.</Text>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -216,6 +324,32 @@ const styles = StyleSheet.create({
   cardBody: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 4 },
   more: { color: theme.colors.primary, fontWeight: "700", marginTop: 4, fontSize: 11 },
   actions: { flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" },
+  followButton: {
+    alignSelf: "center",
+    width: "100%",
+    minHeight: 50,
+    marginTop: 12,
+    borderRadius: 16,
+    backgroundColor: theme.colors.primary,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 9,
+    ...theme.shadow.card,
+  },
+  followButtonTxt: { color: "#fff", fontWeight: "800", fontSize: 15 },
   chip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 22, backgroundColor: theme.colors.primary },
   chipTxt: { color: "#fff", fontWeight: "700", fontSize: 12 },
+  playerScreen: { flex: 1, backgroundColor: "#050A15" },
+  playerHeader: {
+    minHeight: 64, paddingHorizontal: 14, paddingVertical: 10,
+    flexDirection: "row", alignItems: "center", gap: 12,
+    backgroundColor: "#0D1B3C",
+  },
+  playerClose: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
+  playerTitle: { flex: 1, color: "#fff", fontWeight: "800", fontSize: 16 },
+  playerBody: { flex: 1, alignItems: "center", justifyContent: "center", padding: 14 },
+  playerMessage: { alignItems: "center", gap: 14, padding: 24 },
+  playerMessageText: { color: "#fff", textAlign: "center", fontSize: 14, lineHeight: 20 },
+  playerHint: { color: "#CBD5E1", textAlign: "center", fontSize: 11, paddingHorizontal: 16, paddingBottom: 10 },
 });

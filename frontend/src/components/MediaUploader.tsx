@@ -2,7 +2,7 @@
  * Reusable file uploader for the admin content editor.
  *
  * Two modes per field:
- *   1. Upload from device (PC/phone) → POST /api/admin/uploads → stores URL.
+ *   1. Large images/videos use resumable chunks written directly to disk.
  *   2. Manually paste an external URL into the existing text input.
  *
  * Works on Expo Web (uses native <input type="file">). On native (mobile),
@@ -19,7 +19,7 @@ type Kind = "image" | "video" | "pdf" | "audio" | "apk";
 
 const ACCEPT: Record<Kind, string> = {
   image: "image/jpeg,image/png,image/webp,image/gif,image/svg+xml",
-  video: "video/mp4,video/quicktime,video/webm",
+  video: "video/mp4,video/quicktime,video/webm,.m4v",
   audio: "audio/mpeg,audio/wav,audio/aac,audio/mp4,audio/ogg",
   pdf: "application/pdf",
   apk: ".apk,application/vnd.android.package-archive",
@@ -41,20 +41,97 @@ const ICON: Record<Kind, any> = {
   apk: "logo-android",
 };
 
+type UploadSession = {
+  id: string;
+  chunk_size: number;
+  chunk_count: number;
+  uploaded_chunks: number[];
+  completed: boolean;
+};
+
+type UploadResult = {
+  url: string;
+  asset_id?: string;
+  server_video?: boolean;
+};
+
+async function uploadFingerprint(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) return "";
+  try {
+    const sampleSize = Math.min(file.size, 64 * 1024);
+    const first = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
+    const last = file.size > sampleSize
+      ? new Uint8Array(await file.slice(file.size - sampleSize).arrayBuffer())
+      : first;
+    const sample = new Uint8Array(first.length + last.length);
+    sample.set(first);
+    sample.set(last, first.length);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", sample);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
+
+async function optimizeImage(file: File, setStatus: (value: string) => void): Promise<File> {
+  if (
+    file.size < 1_500_000 ||
+    !file.type.startsWith("image/") ||
+    file.type === "image/gif" ||
+    file.type === "image/svg+xml" ||
+    typeof createImageBitmap === "undefined" ||
+    typeof document === "undefined"
+  ) return file;
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    setStatus("Optimisation de l’image…");
+    bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.84),
+    );
+    if (!blob || blob.type !== "image/webp" || blob.size >= file.size * 0.95) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") || "image";
+    return new File([blob], `${name}.webp`, {
+      type: "image/webp",
+      lastModified: file.lastModified,
+    });
+  } catch {
+    return file;
+  } finally {
+    bitmap?.close();
+  }
+}
+
 export function MediaUploader({
   kind,
   url,
   onChange,
+  assetId = "",
+  onAssetIdChange,
+  protectedVideo = false,
   testID,
 }: {
   kind: Kind;
   url: string;
   onChange: (newUrl: string) => void;
+  assetId?: string;
+  onAssetIdChange?: (newId: string) => void;
+  protectedVideo?: boolean;
   testID?: string;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState("");
 
   const handleChoose = () => {
     if (Platform.OS !== "web") return; // web-only for now
@@ -65,11 +142,76 @@ export function MediaUploader({
     if (!file) return;
     setErr(null);
     setBusy(true);
+    setProgress(0);
+    setStatus(kind === "image" ? "Préparation de l’image…" : "Préparation du transfert…");
     try {
-      const r = await api.upload<{ url: string }>("/admin/uploads", file);
-      onChange(r.url);
+      if (kind === "image" || kind === "video") {
+        const prepared = kind === "image" ? await optimizeImage(file, setStatus) : file;
+        const fingerprint = await uploadFingerprint(prepared);
+        const session = await api.post<UploadSession>("/admin/uploads/sessions", {
+          filename: prepared.name,
+          size: prepared.size,
+          last_modified: prepared.lastModified,
+          fingerprint,
+          kind,
+          protected_video: kind === "video" && protectedVideo,
+        });
+        const uploaded = new Set(session.uploaded_chunks || []);
+        const bytesPerChunk = session.chunk_size;
+        let completedBytes = [...uploaded].reduce((total, index) =>
+          total + Math.min(bytesPerChunk, prepared.size - index * bytesPerChunk), 0);
+        setProgress(Math.floor((completedBytes / prepared.size) * 100));
+        if (!session.completed) {
+          for (let index = 0; index < session.chunk_count; index += 1) {
+            if (uploaded.has(index)) continue;
+            const start = index * bytesPerChunk;
+            const chunk = prepared.slice(start, Math.min(prepared.size, start + bytesPerChunk));
+            setStatus(`Envoi ${Math.min(99, Math.floor((completedBytes / prepared.size) * 100))} %`);
+            let lastError: any;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              try {
+                await api.uploadChunk(
+                  `/admin/uploads/sessions/${session.id}/chunks/${index}`,
+                  chunk,
+                  (loaded) => {
+                    const percent = Math.min(
+                      99,
+                      Math.floor(((completedBytes + loaded) / prepared.size) * 100),
+                    );
+                    setProgress(percent);
+                    setStatus(`Envoi ${percent} %`);
+                  },
+                );
+                lastError = null;
+                break;
+              } catch (error) {
+                lastError = error;
+                if ((error as any)?.status && (error as any).status < 500) break;
+                if (attempt < 2) {
+                  await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+                }
+              }
+            }
+            if (lastError) throw lastError;
+            completedBytes += chunk.size;
+          }
+        }
+        setStatus("Finalisation sur le serveur…");
+        const result = await api.post<UploadResult>(
+          `/admin/uploads/sessions/${session.id}/complete`,
+        );
+        onChange(result.url || "");
+        if (protectedVideo) onAssetIdChange?.(result.asset_id || "");
+        setProgress(100);
+        setStatus("Enregistré sur le serveur");
+      } else {
+        const result = await api.upload<{ url: string }>("/admin/uploads", file);
+        onChange(result.url);
+        setProgress(100);
+        setStatus("Enregistré sur le serveur");
+      }
     } catch (e: any) {
-      setErr(e?.detail || "Échec de l'import.");
+      setErr(e?.detail || e?.message || "Échec de l’import. Sélectionnez le même fichier pour reprendre.");
     } finally {
       setBusy(false);
     }
@@ -95,10 +237,13 @@ export function MediaUploader({
           <Text style={styles.btnTxt}>{busy ? "Envoi…" : LABEL[kind]}</Text>
         </TouchableOpacity>
 
-        {url ? (
+        {url || assetId ? (
           <TouchableOpacity
             style={styles.clearBtn}
-            onPress={() => onChange("")}
+            onPress={() => {
+              onChange("");
+              if (assetId) onAssetIdChange?.("");
+            }}
             disabled={busy}
             testID={testID ? `${testID}-clear` : undefined}
           >
@@ -108,9 +253,17 @@ export function MediaUploader({
         ) : null}
       </View>
 
+      {busy ? (
+        <View style={styles.progressWrap} accessibilityRole="progressbar" accessibilityValue={{ now: progress }}>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${Math.max(3, progress)}%` }]} />
+          </View>
+          <Text style={styles.progressTxt}>{status} {progress}%</Text>
+        </View>
+      ) : status ? <Text style={styles.progressTxt}>{status}</Text> : null}
       {err ? <Text style={styles.err}>{err}</Text> : null}
 
-      {url ? (
+      {url || assetId ? (
         <View style={styles.preview}>
           {isImage && resolved ? (
             <Image source={{ uri: resolved }} style={styles.thumb} resizeMode="cover" />
@@ -121,9 +274,10 @@ export function MediaUploader({
           )}
           <View style={{ flex: 1 }}>
             <Text style={styles.fileTxt} numberOfLines={2}>
-              {url.startsWith("/api/uploads/") ? "📁 Importé sur le serveur" : "🔗 Lien externe"}
+              {assetId ? "📁 Vidéo protégée sur le serveur"
+                : url.startsWith("/api/uploads/") ? "📁 Importé sur le serveur" : "🔗 Lien externe"}
             </Text>
-            <Text style={styles.fileUrl} numberOfLines={1}>{url}</Text>
+            {url ? <Text style={styles.fileUrl} numberOfLines={1}>{url}</Text> : null}
           </View>
         </View>
       ) : null}
@@ -136,7 +290,11 @@ export function MediaUploader({
           type="file"
           accept={ACCEPT[kind]}
           style={{ display: "none" }}
-          onChange={(e: any) => handleFile(e?.target?.files?.[0])}
+          onChange={(e: any) => {
+            const file = e?.target?.files?.[0];
+            e.target.value = "";
+            void handleFile(file);
+          }}
         />
       )}
     </View>
@@ -159,6 +317,10 @@ const styles = StyleSheet.create({
   },
   clearTxt: { color: theme.colors.danger, fontWeight: "700", fontSize: 11 },
   err: { color: theme.colors.danger, fontSize: 11, marginTop: 4 },
+  progressWrap: { marginTop: 8 },
+  progressTrack: { height: 7, backgroundColor: theme.colors.border, borderRadius: 5, overflow: "hidden" },
+  progressFill: { height: "100%", backgroundColor: theme.colors.primary, borderRadius: 5 },
+  progressTxt: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 4 },
   preview: {
     flexDirection: "row", alignItems: "center", gap: 10,
     backgroundColor: theme.colors.surfaceSecondary,
