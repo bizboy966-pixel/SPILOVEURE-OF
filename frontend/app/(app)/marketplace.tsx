@@ -40,6 +40,7 @@ type Listing = {
   currency: string; city: string; whatsapp: string; description: string;
   views: number; reviews: Review[]; expires_at?: string;
   likes_count?: number; liked_by_me?: boolean; comments_count?: number;
+  comments_enabled?: boolean;
 };
 type ContactState = { contacts: { id: string }[]; sent: string[] };
 
@@ -336,8 +337,35 @@ function MarketplaceScreenInner() {
     }
   };
 
+  const toggleListingComments = async () => {
+    if (!commentsTarget || commentsTarget.seller_id !== mainUser?.id) return;
+    const listingId = commentsTarget.id;
+    const commentsEnabled = commentsTarget.comments_enabled === false;
+    setSocialBusy(previous => ({ ...previous, [`comments:${listingId}`]: true }));
+    try {
+      const result = await api.put<{ comments_enabled: boolean }>(
+        `/marketplace/${encodeURIComponent(listingId)}/comments-settings`,
+        { comments_enabled: commentsEnabled },
+      );
+      setCommentsTarget(previous => previous?.id === listingId
+        ? { ...previous, comments_enabled: result.comments_enabled }
+        : previous);
+      setItems(previous => previous.map(row => row.id === listingId
+        ? { ...row, comments_enabled: result.comments_enabled }
+        : row));
+      if (!result.comments_enabled) {
+        setReplyTarget(null);
+        setCommentText("");
+      }
+    } catch (error: any) {
+      setNotice({ text: error?.detail || "Impossible de modifier les commentaires de cette annonce.", error: true });
+    } finally {
+      setSocialBusy(previous => ({ ...previous, [`comments:${listingId}`]: false }));
+    }
+  };
+
   const submitComment = async () => {
-    if (!commentsTarget || !commentText.trim() || commentBusy) return;
+    if (!commentsTarget || commentsTarget.comments_enabled === false || !commentText.trim() || commentBusy) return;
     const parentCommentId = replyTarget?.id;
     setCommentBusy(true);
     try {
@@ -990,10 +1018,35 @@ function MarketplaceScreenInner() {
                 <Text style={styles.commentsTitle}>Commentaires</Text>
                 <Text style={styles.commentsSubtitle} numberOfLines={1}>{commentsTarget?.name}</Text>
               </View>
-              <TouchableOpacity onPress={() => setCommentsTarget(null)} accessibilityLabel="Fermer les commentaires" testID="mk-comments-close">
-                <Ionicons name="close" size={23} color={theme.colors.textPrimary} />
-              </TouchableOpacity>
+              <View style={styles.commentsHeaderActions}>
+                {commentsTarget && mainUser?.id === commentsTarget.seller_id && (
+                  <TouchableOpacity
+                    style={[styles.commentsToggle, commentsTarget.comments_enabled === false && styles.commentsToggleClosed]}
+                    onPress={() => void toggleListingComments()}
+                    disabled={!!socialBusy[`comments:${commentsTarget.id}`]}
+                    accessibilityRole="button"
+                    accessibilityLabel={commentsTarget.comments_enabled === false ? "Activer les commentaires" : "Fermer les commentaires"}
+                    testID="mk-comments-toggle"
+                  >
+                    {socialBusy[`comments:${commentsTarget.id}`]
+                      ? <ActivityIndicator size="small" color={theme.colors.primary} />
+                      : <Ionicons name={commentsTarget.comments_enabled === false ? "lock-open-outline" : "lock-closed-outline"} size={14} color={theme.colors.primary} />}
+                    <Text style={styles.commentsToggleText}>
+                      {commentsTarget.comments_enabled === false ? "Activer" : "Fermer"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => setCommentsTarget(null)} accessibilityLabel="Fermer les commentaires" testID="mk-comments-close">
+                  <Ionicons name="close" size={23} color={theme.colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
             </View>
+            {commentsTarget?.comments_enabled === false && (
+              <View style={styles.commentsClosedNotice} testID="mk-comments-closed">
+                <Ionicons name="lock-closed-outline" size={15} color={theme.colors.textSecondary} />
+                <Text style={styles.commentsClosedText}>Le vendeur a fermé les commentaires. Les messages publiés restent visibles.</Text>
+              </View>
+            )}
             {commentsLoading ? <ActivityIndicator color={theme.colors.primary} style={{ padding: 22 }} /> : (
               <ScrollView style={styles.commentsList} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled">
                 {comments.length ? comments.map(comment => (
@@ -1019,20 +1072,22 @@ function MarketplaceScreenInner() {
                         </TouchableOpacity>
                       )}
                     </View>
-                    <TouchableOpacity
-                      onPress={() => { setReplyTarget(comment); setCommentText(""); }}
-                      style={styles.replyButton}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Répondre à ${comment.username}`}
-                      testID={`mk-comment-reply-${comment.id}`}
-                    >
-                      <Text style={styles.replyButtonText}>Répondre</Text>
-                      {!!comment.replies?.length && (
-                        <Text style={styles.replyCount}>
-                          {comment.replies.length} {comment.replies.length > 1 ? "réponses" : "réponse"}
-                        </Text>
-                      )}
-                    </TouchableOpacity>
+                    {commentsTarget?.comments_enabled !== false && (
+                      <TouchableOpacity
+                        onPress={() => { setReplyTarget(comment); setCommentText(""); }}
+                        style={styles.replyButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Répondre à ${comment.username}`}
+                        testID={`mk-comment-reply-${comment.id}`}
+                      >
+                        <Text style={styles.replyButtonText}>Répondre</Text>
+                        {!!comment.replies?.length && (
+                          <Text style={styles.replyCount}>
+                            {comment.replies.length} {comment.replies.length > 1 ? "réponses" : "réponse"}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    )}
                     {!!comment.replies?.length && (
                       <View style={styles.replyThread}>
                         {comment.replies.map(reply => (
@@ -1068,7 +1123,7 @@ function MarketplaceScreenInner() {
                 )}
               </ScrollView>
             )}
-            {replyTarget && (
+            {replyTarget && commentsTarget?.comments_enabled !== false && (
               <View style={styles.replyingTo} testID="mk-replying-to">
                 <Text style={styles.replyingToText}>Réponse à {replyTarget.username}</Text>
                 <TouchableOpacity
@@ -1080,7 +1135,12 @@ function MarketplaceScreenInner() {
                 </TouchableOpacity>
               </View>
             )}
-            <View style={styles.commentComposer}>
+            {commentsTarget?.comments_enabled === false ? (
+              <View style={styles.commentComposerClosed} testID="mk-comment-composer-closed">
+                <Ionicons name="lock-closed-outline" size={17} color={theme.colors.textSecondary} />
+                <Text style={styles.commentComposerClosedText}>La saisie est désactivée pour cette annonce.</Text>
+              </View>
+            ) : <View style={styles.commentComposer}>
               <TextInput
                 value={commentText}
                 onChangeText={setCommentText}
@@ -1102,7 +1162,7 @@ function MarketplaceScreenInner() {
               >
                 {commentBusy ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="send" size={17} color="#fff" />}
               </TouchableOpacity>
-            </View>
+            </View>}
           </KeyboardAvoidingView>
         </View>
       </Modal>
@@ -1211,6 +1271,12 @@ const styles = StyleSheet.create({
   commentsBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(5,15,35,0.58)" },
   commentsSheet: { maxHeight: "82%", minHeight: "48%", backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 17, paddingBottom: Platform.OS === "web" ? 14 : 24 },
   commentsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  commentsHeaderActions: { flexDirection: "row", alignItems: "center", gap: 12 },
+  commentsToggle: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 10, borderRadius: 17, backgroundColor: theme.colors.primaryBg },
+  commentsToggleClosed: { backgroundColor: "#EEF2F7" },
+  commentsToggleText: { color: theme.colors.primary, fontSize: 11, fontWeight: "800" },
+  commentsClosedNotice: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 10, backgroundColor: "#F1F5F9" },
+  commentsClosedText: { flex: 1, color: theme.colors.textSecondary, fontSize: 11, lineHeight: 15 },
   commentsTitle: { color: theme.colors.textPrimary, fontSize: 17, fontWeight: "900" },
   commentsSubtitle: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 2, maxWidth: 280 },
   commentsList: { flexGrow: 1, flexShrink: 1, marginTop: 6 },
@@ -1234,6 +1300,8 @@ const styles = StyleSheet.create({
   noComments: { alignItems: "center", justifyContent: "center", paddingVertical: 34, gap: 8 },
   noCommentsText: { color: theme.colors.textSecondary, fontSize: 13 },
   commentComposer: { flexDirection: "row", alignItems: "flex-end", gap: 9, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.colors.border },
+  commentComposerClosed: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 13, borderTopWidth: 1, borderTopColor: theme.colors.border },
+  commentComposerClosedText: { color: theme.colors.textSecondary, fontSize: 12, fontWeight: "700" },
   commentInput: { flex: 1, minHeight: 44, maxHeight: 100, borderRadius: 15, backgroundColor: "#F1F5F9", paddingHorizontal: 13, paddingVertical: 10, color: theme.colors.textPrimary, fontSize: 13, outlineStyle: "none" as any },
   commentSend: { width: 42, height: 42, borderRadius: 22, backgroundColor: theme.colors.primary, alignItems: "center", justifyContent: "center" },
 });

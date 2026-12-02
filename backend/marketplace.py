@@ -50,6 +50,7 @@ class ListingCreate(BaseModel):
     city: str = Field(..., min_length=1, max_length=100)
     whatsapp: str = Field(..., min_length=6, max_length=25)
     description: str = Field(default="", max_length=2000)
+    comments_enabled: bool = True
 
 
 class Review(BaseModel):
@@ -62,6 +63,10 @@ class ListingComment(BaseModel):
     parent_comment_id: Optional[str] = Field(default=None, max_length=64)
 
 
+class ListingCommentsSettings(BaseModel):
+    comments_enabled: bool
+
+
 class ConfigUpdate(BaseModel):
     duration_days: int = Field(..., ge=1, le=365)
     enabled: bool = True
@@ -69,6 +74,9 @@ class ConfigUpdate(BaseModel):
 
 def _serialize(doc: dict) -> dict:
     out = {k: v for k, v in doc.items() if k != "_id"}
+    # Listings created before this setting existed remain open by default.
+    if "seller_id" in out:
+        out.setdefault("comments_enabled", True)
     for k in ("created_at", "approved_at", "expires_at"):
         v = out.get(k)
         if isinstance(v, datetime):
@@ -176,6 +184,7 @@ async def create_listing(data: ListingCreate, request: Request, user=Depends(req
         "city": data.city,
         "whatsapp": data.whatsapp,
         "description": data.description,
+        "comments_enabled": data.comments_enabled,
         "status": "pending_admin_review",
         "views": 0,
         "reviews": [],
@@ -264,13 +273,31 @@ async def listing_comments(
     return result
 
 
+@public.put("/marketplace/{listing_id}/comments-settings")
+async def update_listing_comments_settings(
+    listing_id: str, data: ListingCommentsSettings, request: Request,
+    user=Depends(get_current_user),
+):
+    db = request.app.state.db
+    listing = await _approved_listing(db, listing_id)
+    if listing.get("seller_id") != user.get("id"):
+        raise HTTPException(403, "Seul le vendeur peut modifier les commentaires de cette annonce.")
+    await db.marketplace_listings.update_one(
+        {"id": listing_id, "seller_id": user["id"], "status": "approved"},
+        {"$set": {"comments_enabled": data.comments_enabled}},
+    )
+    return {"comments_enabled": data.comments_enabled}
+
+
 @public.post("/marketplace/{listing_id}/comments")
 async def add_listing_comment(
     listing_id: str, body: ListingComment, request: Request,
     user=Depends(get_current_user),
 ):
     db = request.app.state.db
-    await _approved_listing(db, listing_id)
+    listing = await _approved_listing(db, listing_id)
+    if listing.get("comments_enabled", True) is False:
+        raise HTTPException(403, "Le vendeur a fermé les commentaires de cette annonce.")
     comments = db.marketplace_listing_comments
     if await comments.count_documents({"listing_id": listing_id}) >= 500:
         raise HTTPException(400, "Limite de commentaires atteinte.")

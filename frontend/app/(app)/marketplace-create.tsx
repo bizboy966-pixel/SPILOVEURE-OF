@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
 import { useI18n } from "@/src/i18n";
+import { FeatureGuard } from "@/src/components/FeatureGuard";
 
 const CATEGORIES = ["Électronique", "Vêtements", "Maison", "Beauté", "Sport", "Automobile", "Immobilier", "Alimentation", "Livres", "Services", "Autre"];
 
@@ -24,6 +25,7 @@ function MarketplaceCreateInner() {
   const [city, setCity] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [description, setDescription] = useState("");
+  const [commentsEnabled, setCommentsEnabled] = useState(true);
   const [uploading, setUploading] = useState<"img" | "vid" | "aud" | null>(null);
   const [saving, setSaving] = useState(false);
   const imgInput = useRef<HTMLInputElement | null>(null);
@@ -82,6 +84,7 @@ function MarketplaceCreateInner() {
         price: parseFloat(price) || 0,
         promo_price: promoPrice ? parseFloat(promoPrice) : null,
         city, whatsapp, description,
+        comments_enabled: commentsEnabled,
       });
       window.alert(t("marketplace.submitted"));
       router.replace("/(app)/marketplace" as any);
@@ -199,6 +202,19 @@ function MarketplaceCreateInner() {
           <View style={{ flex: 1 }}><TextInput style={styles.input} placeholder={t("marketplace.promo_price")} keyboardType="numeric" value={promoPrice} onChangeText={setPromoPrice} testID="mkc-promo" /></View>
         </View>
         <TextInput style={styles.textarea} placeholder={t("marketplace.product_description")} value={description} onChangeText={setDescription} multiline numberOfLines={4} testID="mkc-desc" />
+        <TouchableOpacity
+          style={styles.commentsSetting}
+          onPress={() => setCommentsEnabled(value => !value)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: commentsEnabled }}
+          testID="mkc-comments-enabled"
+        >
+          <Ionicons name={commentsEnabled ? "checkbox" : "square-outline"} size={21} color={commentsEnabled ? theme.colors.primary : theme.colors.textSecondary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.commentsSettingTitle}>Autoriser les commentaires</Text>
+            <Text style={styles.commentsSettingHint}>Vous pourrez aussi fermer ou rouvrir les commentaires après publication.</Text>
+          </View>
+        </TouchableOpacity>
 
         <Text style={styles.section}>{t("marketplace.location")}</Text>
         <TextInput style={styles.input} placeholder={t("marketplace.city")} value={city} onChangeText={setCity} testID="mkc-city" />
@@ -223,6 +239,9 @@ const styles = StyleSheet.create({
   lbl: { fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
   input: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, padding: 10, backgroundColor: theme.colors.surface, fontSize: 13 },
   textarea: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, padding: 10, backgroundColor: theme.colors.surface, minHeight: 80, textAlignVertical: "top" },
+  commentsSetting: { flexDirection: "row", alignItems: "flex-start", gap: 9, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+  commentsSettingTitle: { color: theme.colors.textPrimary, fontSize: 13, fontWeight: "800" },
+  commentsSettingHint: { color: theme.colors.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 3 },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.colors.surface },
   chipOn: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
@@ -242,8 +261,6 @@ const styles = StyleSheet.create({
   publishT: { color: "#fff", fontWeight: "900" },
 });
 
-
-import { FeatureGuard } from "@/src/components/FeatureGuard";
 
 export default function MarketplaceCreate() {
   const { t } = useI18n();

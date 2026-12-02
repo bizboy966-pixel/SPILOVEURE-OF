@@ -8,6 +8,7 @@
     "start": "CI=1 EXPO_NO_TELEMETRY=1 expo start --web --port 3000",
     "build": "expo export --platform web --output-dir build",
     "serve": "npx serve -s build -l ${PORT:-3000}",
+    "test:ads-comment-panel": "node --test tests/ads-comment-panel.test.cjs",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "ios": "expo start --ios",

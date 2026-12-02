@@ -8,8 +8,9 @@ from mongomock_motor import AsyncMongoMockClient
 
 import marketplace
 from marketplace import (
-    ListingComment, ListingCreate, add_listing_comment, create_listing, initialize,
-    delete_listing_comment, listing_comments, public_feed, toggle_listing_like,
+    ListingComment, ListingCommentsSettings, ListingCreate, add_listing_comment,
+    create_listing, initialize, delete_listing_comment, listing_comments,
+    public_feed, toggle_listing_like, update_listing_comments_settings,
 )
 
 
@@ -68,7 +69,7 @@ async def test_new_listing_is_saved_without_scheduling_telegram_notification(mar
         ListingCreate(
             images=["https://cdn.example.org/product.jpg"],
             name="Produit", category="Maison", price=2500, city="Lomé",
-            whatsapp="+22890000000",
+            whatsapp="+22890000000", comments_enabled=False,
         ),
         request_for(marketplace_db),
         user={"id": "seller", "username": "Shop"},
@@ -77,6 +78,7 @@ async def test_new_listing_is_saved_without_scheduling_telegram_notification(mar
     saved = await marketplace_db.marketplace_listings.find_one({"id": listing["id"]})
     assert saved["status"] == "pending_admin_review"
     assert saved["name"] == "Produit"
+    assert saved["comments_enabled"] is False
     assert calls == []
 
 
@@ -138,6 +140,66 @@ async def test_interactions_are_rejected_for_unavailable_listings(marketplace_db
             user={"id": "buyer", "username": "Buyer"},
         )
     assert getattr(error.value, "status_code", None) == 404
+
+
+@pytest.mark.asyncio
+async def test_seller_can_close_and_reopen_comments_but_other_users_cannot(marketplace_db):
+    db = marketplace_db
+    request = request_for(db)
+    existing = await add_listing_comment(
+        "listing-1", ListingComment(text="Commentaire déjà publié."), request,
+        user={"id": "buyer", "username": "Buyer"},
+    )
+
+    with pytest.raises(Exception) as unauthorized:
+        await update_listing_comments_settings(
+            "listing-1", ListingCommentsSettings(comments_enabled=False), request,
+            user={"id": "buyer"},
+        )
+    assert getattr(unauthorized.value, "status_code", None) == 403
+
+    closed = await update_listing_comments_settings(
+        "listing-1", ListingCommentsSettings(comments_enabled=False), request,
+        user={"id": "seller"},
+    )
+    assert closed == {"comments_enabled": False}
+    assert (await listing_comments("listing-1", request, user={"id": "buyer"}))[0]["id"] == existing["id"]
+    feed = await public_feed(request, user={"id": "buyer"})
+    assert feed["items"][0]["comments_enabled"] is False
+
+    with pytest.raises(Exception) as rejected:
+        await add_listing_comment(
+            "listing-1", ListingComment(text="Nouveau commentaire refusé."), request,
+            user={"id": "buyer", "username": "Buyer"},
+        )
+    assert getattr(rejected.value, "status_code", None) == 403
+    assert await db.marketplace_listing_comments.count_documents({"listing_id": "listing-1"}) == 1
+
+    reopened = await update_listing_comments_settings(
+        "listing-1", ListingCommentsSettings(comments_enabled=True), request,
+        user={"id": "seller"},
+    )
+    assert reopened == {"comments_enabled": True}
+    created = await add_listing_comment(
+        "listing-1", ListingComment(text="Les commentaires sont rouverts."), request,
+        user={"id": "buyer", "username": "Buyer"},
+    )
+    assert created["text"] == "Les commentaires sont rouverts."
+
+
+@pytest.mark.asyncio
+async def test_legacy_listing_without_comments_setting_stays_open(marketplace_db):
+    request = request_for(marketplace_db)
+    listing = await marketplace_db.marketplace_listings.find_one({"id": "listing-1"})
+    assert "comments_enabled" not in listing
+
+    feed = await public_feed(request, user={"id": "buyer"})
+    assert feed["items"][0]["comments_enabled"] is True
+    created = await add_listing_comment(
+        "listing-1", ListingComment(text="Annonce ancienne toujours ouverte."), request,
+        user={"id": "buyer", "username": "Buyer"},
+    )
+    assert created["text"] == "Annonce ancienne toujours ouverte."
 
 
 @pytest.mark.asyncio
