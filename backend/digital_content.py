@@ -6,19 +6,34 @@ can also upload files directly via POST /api/admin/uploads which returns a
 relative URL like /api/uploads/<uuid>.<ext> served by FastAPI StaticFiles.
 """
 from __future__ import annotations
+import asyncio
 import logging
 import uuid
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, List
+from typing import Literal, Optional, List
+from urllib.parse import quote, unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
 from apk_validation import InvalidApk, validate_apk, upload_content_type
+from formation_video import (
+    VIDEO_TICKET_TTL_SECONDS,
+    create_video_ticket,
+    read_video_ticket,
+    serve_video_range,
+)
 from upload_paths import UPLOADS_DIR, write_upload
+from upload_sessions import (
+    PROTECTED_VIDEO_DIR_NAME,
+    UploadCapacityError,
+    begin_upload,
+    complete_upload,
+    write_upload_chunk,
+)
 
 log = logging.getLogger("digital_content")
 
@@ -145,6 +160,130 @@ async def admin_upload_file(
     }
 
 
+@admin_router.post("/uploads/sessions")
+async def admin_begin_upload_session(
+    data: ResumableUploadIn,
+    admin=Depends(require_admin),
+):
+    admin_id = str(admin.get("id") or admin.get("_id") or admin.get("username") or "")
+    try:
+        return await asyncio.to_thread(
+            begin_upload,
+            root=UPLOADS_DIR,
+            admin_id=admin_id,
+            filename=data.filename,
+            size=data.size,
+            last_modified=data.last_modified,
+            fingerprint=data.fingerprint,
+            kind=data.kind,
+            protected_video=data.protected_video,
+        )
+    except UploadCapacityError as error:
+        raise HTTPException(507, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError:
+        log.exception("could not create admin media upload session")
+        raise HTTPException(503, "Impossible de préparer le stockage du fichier.") from None
+
+
+@admin_router.put("/uploads/sessions/{session_id}/chunks/{index}")
+async def admin_upload_session_chunk(
+    session_id: str,
+    index: int,
+    request: Request,
+    admin=Depends(require_admin),
+):
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > 8 * 1024 * 1024:
+                raise HTTPException(413, "Bloc trop volumineux.")
+        except ValueError:
+            raise HTTPException(400, "Taille de bloc invalide.") from None
+    data = await request.body()
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(413, "Bloc trop volumineux.")
+    admin_id = str(admin.get("id") or admin.get("_id") or admin.get("username") or "")
+    try:
+        return await asyncio.to_thread(
+            write_upload_chunk,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            admin_id=admin_id,
+            index=index,
+            data=data,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError:
+        log.exception("could not write admin media upload chunk")
+        raise HTTPException(503, "Échec de l’écriture du bloc sur le serveur.") from None
+
+
+@admin_router.post("/uploads/sessions/{session_id}/complete")
+async def admin_complete_upload_session(
+    session_id: str,
+    request: Request,
+    admin=Depends(require_admin),
+):
+    admin_id = str(admin.get("id") or admin.get("_id") or admin.get("username") or "")
+    try:
+        result = await asyncio.to_thread(
+            complete_upload,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            admin_id=admin_id,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError:
+        log.exception("could not finalize admin media upload")
+        raise HTTPException(503, "Le fichier n’a pas pu être finalisé sur le serveur.") from None
+
+    record = {
+        "id": result["id"],
+        "filename": result["filename"],
+        "stored_as": result["stored_as"],
+        "url": result["url"],
+        "size": result["size"],
+        "content_type": result["content_type"],
+        "protected_video": result["protected_video"],
+        "storage_backend": "vps_volume",
+        "uploaded_by": admin.get("username"),
+        "uploaded_at": datetime.now(timezone.utc),
+    }
+    try:
+        await request.app.state.db.media_uploads.update_one(
+            {"id": result["id"]},
+            {"$setOnInsert": record},
+            upsert=True,
+        )
+    except Exception:
+        log.exception("could not record completed admin media upload")
+        raise HTTPException(
+            503,
+            "Le fichier est transféré, mais son enregistrement n’a pas été confirmé. Réessayez sans fermer la page.",
+        ) from None
+    return {
+        "url": result["url"],
+        "filename": result["filename"],
+        "size": result["size"],
+        "content_type": result["content_type"],
+        "asset_id": result["id"] if result["protected_video"] else "",
+        "server_video": result["protected_video"],
+        "storage_ok": True,
+    }
+
+
 @admin_router.get("/uploads/diagnostic")
 async def uploads_diagnostic(request: Request, _=Depends(require_admin)):
     """Scan all Digital Content collections and report which files are missing.
@@ -202,6 +341,7 @@ class FormationIn(BaseModel):
     description: Optional[str] = ""
     image_url: Optional[str] = ""
     video_url: Optional[str] = ""
+    video_asset_id: Optional[str] = ""
     pdf_url: Optional[str] = ""
     audio_url: Optional[str] = ""
     category: Optional[str] = ""
@@ -240,6 +380,15 @@ class AvatarIn(BaseModel):
     avatar_url: str
 
 
+class ResumableUploadIn(BaseModel):
+    filename: str
+    size: int = Field(gt=0)
+    last_modified: int = Field(default=0, ge=0)
+    fingerprint: str = Field(default="", max_length=64, pattern="^[a-f0-9]*$")
+    kind: Literal["image", "video"]
+    protected_video: bool = False
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -256,6 +405,27 @@ async def _list(db, coll: str, only_enabled: bool) -> List[dict]:
     q = {"enabled": True} if only_enabled else {}
     docs = await db[coll].find(q, {"_id": 0}).sort([("order", 1), ("created_at", -1)]).to_list(500)
     return [_serialize(d) for d in docs]
+
+
+def _managed_video_filename(url: str | None) -> str:
+    if not url:
+        return ""
+    path = unquote(urlparse(url).path)
+    prefix = "/api/uploads/"
+    if not path.startswith(prefix):
+        return ""
+    filename = path[len(prefix):]
+    if not filename or Path(filename).name != filename:
+        return ""
+    return filename
+
+
+def _safe_training_filename(filename: str) -> bool:
+    return (
+        Path(filename).name == filename
+        and len(filename) <= 80
+        and Path(filename).suffix.lower() in ALLOWED_VIDEO_EXT
+    )
 
 
 async def _crud_create(db, coll: str, payload: dict, admin: dict) -> dict:
@@ -291,7 +461,105 @@ async def _crud_delete(db, coll: str, item_id: str) -> dict:
 # ---------------------------------------------------------------------------
 @public_router.get("/formations")
 async def list_formations(request: Request, user=Depends(get_current_user)):  # noqa: ARG001 — auth-gated
-    return await _list(request.app.state.db, "formations", only_enabled=True)
+    rows = await _list(request.app.state.db, "formations", only_enabled=True)
+    for row in rows:
+        row["server_video"] = bool(
+            row.get("video_asset_id") or _managed_video_filename(row.get("video_url"))
+        )
+        row.pop("video_asset_id", None)
+        if row["server_video"]:
+            row["video_url"] = ""
+    return rows
+
+
+@public_router.get("/formations/{item_id}/video-ticket")
+async def get_formation_video_ticket(
+    item_id: str,
+    request: Request,
+    user=Depends(get_current_user),
+):
+    db = request.app.state.db
+    formation = await db.formations.find_one(
+        {"id": item_id, "enabled": True},
+        {"_id": 0},
+    )
+    if not formation:
+        raise HTTPException(404, "Formation introuvable ou indisponible.")
+
+    asset_id = str(formation.get("video_asset_id") or "")
+    filename = ""
+    if asset_id:
+        media = await db.media_uploads.find_one(
+            {"id": asset_id, "protected_video": True, "storage_backend": "vps_volume"},
+            {"_id": 0},
+        )
+        if not media or not _safe_training_filename(str(media.get("stored_as") or "")):
+            raise HTTPException(404, "Vidéo de formation introuvable.")
+    else:
+        filename = _managed_video_filename(formation.get("video_url"))
+        if not filename or not _safe_training_filename(filename):
+            raise HTTPException(404, "Cette formation ne contient pas de vidéo importée sur le serveur.")
+
+    token = create_video_ticket(
+        formation_id=item_id,
+        user_id=str(user.get("id") or ""),
+        asset_id=asset_id,
+        filename=filename,
+    )
+    return {
+        "url": (
+            f"/api/formations/{quote(item_id, safe='')}/video-stream"
+            f"?token={quote(token, safe='')}"
+        ),
+        "expires_in": VIDEO_TICKET_TTL_SECONDS,
+    }
+
+
+@public_router.get("/formations/{item_id}/video-stream")
+async def stream_formation_video(
+    item_id: str,
+    request: Request,
+    token: str,
+):
+    claims = read_video_ticket(token, item_id)
+    db = request.app.state.db
+    formation = await db.formations.find_one(
+        {"id": item_id, "enabled": True},
+        {"_id": 0},
+    )
+    if not formation:
+        raise HTTPException(404, "Formation introuvable ou indisponible.")
+
+    asset_id = str(claims.get("asset_id") or "")
+    if asset_id:
+        if str(formation.get("video_asset_id") or "") != asset_id:
+            raise HTTPException(403, "La vidéo de cette formation a changé.")
+        media = await db.media_uploads.find_one(
+            {"id": asset_id, "protected_video": True, "storage_backend": "vps_volume"},
+            {"_id": 0},
+        )
+        if not media:
+            raise HTTPException(404, "Vidéo de formation introuvable.")
+        filename = str(media.get("stored_as") or "")
+        if not _safe_training_filename(filename):
+            raise HTTPException(404, "Vidéo de formation introuvable.")
+        video_path = Path(UPLOADS_DIR) / PROTECTED_VIDEO_DIR_NAME / filename
+        content_type = media.get("content_type")
+    else:
+        filename = str(claims.get("filename") or "")
+        if (
+            not _safe_training_filename(filename)
+            or _managed_video_filename(formation.get("video_url")) != filename
+        ):
+            raise HTTPException(403, "La vidéo de cette formation a changé.")
+        candidates = (
+            Path(UPLOADS_DIR) / filename,
+            Path(__file__).resolve().parent / "uploads" / filename,
+        )
+        video_path = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
+        content_type = None
+
+    return serve_video_range(video_path, request, content_type)
 
 
 @public_router.get("/ebooks")

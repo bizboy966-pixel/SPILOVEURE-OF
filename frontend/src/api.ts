@@ -229,6 +229,74 @@ async function request<T = any>(
   return data as T;
 }
 
+async function uploadChunkRequest<T>(
+  path: string,
+  chunk: Blob,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<T> {
+  if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
+    assertIsolatedTestRequest(BASE, path, "PUT");
+  }
+  let token = _authToken;
+  if (!token) {
+    const stored = await storage.secureGet("auth_token", "");
+    if (stored) {
+      token = stored as string;
+      _authToken = token;
+    }
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": "application/octet-stream",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (Platform.OS === "android" || Platform.OS === "ios") {
+    headers["X-SPV-App-Platform"] = Platform.OS;
+  }
+  const adminStepUpToken = isAdminRequest(path) ? getAdminStepUpToken() : null;
+  if (adminStepUpToken) headers["X-Admin-Step-Up"] = adminStepUpToken;
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `${BASE}/api${path}`);
+    xhr.timeout = 180_000;
+    Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total);
+    };
+    xhr.onerror = () => reject(new Error("Connexion interrompue pendant le transfert."));
+    xhr.ontimeout = () => reject(new Error("Le transfert a expiré. Réessayez pour le reprendre."));
+    xhr.onabort = () => reject(new Error("Transfert interrompu."));
+    xhr.onload = () => {
+      let data: any = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = xhr.responseText;
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const message = typeof data?.detail === "string"
+          ? data.detail
+          : typeof data?.message === "string" ? data.message : "Erreur serveur";
+        if (xhr.status === 401 && AUTH_ERROR_STRINGS.has(message)) {
+          _authToken = null;
+          try { _onUnauthorized?.(message); } catch { /* ignore handler bugs */ }
+        }
+        if (xhr.status === 403 && message === "ACTIVATION_REQUIRED") {
+          try { _onActivationRequired?.(); } catch { /* ignore handler bugs */ }
+        }
+        if (xhr.status === 403 && (message === "ADMIN_2FA_REQUIRED" || message === "ADMIN_2FA_SETUP_REQUIRED")) {
+          setAdminStepUpToken(null);
+          try { _onAdminStepUpRequired?.(); } catch { /* ignore handler failures */ }
+        }
+        reject({ detail: message, status: xhr.status });
+        return;
+      }
+      resolve(data as T);
+    };
+    xhr.send(chunk);
+  });
+}
+
 export const api = {
   get: <T = any>(p: string, opts: any = {}) => request<T>(p, { method: "GET", ...opts }),
   post: <T = any>(p: string, body?: any, opts: any = {}) =>
@@ -275,6 +343,11 @@ export const api = {
     }
     return data as T;
   },
+  uploadChunk: <T = any>(
+    p: string,
+    chunk: Blob,
+    onProgress?: (loaded: number, total: number) => void,
+  ) => uploadChunkRequest<T>(p, chunk, onProgress),
 };
 
 /** Resolve a server URL: relative /api/uploads/... → absolute; absolute → unchanged. */

@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
         registerPlugin(ApkInstallerPlugin.class);
+        registerPlugin(ScreenProtectionPlugin.class);
         super.onCreate(state);
         bridge.setWebViewClient(new VpsMediaClient(bridge));
         bridge.getWebView().setWebChromeClient(new ChatChromeClient(bridge));

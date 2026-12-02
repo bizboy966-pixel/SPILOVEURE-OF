@@ -136,7 +136,7 @@ function ListEmpty({ icon, label }: { icon: keyof typeof Ionicons.glyphMap; labe
 type Formation = {
   id: string;
   title: string; description: string;
-  image_url: string; video_url: string; pdf_url: string; audio_url: string;
+  image_url: string; video_url: string; video_asset_id?: string; pdf_url: string; audio_url: string;
   category: string; enabled: boolean; order: number;
 };
 
@@ -148,7 +148,7 @@ function FormationsCrud() {
 
   const empty: Formation = useMemo(() => ({
     id: "", title: "", description: "", image_url: "", video_url: "",
-    pdf_url: "", audio_url: "", category: "", enabled: true, order: 0,
+    video_asset_id: "", pdf_url: "", audio_url: "", category: "", enabled: true, order: 0,
   }), []);
 
   const load = useCallback(async () => {
@@ -232,7 +232,7 @@ function FormationsCrud() {
                 {it.category ? <Text style={styles.category}>{it.category.toUpperCase()}</Text> : null}
                 {it.description ? <Text style={styles.itemBody} numberOfLines={2}>{it.description}</Text> : null}
                 <View style={styles.linksRow}>
-                  {it.video_url ? <Mini icon="videocam" /> : null}
+                  {it.video_url || it.video_asset_id ? <Mini icon="videocam" /> : null}
                   {it.pdf_url ? <Mini icon="document-text" /> : null}
                   {it.audio_url ? <Mini icon="headset" /> : null}
                 </View>
@@ -264,8 +264,29 @@ function FormationsCrud() {
           <Field label="Catégorie" value={editing.category} onChangeText={(v) => setEditing({ ...editing, category: v })} placeholder="Ex: Trading, Marketing..." />
           <Field label="Image de couverture (URL)" value={editing.image_url} onChangeText={(v) => setEditing({ ...editing, image_url: v })} placeholder="https://..." keyboardType="url" />
           <MediaUploader kind="image" url={editing.image_url} onChange={(u) => setEditing({ ...editing, image_url: u })} testID="formation-image-upload" />
-          <Field label="Vidéo (URL YouTube ou autre)" value={editing.video_url} onChangeText={(v) => setEditing({ ...editing, video_url: v })} placeholder="https://..." keyboardType="url" />
-          <MediaUploader kind="video" url={editing.video_url} onChange={(u) => setEditing({ ...editing, video_url: u })} testID="formation-video-upload" />
+          <Field
+            label="Vidéo (URL externe ou import sur le serveur)"
+            value={editing.video_url}
+            onChangeText={(v) => setEditing((current) => current
+              ? { ...current, video_url: v, video_asset_id: "" }
+              : current)}
+            placeholder="https://..."
+            keyboardType="url"
+          />
+          <MediaUploader
+            kind="video"
+            url={editing.video_url}
+            assetId={editing.video_asset_id || ""}
+            protectedVideo
+            onChange={(u) => setEditing((current) => current
+              ? { ...current, video_url: u, video_asset_id: u ? "" : current.video_asset_id }
+              : current)}
+            onAssetIdChange={(id) => setEditing((current) => current
+              ? { ...current, video_asset_id: id, video_url: id ? "" : current.video_url }
+              : current)}
+            testID="formation-video-upload"
+          />
+          <Text style={styles.helper}>Les vidéos importées sont transférées par blocs et peuvent reprendre après une coupure. La taille maximale dépend de l’espace libre du serveur.</Text>
           <Field label="PDF (URL)" value={editing.pdf_url} onChangeText={(v) => setEditing({ ...editing, pdf_url: v })} placeholder="https://..." keyboardType="url" />
           <MediaUploader kind="pdf" url={editing.pdf_url} onChange={(u) => setEditing({ ...editing, pdf_url: u })} testID="formation-pdf-upload" />
           <Field label="Audio (URL)" value={editing.audio_url} onChangeText={(v) => setEditing({ ...editing, audio_url: v })} placeholder="https://..." keyboardType="url" />

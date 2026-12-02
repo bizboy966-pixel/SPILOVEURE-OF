@@ -22,7 +22,7 @@ const CATALOG_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 type PersistedCatalog = { version: 1; savedAt: number; rows: unknown[] };
 
 const PUBLIC_FIELDS: Record<"ebooks" | "formations", string[]> = {
-  formations: ["id", "title", "description", "image_url", "video_url", "pdf_url", "audio_url", "category"],
+  formations: ["id", "title", "description", "image_url", "video_url", "pdf_url", "audio_url", "category", "server_video"],
   ebooks: ["id", "title", "description", "image_url", "pdf_url"],
 };
 
@@ -56,10 +56,11 @@ function sanitizeRows(rows: unknown[], name: "ebooks" | "formations") {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
     const source = candidate as Record<string, unknown>;
     if (typeof source.id !== "string" || typeof source.title !== "string") return [];
-    const row: Record<string, string> = {};
+    const row: Record<string, string | boolean> = {};
     for (const field of allowed) {
       const value = source[field];
       if (typeof value === "string") row[field] = value;
+      else if (field === "server_video" && typeof value === "boolean") row[field] = value;
     }
     return [row];
   });

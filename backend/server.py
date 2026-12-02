@@ -1,6 +1,7 @@
 """SPILIVERE FastAPI backend - main entrypoint."""
 from __future__ import annotations
 import asyncio
+import mimetypes
 import os
 import re
 import logging
@@ -269,7 +270,7 @@ app = FastAPI(lifespan=lifespan, title="SPILIVERE API")
 # the old local directory remains a migration-period fallback. Returning a
 # clear French error message (410 Gone) helps admins identify missing files.
 from fastapi import APIRouter as _UploadsRouter  # noqa: E402
-from fastapi.responses import Response  # noqa: E402
+from fastapi.responses import FileResponse as _FileResponse, Response  # noqa: E402
 import object_storage as _obj_storage  # noqa: E402
 from upload_delivery import serve_uploaded_file  # noqa: E402
 
@@ -277,7 +278,34 @@ _uploads_api = _UploadsRouter()
 
 
 @_uploads_api.get("/api/uploads/{filename}")
-async def _serve_upload(filename: str):
+async def _serve_upload(filename: str, request: Request):
+    db = request.app.state.db
+    if Path(filename).name == filename:
+        # Server-imported training videos must only be read through the
+        # short-lived, range-enabled ticket route.
+        if Path(filename).suffix.lower() in ALLOWED_VIDEO_EXT:
+            training_video = await db.formations.find_one(
+                {
+                    "video_url": {
+                        "$regex": re.escape(f"/api/uploads/{filename}") + r"(?:\?.*)?$",
+                    }
+                },
+                {"_id": 1},
+            )
+            if training_video:
+                raise HTTPException(403, "Utilisez le lecteur sécurisé de la formation.")
+
+        local_path = Path(UPLOADS_DIR) / filename
+        if filename.startswith("media-") and local_path.is_file():
+            return _FileResponse(
+                local_path,
+                media_type=mimetypes.guess_type(filename)[0],
+                headers={
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
     return serve_uploaded_file(filename, UPLOADS_DIR, _obj_storage)
 
 
