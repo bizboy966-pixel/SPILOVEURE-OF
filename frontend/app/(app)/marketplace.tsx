@@ -12,7 +12,6 @@ import { FeatureGuard } from "@/src/components/FeatureGuard";
 import { BottomNav } from "@/src/components/BottomNav";
 import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
-import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 import { useAuth } from "@/src/auth";
 import { useChat } from "@/src/chat/ChatContext";
 import { clearChatLogoutMarker } from "@/src/chat/chatLaunchState";
@@ -68,6 +67,7 @@ function MarketplaceScreenInner() {
   const [audioPlaying, setAudioPlaying] = useState<string | null>(null);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState<string | null>(null);
   const [videoSoundBlocked, setVideoSoundBlocked] = useState<string | null>(null);
+  const [doubleTapLikeId, setDoubleTapLikeId] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
   const [bottomNavHeight, setBottomNavHeight] = useState(0);
@@ -90,14 +90,19 @@ function MarketplaceScreenInner() {
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const mediaScrollRefs = useRef<Record<string, ScrollView | null>>({});
   const mediaIdxRef = useRef<Record<string, number>>({});
+  const lastMediaTapRef = useRef<{ listingId: string; mediaIndex: number; at: number } | null>(null);
+  const doubleTapLikeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<Listing> | null>(null);
   const filteredItemsRef = useRef<Listing[]>([]);
   const handledAction = useRef<string | null>(null);
-  const lightbox = useMediaLightbox();
   const actionParam = firstParam(params.marketplaceAction);
   const actionSellerId = firstParam(params.sellerId);
   const actionListingId = firstParam(params.listingId);
   const listingQuery = firstParam(params.listing_id);
+
+  useEffect(() => () => {
+    if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -317,6 +322,30 @@ function MarketplaceScreenInner() {
     } finally {
       setSocialBusy(previous => ({ ...previous, [`like:${listing.id}`]: false }));
     }
+  };
+
+  const handleMediaTap = (listing: Listing, mediaIndex: number) => {
+    const now = Date.now();
+    const previousTap = lastMediaTapRef.current;
+    if (
+      previousTap
+      && previousTap.listingId === listing.id
+      && previousTap.mediaIndex === mediaIndex
+      && now - previousTap.at <= 320
+    ) {
+      lastMediaTapRef.current = null;
+      setDoubleTapLikeId(listing.id);
+      if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
+      doubleTapLikeTimerRef.current = setTimeout(() => {
+        setDoubleTapLikeId(current => current === listing.id ? null : current);
+        doubleTapLikeTimerRef.current = null;
+      }, 650);
+      if (!listing.liked_by_me && !socialBusy[`like:${listing.id}`]) {
+        void toggleLike(listing);
+      }
+      return;
+    }
+    lastMediaTapRef.current = { listingId: listing.id, mediaIndex, at: now };
   };
 
   const openComments = async (listing: Listing) => {
@@ -653,7 +682,6 @@ function MarketplaceScreenInner() {
                     muted={!isActiveListing}
                     loop
                     playsInline
-                    controls
                     preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
                     style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#050914" }}
                     data-testid={`mk-video-${item.id}`}
@@ -669,19 +697,25 @@ function MarketplaceScreenInner() {
                       style={StyleSheet.absoluteFill}
                       testID={`mk-image-${item.id}-${mediaIndex}`}
                     />
-                    <Pressable
-                      style={StyleSheet.absoluteFill}
-                      onPress={() => lightbox.openAt(
-                        media, mediaIndex, { title: item.name, description: item.description },
-                      )}
-                      accessibilityLabel="Afficher le média en plein écran"
-                      testID={`mk-open-media-${item.id}`}
-                    />
                   </> : <View style={StyleSheet.absoluteFill} />
                 ) : (
                   <View style={styles.noMedia}>
                     <Ionicons name="image-outline" size={48} color="rgba(255,255,255,0.65)" />
                     <Text style={styles.noMediaText}>Média indisponible</Text>
+                  </View>
+                )}
+                {shouldPrepareListing && isActiveListing && mediaIndex === index
+                  && (entry.kind === "image" || entry.kind === "video") && (
+                    <Pressable
+                      style={StyleSheet.absoluteFill}
+                      onPress={() => handleMediaTap(item, mediaIndex)}
+                      accessible={false}
+                      testID={`mk-media-tap-${item.id}-${mediaIndex}`}
+                    />
+                  )}
+                {doubleTapLikeId === item.id && isActiveListing && mediaIndex === index && (
+                  <View pointerEvents="none" style={styles.doubleTapHeart}>
+                    <Ionicons name="heart" size={76} color={theme.colors.danger} />
                   </View>
                 )}
               </View>
@@ -720,7 +754,6 @@ function MarketplaceScreenInner() {
             )}
             {videoSoundBlocked === item.id && isActiveListing && media[index]?.kind === "video" && (
               <TouchableOpacity style={styles.audioButton} onPress={() => enableVideoSound(item.id)} testID={`mk-video-sound-${item.id}`}>
-                <Ionicons name="volume-high" size={15} color="#fff" />
                 <Text style={styles.audioText}>Activer le son</Text>
               </TouchableOpacity>
             )}
@@ -937,17 +970,6 @@ function MarketplaceScreenInner() {
           />
         </View>
       )}
-      <MediaLightbox
-        open={lightbox.open}
-        slides={lightbox.slides}
-        index={lightbox.index}
-        onClose={lightbox.close}
-        onIndexChange={lightbox.setIndex}
-        title={lightbox.title}
-        description={lightbox.description}
-        testID="mk-lightbox"
-      />
-
       <Modal visible={!!contactTarget} transparent animationType="fade" onRequestClose={() => setContactTarget(null)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !contactBusy && setContactTarget(null)} testID="mk-contact-backdrop">
           <Pressable onPress={event => event.stopPropagation()} style={styles.contactModal}>
@@ -1202,6 +1224,7 @@ const styles = StyleSheet.create({
   feedPage: { width: "100%", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#050914" },
   mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#050914" },
+  doubleTapHeart: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", zIndex: 2 },
   noMedia: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center", backgroundColor: "#111c32" },
   noMediaText: { color: "rgba(255,255,255,0.75)", marginTop: 8, fontWeight: "700" },
   topOverlay: { position: "absolute", top: 12, left: 12, right: 12, zIndex: 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
