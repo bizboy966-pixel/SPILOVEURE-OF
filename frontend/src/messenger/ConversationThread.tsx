@@ -1530,8 +1530,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       : <Text key={`${index}-${part}`}>{part}</Text>;
   });
   const otherPerson = conversation.member_profiles.find(person => person.id !== userId);
+  const ownPhoto = conversation.member_profiles.find(person => person.id === userId)?.avatar;
   const otherPhoto = (conversation.is_saved
-    ? conversation.member_profiles.find(person => person.id === userId)?.avatar
+    ? ownPhoto
     : otherPerson?.avatar) || conversation.photo;
   const isChannelAdmin = conversation.admins.includes(userId) || conversation.owner_id === userId;
   const canSend = conversation.kind !== "channel" || isChannelAdmin;
@@ -1675,7 +1676,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 {message.attachments?.filter(file => file.mime.startsWith("audio/")).map(file => {
                   const peers = conversation.members.filter(memberId => memberId !== userId);
                   const senderProfile = conversation.member_profiles.find(person => person.id === message.sender_id);
-                  const voiceAvatar = senderProfile?.avatar || (!own ? otherPhoto : undefined);
+                  const voiceAvatar = senderProfile?.avatar || (message.sender_id === userId ? ownPhoto : otherPhoto);
                   const voiceSenderName = senderProfile?.username || message.sender_name || conversation.title;
                   const voicePlayed = playedVoices.has(file.id)
                     || (own
