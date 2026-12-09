@@ -230,8 +230,43 @@ export default function VoiceMessage({ src, tint = "other", testID, durationSeco
       >
         <Ionicons name={playing ? "pause" : "play"} size={27} color={iconColor} />
       </Pressable>;
-  const leadingControl = tint === "own" ? senderAvatar : playControl;
-  const trailingControl = tint === "own" ? playControl : senderAvatar;
+  const isDownloading = !src && loading;
+  const waveformView = (
+    <View style={styles.waveform} pointerEvents="none">
+      {waveform.map((height, index) => (
+        <View
+          key={index}
+          style={[
+            styles.waveBar,
+            {
+              height: scaledBarHeight(height),
+              backgroundColor: isDownloading
+                ? waveIdleBg
+                : (playing || current > 0)
+                  ? (index / waveform.length <= pct / 100 ? fillBg : waveIdleBg)
+                  : listened ? fillBg : waveIdleBg,
+            },
+          ]}
+        />
+      ))}
+      <View style={[styles.progressDot, { left: `${Math.max(0, Math.min(100, pct))}%` }]} />
+    </View>
+  );
+  const track = isDownloading
+    ? <View style={[styles.track, { backgroundColor: trackBg }]}>{waveformView}</View>
+    : <Pressable
+        ref={trackRef}
+        onPress={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
+        style={[styles.track, { backgroundColor: trackBg }]}
+        accessibilityRole="adjustable"
+        accessibilityLabel="Position de lecture du message vocal"
+        accessibilityValue={{ min: 0, max: duration, now: current }}
+        testID={testID ? `${testID}-seek` : undefined}
+        // @ts-ignore web-only pointer events for drag-to-seek
+        onPointerDown={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
+      >
+        {waveformView}
+      </Pressable>;
 
   if (viewOnce && consumed) {
     return <View style={styles.consumed} testID={testID ? `${testID}-consumed` : undefined}>
@@ -241,76 +276,33 @@ export default function VoiceMessage({ src, tint = "other", testID, durationSeco
     </View>;
   }
 
-  if (!src && loading) {
-    return <View style={styles.wrap} testID={testID}>
-      {leadingControl}
-      <View style={styles.middle}>
-        <View style={[styles.track, { backgroundColor: trackBg }]}>
-          <View style={styles.waveform} pointerEvents="none">
-            {waveform.map((height, index) => <View key={index} style={[styles.waveBar, { height: scaledBarHeight(height), backgroundColor: waveIdleBg }]} />)}
-            <View style={[styles.progressDot, { left: `${Math.max(0, Math.min(100, pct))}%` }]} />
-          </View>
-        </View>
-        <View style={styles.loadingRow}>
-          <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-            {durationSeconds ? formatVoiceDuration(durationSeconds) : "…"}
-          </Text>
-          <Text style={styles.loadingText} numberOfLines={1}>
-            {downloadProgress > 0 ? `Téléchargement ${downloadProgress}%` : "Téléchargement…"}
-          </Text>
-        </View>
-      </View>
-      {trailingControl}
-    </View>;
-  }
-
   return (
     <View style={styles.wrap} testID={testID} accessibilityState={{ checked: listened }}>
-      {leadingControl}
+      {tint === "own" && senderAvatar}
+      {playControl}
       <View style={styles.middle}>
-        <Pressable
-          ref={trackRef}
-          onPress={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
-          style={[styles.track, { backgroundColor: trackBg }]}
-          accessibilityRole="adjustable"
-          accessibilityLabel="Position de lecture du message vocal"
-          accessibilityValue={{ min: 0, max: duration, now: current }}
-          testID={testID ? `${testID}-seek` : undefined}
-          // @ts-ignore web-only pointer events for drag-to-seek
-          onPointerDown={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
-        >
-          <View style={styles.waveform} pointerEvents="none">
-            {waveform.map((height, index) => (
-              <View
-                key={index}
-                style={[
-                  styles.waveBar,
-                  {
-                    height: scaledBarHeight(height),
-                    backgroundColor: (playing || current > 0)
-                      ? (index / waveform.length <= pct / 100 ? fillBg : waveIdleBg)
-                      : listened
-                        ? fillBg
-                        : waveIdleBg,
-                  },
-                ]}
-              />
-            ))}
-            <View style={[styles.progressDot, { left: `${Math.max(0, Math.min(100, pct))}%` }]} />
-          </View>
-        </Pressable>
-        <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-            {formatVoiceDuration(playing || current > 0 ? current : duration)}
-          </Text>
-        </View>
+        {track}
+        {isDownloading
+          ? <View style={styles.loadingRow}>
+              <Text style={{ color: textCol, fontSize: 11, lineHeight: 12, fontVariant: ["tabular-nums"] }}>
+                {durationSeconds ? formatVoiceDuration(durationSeconds) : "…"}
+              </Text>
+              <Text style={styles.loadingText} numberOfLines={1}>
+                {downloadProgress > 0 ? `Téléchargement ${downloadProgress}%` : "Téléchargement…"}
+              </Text>
+            </View>
+          : <View style={styles.durationRow}>
+              <Text style={{ color: textCol, fontSize: 11, lineHeight: 12, fontVariant: ["tabular-nums"] }}>
+                {formatVoiceDuration(playing || current > 0 ? current : duration)}
+              </Text>
+            </View>}
         {err ? (
           <Text style={{ color: errCol, fontSize: 10, fontWeight: "700" }} numberOfLines={2}>
             {err}
           </Text>
         ) : null}
       </View>
-      {trailingControl}
+      {tint !== "own" && senderAvatar}
     </View>
   );
 }
@@ -321,24 +313,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 7,
     paddingVertical: 2,
-    minHeight: 56,
+    minHeight: 46,
     width: "100%",
     minWidth: 0,
   },
   avatarWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     position: "relative",
     flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarImage: { width: 52, height: 52, borderRadius: 26 },
+  avatarImage: { width: 46, height: 46, borderRadius: 23 },
   avatarFallback: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: "#dce9ff",
     alignItems: "center",
     justifyContent: "center",
@@ -356,13 +348,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  middle: { flex: 1, minWidth: 0, justifyContent: "center", gap: 2 },
+  middle: { flex: 1, height: 46, minWidth: 0, justifyContent: "flex-start", paddingTop: 12, gap: 0 },
   playBtn: {
-    width: 34, height: 42, flexShrink: 0,
+    width: 34, height: 46, flexShrink: 0,
     alignItems: "center", justifyContent: "center",
   },
   track: {
-    height: 24, borderRadius: 4,
+    height: 22, borderRadius: 4,
     overflow: "visible", justifyContent: "center", paddingHorizontal: 1,
     minWidth: 0,
     ...(Platform.OS === "web" ? { cursor: "pointer" as any } : {}),
@@ -381,7 +373,8 @@ const styles = StyleSheet.create({
     marginLeft: -6,
     zIndex: 2,
   },
-  loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 14 },
+  loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, height: 12, minHeight: 12 },
+  durationRow: { flexDirection: "row", alignItems: "center", height: 12, minHeight: 12 },
   consumed: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 34, paddingHorizontal: 10 },
   consumedText: { color: "#66865e", fontSize: 12, fontWeight: "700", flex: 1 },
   loadingText: { color: "#66865e", fontSize: 11, flex: 1 },
