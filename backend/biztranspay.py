@@ -43,6 +43,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin  # type: ignore
+from finance_tracking import restore_profit_balance
 
 log = logging.getLogger("biztranspay")
 
@@ -921,10 +922,10 @@ async def _settle_withdrawal_status(
         title = "Retrait validé"
         body = f"Votre retrait de {int(amount):,} FCFA a été validé.".replace(",", " ")
     else:
-        await db.users.update_one(
-            {"id": settled["user_id"], "biztranspay_refunded_withdrawals": {"$ne": wd_id}},
-            {"$inc": {"balance_profit": amount},
-             "$addToSet": {"biztranspay_refunded_withdrawals": wd_id}},
+        await restore_profit_balance(
+            db, settled["user_id"], amount, settled.get("tracking_allocation") or wd_doc.get("tracking_allocation"),
+            extra_filter={"biztranspay_refunded_withdrawals": {"$ne": wd_id}},
+            extra_add_to_set={"biztranspay_refunded_withdrawals": wd_id},
         )
         title = "Retrait rejeté"
         body = f"Votre retrait de {int(amount):,} FCFA a été refusé et remboursé.".replace(",", " ")

@@ -66,6 +66,7 @@ async def test_xof_to_crypto_executes_once_and_keeps_deposit_wallet_separate():
     assert saved["balance_profit"] == 3000
     assert saved["wallet_deposit_balance"] == 321
     assert saved["balance_crypto"] == 20
+    assert saved["balance_tracking_unclassified"] == 3000
     assert saved["wallet_balances"]["USDT_BEP20"] == 7
     assert await db.wallet_operations.count_documents({"reference": quote["quote_id"]}) == 1
 
@@ -180,7 +181,7 @@ async def test_exchange_movement_failure_has_clear_error_and_can_be_retried(monk
 
     async def fail_first_movement(collection, query, update, *args, **kwargs):
         nonlocal fail_once
-        if fail_once:
+        if fail_once and any(key.startswith("wallet_exchange_refs.") for key in query):
             fail_once = False
             raise RuntimeError("isolated database failure")
         return await original_update_one(collection, query, update, *args, **kwargs)
@@ -224,6 +225,36 @@ async def test_crypto_to_xof_uses_sell_rate_and_credits_available_balance():
     assert saved["balance_crypto"] == 1
     assert saved["wallet_balances"]["USDT_BEP20"] == 7
     assert saved["wallet_deposit_balance"] == 321
+    assert saved["balance_tracking_unclassified"] == 690
+
+
+@pytest.mark.asyncio
+async def test_xof_exchange_debits_tracked_buckets_proportionally_after_old_balance():
+    _client, db, request, user = await _setup(xof=15000)
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {
+            "balance_tracking_version": 1,
+            "balance_tracking_unclassified": 0,
+            "balance_tracking_referral": 10000,
+            "balance_tracking_tasks": 5000,
+        }},
+    )
+    quote = await wallet_finance.create_wallet_exchange_quote(
+        wallet_finance.ExchangeQuoteIn(
+            direction="xof_to_crypto", asset_code=ASSET, amount=12000,
+        ),
+        request,
+        user,
+    )
+    await wallet_finance.execute_wallet_exchange(
+        wallet_finance.ExchangeExecuteIn(quote_id=quote["quote_id"]), request, user,
+    )
+    saved = await db.users.find_one({"id": user["id"]})
+    assert saved["balance_profit"] == 3000
+    assert saved["balance_tracking_unclassified"] == 0
+    assert saved["balance_tracking_referral"] == pytest.approx(2000)
+    assert saved["balance_tracking_tasks"] == pytest.approx(1000)
 
 
 @pytest.mark.asyncio

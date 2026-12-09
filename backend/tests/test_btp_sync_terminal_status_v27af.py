@@ -18,8 +18,10 @@ import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import asyncio
 import sys
+
+import pytest
+from mongomock_motor import AsyncMongoMockClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -66,18 +68,17 @@ def test_dispatch_success_refunds_on_sync_rejection():
     assert 'if internal_status in ("completed", "rejected"):' in src[dispatch_start:dispatch_end]
     settlement_start = src.index("async def _settle_withdrawal_status")
     settlement_end = src.index("async def ", settlement_start + 10)
-    assert '"$inc": {"balance_profit": amount}' in src[settlement_start:settlement_end]
+    assert "await restore_profit_balance(" in src[settlement_start:settlement_end]
 
 
-def test_reconcile_updates_status_and_refunds_on_terminal_fail():
+@pytest.mark.asyncio
+async def test_reconcile_updates_status_and_refunds_on_terminal_fail(monkeypatch):
     import biztranspay
-    db = MagicMock()
-    db.withdrawals.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
-    db.withdrawals.find_one = AsyncMock(return_value={
-        "id": "WD-1", "user_id": "U-1", "status": "rejected", "amount": 5000,
+    db = AsyncMongoMockClient().btp_terminal_status_test
+    await db.users.insert_one({"id": "U-1", "balance_profit": 0})
+    await db.withdrawals.insert_one({
+        "id": "WD-1", "user_id": "U-1", "status": "pending", "amount": 5000,
     })
-    db.users.update_one = AsyncMock()
-    db.notifications.update_one = AsyncMock()
 
     # Fake httpx GET returning `{status: "failed"}`
     async def fake_get(path, sk, pk):
@@ -86,21 +87,17 @@ def test_reconcile_updates_status_and_refunds_on_terminal_fail():
         r.json = lambda: {"status": "failed"}
         return r
 
-    biztranspay._get = fake_get
-    biztranspay._get_secret_key = AsyncMock(return_value="sk_test_x")
-    biztranspay._get_public_key = AsyncMock(return_value="pk_test_x")
+    monkeypatch.setattr(biztranspay, "_get", fake_get)
+    monkeypatch.setattr(biztranspay, "_get_secret_key", AsyncMock(return_value="test-secret"))
+    monkeypatch.setattr(biztranspay, "_get_public_key", AsyncMock(return_value="test-public"))
 
     wd = {"id": "WD-1", "user_id": "U-1", "payout_id": "pay_xxx",
           "status": "pending", "amount": 5000}
-    r = asyncio.get_event_loop().run_until_complete(
-        biztranspay.reconcile_withdrawal(db, wd)
-    )
+    r = await biztranspay.reconcile_withdrawal(db, wd)
     assert r["ok"] is True
     assert r["changed"] is True
     assert r["to_status"] == "rejected"
-    # Refund must have been triggered.
-    db.users.update_one.assert_awaited_once()
-    args = db.users.update_one.await_args
-    assert args.args[0]["id"] == "U-1"
-    assert args.args[0]["biztranspay_refunded_withdrawals"] == {"$ne": "WD-1"}
-    assert args.args[1]["$inc"]["balance_profit"] == 5000
+    refunded = await db.users.find_one({"id": "U-1"})
+    assert refunded["balance_profit"] == 5000
+    assert refunded["balance_tracking_unclassified"] == 5000
+    assert "WD-1" in refunded["biztranspay_refunded_withdrawals"]

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
+from finance_tracking import BUCKET_FIELDS, allocate_profit_debit, ensure_user_tracking
 from feature_flags import is_enabled
 from wallet_exchange_math import calculate_exchange_amount
 
@@ -1919,39 +1920,56 @@ async def execute_wallet_exchange(
     if not already_debited:
         amount_in = float(quote["amount_in"])
         amount_out = float(quote["amount_out"])
-        movement_filter = {
-            "id": user["id"],
-            marker: {"$ne": True},
-            quote["source_field"]: {"$gte": amount_in},
-        }
+        if quote["source_field"] == "balance_profit" or quote["destination_field"] == "balance_profit":
+            await ensure_user_tracking(db, user["id"])
+        moved = False
         try:
-            # Legacy accounts may have a missing or null destination balance.
-            # Initialize that field and debit the source in the same atomic update.
-            result = await db.users.update_one(
-                {**movement_filter, quote["destination_field"]: None},
-                {
-                    "$inc": {quote["source_field"]: -amount_in},
-                    "$set": {
-                        quote["destination_field"]: amount_out,
-                        marker: True, "wallet_updated_at": now,
-                    },
-                },
-            )
-            if result.modified_count == 0:
-                # Existing numeric balances can safely be incremented normally.
+            for _ in range(8):
+                latest = await db.users.find_one({"id": user["id"]}, {"_id": 0}) or {}
+                if (latest.get("wallet_exchange_refs") or {}).get(quote_id):
+                    moved = True
+                    break
+                source_balance = latest.get(quote["source_field"])
+                if not isinstance(source_balance, (int, float)) or source_balance < amount_in:
+                    break
+                movement_filter = {
+                    "id": user["id"],
+                    marker: {"$ne": True},
+                    quote["source_field"]: {"$gte": amount_in},
+                }
+                increments = {quote["source_field"]: -amount_in}
+                if quote["source_field"] == "balance_profit":
+                    allocation = allocate_profit_debit(latest, amount_in)
+                    for bucket, field in BUCKET_FIELDS.items():
+                        movement_filter[field] = latest.get(field, 0)
+                        increments[field] = -allocation[bucket]
+                if quote["destination_field"] == "balance_profit":
+                    increments["balance_tracking_unclassified"] = amount_out
+                marker_set = {marker: True, "wallet_updated_at": now}
                 result = await db.users.update_one(
+                    {**movement_filter, quote["destination_field"]: None},
                     {
-                        **movement_filter,
-                        quote["destination_field"]: {"$type": "number"},
-                    },
-                    {
-                        "$inc": {
-                            quote["source_field"]: -amount_in,
-                            quote["destination_field"]: amount_out,
-                        },
-                        "$set": {marker: True, "wallet_updated_at": now},
+                        "$inc": increments,
+                        "$set": {**marker_set, quote["destination_field"]: amount_out},
                     },
                 )
+                if result.modified_count == 0:
+                    result = await db.users.update_one(
+                        {
+                            **movement_filter,
+                            quote["destination_field"]: {"$type": "number"},
+                        },
+                        {
+                            "$inc": {
+                                **increments,
+                                quote["destination_field"]: amount_out,
+                            },
+                            "$set": marker_set,
+                        },
+                    )
+                if result.modified_count:
+                    moved = True
+                    break
         except Exception as exc:
             log.exception("Wallet exchange balance movement failed for quote %s", quote_id)
             raise HTTPException(
@@ -1959,7 +1977,7 @@ async def execute_wallet_exchange(
                 "Le serveur n’a pas pu confirmer le mouvement des soldes. "
                 "Actualisez les soldes puis réessayez; la reprise ne débitera pas deux fois.",
             ) from exc
-        if result.modified_count == 0:
+        if not moved:
             latest = await db.users.find_one({"id": user["id"]}, {"_id": 0}) or {}
             if not (latest.get("wallet_exchange_refs") or {}).get(quote_id):
                 source_balance = latest.get(quote["source_field"])

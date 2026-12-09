@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_active_user, require_admin
 from feature_flags import is_enabled as feature_enabled
+from finance_tracking import credit_profit_balance
 
 
 public = APIRouter(prefix="/api", tags=["special_tasks"])
@@ -706,7 +707,7 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
         "at": now,
     })
     # Credit user
-    await db.users.update_one({"id": user["id"]}, {"$inc": {"balance_profit": reward}})
+    await credit_profit_balance(db, user["id"], reward, "tasks")
     # Log a commission entry so it shows up in the transaction history
     await db.commissions.insert_one({
         "user_id": user["id"],

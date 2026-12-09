@@ -29,6 +29,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import get_current_user, require_active_user, require_admin
 from object_storage import is_enabled as _obj_enabled, put_upload as _obj_put
 from feature_flags import is_enabled as feature_enabled
+from finance_tracking import credit_profit_balance
 from upload_paths import UPLOADS_DIR, write_upload
 
 
@@ -972,9 +973,9 @@ async def _credit_equal_active_share(
             return None
         reserved = True
 
-        balance_update = await db.users.update_one(
-            {"id": user_id, "role": "user", "status": "active"},
-            {"$inc": {"balance_profit": reward}},
+        balance_update = await credit_profit_balance(
+            db, user_id, reward, "tasks",
+            extra_filter={"role": "user", "status": "active"},
         )
         if balance_update.modified_count == 0:
             await db.ads.update_one(
@@ -1107,7 +1108,7 @@ async def _credit_reactor(db, ad: dict, user_id: str, username: str,
         return None  # someone else won the slot
 
     now = datetime.now(timezone.utc)
-    await db.users.update_one({"id": user_id}, {"$inc": {"balance_profit": reward}})
+    await credit_profit_balance(db, user_id, reward, "tasks")
     await db.ads_reactor_rewards.insert_one({
         "id": str(uuid.uuid4()),
         "ad_id": ad["id"],

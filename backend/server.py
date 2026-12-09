@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Optional, List
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, status, Query, UploadFile, File
@@ -68,6 +69,12 @@ from models import (  # noqa: E402
     RegisterIn, LoginIn, TokenOut, ChangePasswordIn, ConfirmPasswordIn,
     ActivationRequestIn, WalletIn, WithdrawalIn, AnnouncementIn, ChannelIn,
     UpdateProfileIn, AdminUserActionIn,
+)
+from finance_tracking import (
+    credit_profit_balance,
+    debit_profit_balance,
+    initialize_all_user_tracking,
+    restore_profit_balance,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1154,10 +1161,10 @@ async def _reject_unsubmitted_withdrawal(db, wd: dict, reason: str) -> bool:
     )
     if not claimed.modified_count:
         return False
-    refunded = await db.users.update_one(
-        {"id": user_id, "automatic_withdrawal_refunds": {"$ne": wd_id}},
-        {"$inc": {"balance_profit": float(wd.get("amount") or 0)},
-         "$addToSet": {"automatic_withdrawal_refunds": wd_id}},
+    refunded = await restore_profit_balance(
+        db, user_id, float(wd.get("amount") or 0), wd.get("tracking_allocation"),
+        extra_filter={"automatic_withdrawal_refunds": {"$ne": wd_id}},
+        extra_add_to_set={"automatic_withdrawal_refunds": wd_id},
     )
     title = "Retrait indisponible"
     body = f"{str(reason)[:220]} Le montant a été recrédité sur votre solde."
@@ -1620,14 +1627,18 @@ async def request_withdrawal(data: WithdrawalIn, request: Request, user=Depends(
 
     fee, net = _compute_withdrawal_fee(float(data.amount), wd_settings)
 
-    # Lock balance immediately
-    await db.users.update_one(
-        {"id": user["id"]}, {"$inc": {"balance_profit": -data.amount}},
-    )
+    # Lock the wallet using the selected legacy-first/proportional allocation.
+    try:
+        tracking_allocation = await debit_profit_balance(db, user["id"], float(data.amount))
+    except RuntimeError as exc:
+        raise HTTPException(409, "Le solde a changé. Actualisez puis réessayez.") from exc
+    if tracking_allocation is None:
+        raise HTTPException(400, "Solde profit insuffisant.")
     wd_id = str(uuid.uuid4())
     wd_doc = {
         "id": wd_id, "user_id": user["id"], "username": user["username"],
         "amount": data.amount, "fee": fee, "net_payout": net,
+        "tracking_allocation": tracking_allocation,
         "status": "pending",
         "method": wallet.get("method") or ("crypto" if wallet.get("wallet_address") else "mobile"),
         "operator": wallet.get("operator", ""), "phone": wallet.get("phone", ""),
@@ -1635,7 +1646,16 @@ async def request_withdrawal(data: WithdrawalIn, request: Request, user=Depends(
         "full_name": wallet["full_name"], "country": wallet["country"],
         "created_at": datetime.now(timezone.utc),
     }
-    await db.withdrawals.insert_one(wd_doc)
+    try:
+        await db.withdrawals.insert_one(wd_doc)
+    except Exception:
+        # A network error can happen after Mongo accepted the insert. Restore
+        # funds only when absence of the withdrawal is confirmed, avoiding a
+        # duplicate spendable balance for a persisted request.
+        persisted = await db.withdrawals.find_one({"id": wd_id}, {"_id": 1})
+        if not persisted:
+            await restore_profit_balance(db, user["id"], float(data.amount), tracking_allocation)
+        raise
 
     # Destinations without an available payout route are rejected immediately;
     # the amount is returned because no provider has received a payout request.
@@ -4040,6 +4060,80 @@ async def admin_stats(request: Request):
     }
 
 
+PAID_LEVEL1_ACTIVATION_PROFIT_XOF = 500
+
+
+@admin_router.get("/financial-statistics")
+async def admin_financial_statistics(request: Request):
+    """Available source balances and paid first-level activation profit."""
+    db = request.app.state.db
+    await initialize_all_user_tracking(db)
+
+    active_user_totals = await db.users.aggregate([
+        {"$match": {"role": "user", "status": "active"}},
+        {"$group": {
+            "_id": None,
+            "referral_available": {"$sum": {"$ifNull": ["$balance_tracking_referral", 0]}},
+            "unclassified_available": {"$sum": {"$ifNull": ["$balance_tracking_unclassified", 0]}},
+            "task_available": {"$sum": {"$add": [
+                {"$ifNull": ["$balance_tracking_tasks", 0]},
+                {"$ifNull": ["$balance_youtube", 0]},
+                {"$ifNull": ["$balance_tiktok", 0]},
+                {"$ifNull": ["$balance_instagram", 0]},
+                {"$ifNull": ["$balance_facebook", 0]},
+                {"$ifNull": ["$balance_questionnaire", 0]},
+            ]}},
+        }},
+    ]).to_list(1)
+    totals = active_user_totals[0] if active_user_totals else {}
+
+    # Africa/Lome is UTC (no daylight-saving offset), so Mongo's UTC date
+    # formatting preserves the same calendar-month boundary.
+    activation_months = await db.activation_events.aggregate([
+        {"$match": {
+            "level": 1,
+            "requires_payment": True,
+            "created_at": {"$type": "date"},
+        }},
+        {"$group": {
+            "_id": {"$dateToString": {
+                "format": "%Y-%m",
+                "date": "$created_at",
+            }},
+            "activations": {"$sum": 1},
+        }},
+        {"$sort": {"_id": -1}},
+    ]).to_list(None)
+
+    current_month = datetime.now(ZoneInfo("Africa/Lome")).strftime("%Y-%m")
+    activation_count_total = sum(int(row.get("activations") or 0) for row in activation_months)
+    activation_count_month = sum(
+        int(row.get("activations") or 0)
+        for row in activation_months
+        if row.get("_id") == current_month
+    )
+    return {
+        "active_users_count": await db.users.count_documents({"role": "user", "status": "active"}),
+        "referral_available_xof": float(totals.get("referral_available") or 0),
+        "task_available_xof": float(totals.get("task_available") or 0),
+        "unclassified_available_xof": float(totals.get("unclassified_available") or 0),
+        "activation_profit_per_paid_level1_xof": PAID_LEVEL1_ACTIVATION_PROFIT_XOF,
+        "current_month": current_month,
+        "current_month_activations": activation_count_month,
+        "current_month_profit_xof": activation_count_month * PAID_LEVEL1_ACTIVATION_PROFIT_XOF,
+        "lifetime_paid_level1_activations": activation_count_total,
+        "lifetime_profit_xof": activation_count_total * PAID_LEVEL1_ACTIVATION_PROFIT_XOF,
+        "monthly_history": [
+            {
+                "month": row["_id"],
+                "activations": int(row.get("activations") or 0),
+                "profit_xof": int(row.get("activations") or 0) * PAID_LEVEL1_ACTIVATION_PROFIT_XOF,
+            }
+            for row in activation_months
+        ],
+    }
+
+
 @admin_router.get("/users/{user_id}/transactions")
 async def admin_user_transactions(user_id: str, request: Request):
     """Full transaction history for a given user (admin only).
@@ -4201,10 +4295,16 @@ async def admin_user_action(user_id: str, data: AdminUserActionIn, request: Requ
         # bump `admin_credit_total` so they surface on the user's Profit
         # Total card. Without this, admin adjustments would silently
         # disappear from the cumulative profit display.
-        await db.users.update_one(
-            {"id": user_id},
-            {"$inc": {field: int(data.amount), "admin_credit_total": int(data.amount)}},
-        )
+        if bucket == "profit":
+            await credit_profit_balance(
+                db, user_id, int(data.amount), "unclassified",
+                extra_increments={"admin_credit_total": int(data.amount)},
+            )
+        else:
+            await db.users.update_one(
+                {"id": user_id},
+                {"$inc": {field: int(data.amount), "admin_credit_total": int(data.amount)}},
+            )
     elif action == "debit_wallet":
         if not data.amount or data.amount <= 0:
             raise HTTPException(400, "Montant invalide.")
@@ -4216,10 +4316,18 @@ async def admin_user_action(user_id: str, data: AdminUserActionIn, request: Requ
         if current < int(data.amount):
             raise HTTPException(400, "Solde insuffisant pour ce débit.")
         # Mirror the credit path : debits reduce the cumulative admin bump.
-        await db.users.update_one(
-            {"id": user_id},
-            {"$inc": {field: -int(data.amount), "admin_credit_total": -int(data.amount)}},
-        )
+        if bucket == "profit":
+            allocation = await debit_profit_balance(
+                db, user_id, int(data.amount),
+                extra_increments={"admin_credit_total": -int(data.amount)},
+            )
+            if allocation is None:
+                raise HTTPException(400, "Solde insuffisant.")
+        else:
+            await db.users.update_one(
+                {"id": user_id},
+                {"$inc": {field: -int(data.amount), "admin_credit_total": -int(data.amount)}},
+            )
     elif action == "make_admin":
         updates["role"] = "admin"
     elif action == "remove_admin":
@@ -5034,10 +5142,10 @@ async def admin_reject_withdrawal(wd_id: str, request: Request, admin=Depends(re
         )
         if not claimed.modified_count:
             raise HTTPException(409, "Le statut du retrait a changé. Actualisez avant de continuer.")
-        await db.users.update_one(
-            {"id": wd["user_id"], "admin_rejected_withdrawals": {"$ne": wd_id}},
-            {"$inc": {"balance_profit": float(wd.get("amount") or 0)},
-             "$addToSet": {"admin_rejected_withdrawals": wd_id}},
+        await restore_profit_balance(
+            db, wd["user_id"], float(wd.get("amount") or 0), wd.get("tracking_allocation"),
+            extra_filter={"admin_rejected_withdrawals": {"$ne": wd_id}},
+            extra_add_to_set={"admin_rejected_withdrawals": wd_id},
         )
         now = datetime.now(timezone.utc)
         notification_id = f"withdrawal:{wd_id}:rejected"
