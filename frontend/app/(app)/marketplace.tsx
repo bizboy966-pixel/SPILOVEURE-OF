@@ -12,7 +12,6 @@ import { FeatureGuard } from "@/src/components/FeatureGuard";
 import { BottomNav } from "@/src/components/BottomNav";
 import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
-import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 import { useAuth } from "@/src/auth";
 import { useChat } from "@/src/chat/ChatContext";
 import { clearChatLogoutMarker } from "@/src/chat/chatLaunchState";
@@ -40,6 +39,7 @@ type Listing = {
   currency: string; city: string; whatsapp: string; description: string;
   views: number; reviews: Review[]; expires_at?: string;
   likes_count?: number; liked_by_me?: boolean; comments_count?: number;
+  comments_enabled?: boolean;
 };
 type ContactState = { contacts: { id: string }[]; sent: string[] };
 
@@ -65,8 +65,14 @@ function MarketplaceScreenInner() {
   const [mediaIdx, setMediaIdx] = useState<Record<string, number>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [audioPlaying, setAudioPlaying] = useState<string | null>(null);
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState<string | null>(null);
+  const [videoSoundBlocked, setVideoSoundBlocked] = useState<string | null>(null);
+  const [doubleTapLikeId, setDoubleTapLikeId] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
+  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? 96 : 0));
+  const [webViewport, setWebViewport] = useState<{ top: number; height: number } | null>(null);
+  const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [contactTarget, setContactTarget] = useState<Listing | null>(null);
@@ -82,14 +88,70 @@ function MarketplaceScreenInner() {
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<Record<string, boolean>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const mediaScrollRefs = useRef<Record<string, ScrollView | null>>({});
+  const mediaIdxRef = useRef<Record<string, number>>({});
+  const lastMediaTapRef = useRef<{ listingId: string; mediaIndex: number; at: number } | null>(null);
+  const doubleTapLikeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<Listing> | null>(null);
+  const filteredItemsRef = useRef<Listing[]>([]);
   const handledAction = useRef<string | null>(null);
-  const lightbox = useMediaLightbox();
   const actionParam = firstParam(params.marketplaceAction);
   const actionSellerId = firstParam(params.sellerId);
   const actionListingId = firstParam(params.listingId);
   const listingQuery = firstParam(params.listing_id);
+
+  useEffect(() => () => {
+    if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!mainUser) setBottomNavHeight(0);
+    else setBottomNavHeight(previous => previous > 0 ? previous : 96);
+  }, [mainUser]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || typeof document === "undefined") return;
+    const visualViewport = window.visualViewport;
+    const html = document.documentElement;
+    const body = document.body;
+    const originalHtmlOverflow = html.style.overflow;
+    const originalHtmlHeight = html.style.height;
+    const originalBodyOverflow = body.style.overflow;
+    const originalBodyHeight = body.style.height;
+    const originalScrollY = window.scrollY;
+
+    html.style.overflow = "hidden";
+    html.style.height = "100%";
+    body.style.overflow = "hidden";
+    body.style.height = "100%";
+
+    const measureViewport = () => {
+      const next = {
+        top: Math.max(0, Math.round(visualViewport?.offsetTop ?? 0)),
+        height: Math.max(1, Math.round(visualViewport?.height ?? window.innerHeight)),
+      };
+      setWebViewport(previous => previous?.top === next.top && previous.height === next.height ? previous : next);
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+    };
+    measureViewport();
+    visualViewport?.addEventListener("resize", measureViewport);
+    visualViewport?.addEventListener("scroll", measureViewport);
+    window.addEventListener("resize", measureViewport);
+    window.addEventListener("orientationchange", measureViewport);
+
+    return () => {
+      visualViewport?.removeEventListener("resize", measureViewport);
+      visualViewport?.removeEventListener("scroll", measureViewport);
+      window.removeEventListener("resize", measureViewport);
+      window.removeEventListener("orientationchange", measureViewport);
+      html.style.overflow = originalHtmlOverflow;
+      html.style.height = originalHtmlHeight;
+      body.style.overflow = originalBodyOverflow;
+      body.style.height = originalBodyHeight;
+      window.scrollTo(0, originalScrollY);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -118,14 +180,30 @@ function MarketplaceScreenInner() {
     catch { markedSeenRef.current.delete(id); }
   }, []);
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
-    prefetchMediaUrls((viewableItems || []).slice(0, 2).flatMap((visible: any) =>
-      (visible?.item?.images || []).slice(0, 2),
-    ));
-    for (const visible of viewableItems || []) {
-      if (visible?.item?.id) markListingSeen(visible.item.id);
+    const active = (viewableItems || []).find((visible: any) => visible?.isViewable && visible?.item?.id);
+    if (!active) {
+      setActiveListingId(null);
+      return;
     }
+    const listing: Listing = active.item;
+    setActiveListingId(listing.id);
+    markListingSeen(listing.id);
+
+    const currentIndex = Math.max(0, Number(active.index) || 0);
+    const currentMediaIndex = mediaIdxRef.current[listing.id] || 0;
+    const currentMedia = [
+      ...(listing.images || []).map(url => ({ kind: "image" as const, url })),
+      ...(listing.videos || []).map(url => ({ kind: "video" as const, url })),
+    ];
+    const nextListing = filteredItemsRef.current[currentIndex + 1];
+    const warmImages = [
+      currentMedia[currentMediaIndex]?.kind === "image" ? currentMedia[currentMediaIndex].url : null,
+      currentMedia[currentMediaIndex + 1]?.kind === "image" ? currentMedia[currentMediaIndex + 1].url : null,
+      nextListing?.images?.[0],
+    ];
+    prefetchMediaUrls(warmImages);
   }).current;
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 500 }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 80, minimumViewTime: 100 }).current;
 
   const fetchContacts = useCallback(async () => {
     const response = await api.get<ContactState>("/messenger/contacts");
@@ -295,6 +373,30 @@ function MarketplaceScreenInner() {
     }
   };
 
+  const handleMediaTap = (listing: Listing, mediaIndex: number) => {
+    const now = Date.now();
+    const previousTap = lastMediaTapRef.current;
+    if (
+      previousTap
+      && previousTap.listingId === listing.id
+      && previousTap.mediaIndex === mediaIndex
+      && now - previousTap.at <= 320
+    ) {
+      lastMediaTapRef.current = null;
+      setDoubleTapLikeId(listing.id);
+      if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
+      doubleTapLikeTimerRef.current = setTimeout(() => {
+        setDoubleTapLikeId(current => current === listing.id ? null : current);
+        doubleTapLikeTimerRef.current = null;
+      }, 650);
+      if (!listing.liked_by_me && !socialBusy[`like:${listing.id}`]) {
+        void toggleLike(listing);
+      }
+      return;
+    }
+    lastMediaTapRef.current = { listingId: listing.id, mediaIndex, at: now };
+  };
+
   const openComments = async (listing: Listing) => {
     setCommentsTarget(listing);
     setComments([]);
@@ -313,8 +415,35 @@ function MarketplaceScreenInner() {
     }
   };
 
+  const toggleListingComments = async () => {
+    if (!commentsTarget || commentsTarget.seller_id !== mainUser?.id) return;
+    const listingId = commentsTarget.id;
+    const commentsEnabled = commentsTarget.comments_enabled === false;
+    setSocialBusy(previous => ({ ...previous, [`comments:${listingId}`]: true }));
+    try {
+      const result = await api.put<{ comments_enabled: boolean }>(
+        `/marketplace/${encodeURIComponent(listingId)}/comments-settings`,
+        { comments_enabled: commentsEnabled },
+      );
+      setCommentsTarget(previous => previous?.id === listingId
+        ? { ...previous, comments_enabled: result.comments_enabled }
+        : previous);
+      setItems(previous => previous.map(row => row.id === listingId
+        ? { ...row, comments_enabled: result.comments_enabled }
+        : row));
+      if (!result.comments_enabled) {
+        setReplyTarget(null);
+        setCommentText("");
+      }
+    } catch (error: any) {
+      setNotice({ text: error?.detail || "Impossible de modifier les commentaires de cette annonce.", error: true });
+    } finally {
+      setSocialBusy(previous => ({ ...previous, [`comments:${listingId}`]: false }));
+    }
+  };
+
   const submitComment = async () => {
-    if (!commentsTarget || !commentText.trim() || commentBusy) return;
+    if (!commentsTarget || commentsTarget.comments_enabled === false || !commentText.trim() || commentBusy) return;
     const parentCommentId = replyTarget?.id;
     setCommentBusy(true);
     try {
@@ -440,15 +569,97 @@ function MarketplaceScreenInner() {
         if (id !== listing.id && audio) audio.pause();
       });
       element.currentTime = 0;
-      element.play().catch(() => {});
-      setAudioPlaying(listing.id);
+      element.play().then(() => {
+        setAudioPlaying(listing.id);
+        setAudioAutoplayBlocked(null);
+      }).catch(() => {
+        setAudioPlaying(null);
+        setAudioAutoplayBlocked(listing.id);
+      });
     }
+  };
+
+  const enableVideoSound = (listingId: string) => {
+    const video = videoRefs.current[listingId];
+    if (!video) return;
+    video.muted = false;
+    video.play().then(() => setVideoSoundBlocked(null)).catch(() => {
+      video.muted = true;
+      setVideoSoundBlocked(listingId);
+    });
   };
 
   const filteredItems = searchText.trim()
     ? items.filter(row => `${row.name} ${row.description} ${row.category} ${row.city} ${row.seller_username}`
       .toLocaleLowerCase().includes(searchText.trim().toLocaleLowerCase()))
     : items;
+  filteredItemsRef.current = filteredItems;
+  useEffect(() => {
+    if (!filteredItems.length) {
+      if (activeListingId !== null) setActiveListingId(null);
+      return;
+    }
+    if (!activeListingId || !filteredItems.some(row => row.id === activeListingId)) {
+      setActiveListingId(filteredItems[0].id);
+    }
+  }, [activeListingId, filteredItems]);
+  const activeListingIndex = filteredItems.findIndex(row => row.id === activeListingId);
+  const activeListing = activeListingIndex >= 0 ? filteredItems[activeListingIndex] : null;
+  const activeMedia = activeListing ? [
+    ...(activeListing.images || []).map(url => ({ kind: "image" as const, url })),
+    ...(activeListing.videos || []).map(url => ({ kind: "video" as const, url })),
+  ][mediaIdxRef.current[activeListing.id] || 0] : null;
+  const activeMediaKind = activeMedia?.kind || null;
+  const activePlaybackKey = activeMedia?.kind === "video" ? activeMedia.url : activeMedia?.kind;
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const activeId = activeListing?.id || null;
+    const activeKind = activeMediaKind;
+
+    Object.entries(audioRefs.current).forEach(([id, audio]) => {
+      if (audio && (id !== activeId || activeKind !== "image")) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+    });
+    Object.entries(videoRefs.current).forEach(([id, video]) => {
+      if (video && (id !== activeId || activeKind !== "video")) video.pause();
+    });
+    setAudioPlaying(previous => previous === activeId && activeKind === "image" ? previous : null);
+
+    if (!activeId || !activeKind) return;
+    if (activeKind === "video") {
+      const audio = audioRefs.current[activeId];
+      if (audio) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      setAudioAutoplayBlocked(null);
+      const video = videoRefs.current[activeId];
+      if (!video) return;
+      video.muted = false;
+      video.play().then(() => setVideoSoundBlocked(null)).catch(() => {
+        video.muted = true;
+        setVideoSoundBlocked(activeId);
+      });
+      return;
+    }
+
+    setVideoSoundBlocked(null);
+    if (activeListing?.audio) {
+      const audio = audioRefs.current[activeId];
+      if (!audio) return;
+      audio.currentTime = 0;
+      audio.play().then(() => {
+        setAudioPlaying(activeId);
+        setAudioAutoplayBlocked(null);
+      }).catch(() => {
+        setAudioPlaying(null);
+        setAudioAutoplayBlocked(activeId);
+      });
+    }
+  }, [activeListing?.id, activeListing?.audio, activeMediaKind, activePlaybackKey]);
 
   const renderItem = ({ item }: { item: Listing }) => {
     const media = [
@@ -456,6 +667,11 @@ function MarketplaceScreenInner() {
       ...(item.videos || []).map(url => ({ kind: "video" as const, url })),
     ];
     const index = Math.min(mediaIdx[item.id] || 0, Math.max(media.length - 1, 0));
+    const itemPosition = filteredItems.findIndex(row => row.id === item.id);
+    const isActiveListing = item.id === activeListingId;
+    const shouldPrepareListing = activeListingIndex >= 0
+      && itemPosition >= activeListingIndex
+      && itemPosition <= activeListingIndex + 1;
     const seller = item.seller_profile;
     const username = seller?.username || item.seller_username || "Vendeur";
     const avatar = seller?.avatar || "";
@@ -469,7 +685,14 @@ function MarketplaceScreenInner() {
     const compactActions = pageHeight < 500;
 
     return (
-      <View style={[styles.feedPage, { height: pageHeight }]} testID={`mk-card-${item.id}`}>
+      <View
+        style={[
+          styles.feedPage,
+          { height: pageHeight },
+          Platform.OS === "web" ? ({ scrollSnapAlign: "start", scrollSnapStop: "always" } as any) : null,
+        ]}
+        testID={`mk-card-${item.id}`}
+      >
         <View
           style={styles.mediaStage}
           onLayout={event => {
@@ -490,13 +713,23 @@ function MarketplaceScreenInner() {
             alwaysBounceVertical={false}
             showsHorizontalScrollIndicator={false}
             style={StyleSheet.absoluteFill}
+            onScroll={event => {
+              const width = mediaWidth || event.nativeEvent.layoutMeasurement.width;
+              if (!width || media.length < 2) return;
+              const nextIndex = Math.max(0, Math.min(media.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
+              if (mediaIdxRef.current[item.id] !== nextIndex) {
+                mediaIdxRef.current[item.id] = nextIndex;
+                setMediaIdx(previous => previous[item.id] === nextIndex
+                  ? previous
+                  : { ...previous, [item.id]: nextIndex });
+              }
+            }}
             onMomentumScrollEnd={event => {
               const width = mediaWidth || event.nativeEvent.layoutMeasurement.width;
               if (!width) return;
               const nextIndex = Math.max(0, Math.min(media.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
-              setMediaIdx(previous => previous[item.id] === nextIndex
-                ? previous
-                : { ...previous, [item.id]: nextIndex });
+              mediaIdxRef.current[item.id] = nextIndex;
+              setMediaIdx(previous => previous[item.id] === nextIndex ? previous : { ...previous, [item.id]: nextIndex });
             }}
             testID={`mk-media-carousel-${item.id}`}
           >
@@ -505,16 +738,21 @@ function MarketplaceScreenInner() {
                 key={`${entry.kind}-${entry.url}-${mediaIndex}`}
                 style={[styles.mediaSlide, { width: mediaWidth || "100%" }]}
               >
-                {entry.kind === "video" && Platform.OS === "web" && mediaIndex === index ? (
+                {entry.kind === "video" && Platform.OS === "web" && mediaIndex === index && shouldPrepareListing ? (
                   // @ts-ignore raw HTML video is supported by the Android WebView build.
                   <video
+                    ref={(element: HTMLVideoElement | null) => { videoRefs.current[item.id] = element; }}
                     src={resolveMediaUrl(entry.url)}
-                    autoPlay muted loop playsInline controls
+                    autoPlay={isActiveListing}
+                    muted={!isActiveListing}
+                    loop
+                    playsInline
+                    preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
                     style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#050914" }}
                     data-testid={`mk-video-${item.id}`}
                   />
                 ) : entry.kind === "image" ? (
-                  <>
+                  shouldPrepareListing && Math.abs(mediaIndex - index) <= 1 ? <>
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
                       contentFit="contain"
@@ -524,19 +762,25 @@ function MarketplaceScreenInner() {
                       style={StyleSheet.absoluteFill}
                       testID={`mk-image-${item.id}-${mediaIndex}`}
                     />
-                    <Pressable
-                      style={StyleSheet.absoluteFill}
-                      onPress={() => lightbox.openAt(
-                        media, mediaIndex, { title: item.name, description: item.description },
-                      )}
-                      accessibilityLabel="Afficher le média en plein écran"
-                      testID={`mk-open-media-${item.id}`}
-                    />
-                  </>
+                  </> : <View style={StyleSheet.absoluteFill} />
                 ) : (
                   <View style={styles.noMedia}>
                     <Ionicons name="image-outline" size={48} color="rgba(255,255,255,0.65)" />
                     <Text style={styles.noMediaText}>Média indisponible</Text>
+                  </View>
+                )}
+                {shouldPrepareListing && isActiveListing && mediaIndex === index
+                  && (entry.kind === "image" || entry.kind === "video") && (
+                    <Pressable
+                      style={StyleSheet.absoluteFill}
+                      onPress={() => handleMediaTap(item, mediaIndex)}
+                      accessible={false}
+                      testID={`mk-media-tap-${item.id}-${mediaIndex}`}
+                    />
+                  )}
+                {doubleTapLikeId === item.id && isActiveListing && mediaIndex === index && (
+                  <View pointerEvents="none" style={styles.doubleTapHeart}>
+                    <Ionicons name="heart" size={76} color={theme.colors.danger} />
                   </View>
                 )}
               </View>
@@ -558,19 +802,25 @@ function MarketplaceScreenInner() {
           <View style={styles.topOverlay} pointerEvents="box-none">
             {!!item.audio && Platform.OS === "web" && (
               <>
-                <TouchableOpacity style={styles.audioButton} onPress={() => toggleAudio(item)} testID={`mk-audio-toggle-${item.id}`}>
+                {isActiveListing && media[index]?.kind === "image" && <TouchableOpacity style={styles.audioButton} onPress={() => toggleAudio(item)} testID={`mk-audio-toggle-${item.id}`}>
                   <Ionicons name={isPlaying ? "pause" : "musical-notes"} size={15} color="#fff" />
-                  <Text style={styles.audioText}>{isPlaying ? "Pause" : "Musique"}</Text>
-                </TouchableOpacity>
+                  <Text style={styles.audioText}>{isPlaying ? "Pause" : audioAutoplayBlocked === item.id ? "Activer musique" : "Musique"}</Text>
+                </TouchableOpacity>}
                 {/* @ts-ignore RN Web audio element */}
                 <audio
                   ref={(element: HTMLAudioElement | null) => { audioRefs.current[item.id] = element; }}
                   src={resolveMediaUrl(item.audio || "")}
                   loop
-                  onEnded={() => setAudioPlaying(null)}
+                  preload={isActiveListing ? "auto" : "none"}
+                  onEnded={() => setAudioPlaying(previous => previous === item.id ? null : previous)}
                   style={{ display: "none" }}
                 />
               </>
+            )}
+            {videoSoundBlocked === item.id && isActiveListing && media[index]?.kind === "video" && (
+              <TouchableOpacity style={styles.audioButton} onPress={() => enableVideoSound(item.id)} testID={`mk-video-sound-${item.id}`}>
+                <Text style={styles.audioText}>Activer le son</Text>
+              </TouchableOpacity>
             )}
             {media.length > 1 && (
               <View style={styles.mediaCount}>
@@ -696,6 +946,20 @@ function MarketplaceScreenInner() {
   };
 
   return (
+    <View style={[
+      styles.viewportRoot,
+      Platform.OS === "web" && webViewport ? {
+        position: "fixed",
+        top: webViewport.top,
+        left: 0,
+        right: 0,
+        width: "100%",
+        height: webViewport.height,
+        minHeight: 0,
+        flex: 0,
+        overflow: "hidden",
+      } as any : null,
+    ]}>
     <ScreenContainer style={{ flex: 1, backgroundColor: "#fff" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
@@ -750,20 +1014,35 @@ function MarketplaceScreenInner() {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={styles.feedArea} onLayout={event => {
+        <View style={[styles.feedArea, { marginBottom: bottomNavHeight }, styles.feedAreaClip]} onLayout={event => {
           const height = Math.round(event.nativeEvent.layout.height);
           if (height > 0 && height !== pageHeight) setPageHeight(height);
         }}>
           <FlatList
             ref={listRef}
             data={filteredItems}
+            style={Platform.OS === "web" ? ({ height: "100%", scrollSnapType: "y mandatory", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch" } as any) : undefined}
             contentContainerStyle={{ flexGrow: 1, backgroundColor: "#fff" }}
             keyExtractor={row => row.id}
             renderItem={renderItem}
+            scrollEnabled={filteredItems.length > 0}
             getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
             }}
+            onScroll={Platform.OS === "web" ? event => {
+              if (!pageHeight || !filteredItemsRef.current.length) return;
+              const nextIndex = Math.max(
+                0,
+                Math.min(filteredItemsRef.current.length - 1, Math.round(event.nativeEvent.contentOffset.y / pageHeight)),
+              );
+              const nextListing = filteredItemsRef.current[nextIndex];
+              if (nextListing && nextListing.id !== activeListingId) {
+                setActiveListingId(nextListing.id);
+                markListingSeen(nextListing.id);
+              }
+            } : undefined}
+            scrollEventThrottle={Platform.OS === "web" ? 120 : 16}
             pagingEnabled
             snapToInterval={pageHeight}
             snapToAlignment="start"
@@ -784,17 +1063,6 @@ function MarketplaceScreenInner() {
           />
         </View>
       )}
-      <MediaLightbox
-        open={lightbox.open}
-        slides={lightbox.slides}
-        index={lightbox.index}
-        onClose={lightbox.close}
-        onIndexChange={lightbox.setIndex}
-        title={lightbox.title}
-        description={lightbox.description}
-        testID="mk-lightbox"
-      />
-
       <Modal visible={!!contactTarget} transparent animationType="fade" onRequestClose={() => setContactTarget(null)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !contactBusy && setContactTarget(null)} testID="mk-contact-backdrop">
           <Pressable onPress={event => event.stopPropagation()} style={styles.contactModal}>
@@ -865,10 +1133,35 @@ function MarketplaceScreenInner() {
                 <Text style={styles.commentsTitle}>Commentaires</Text>
                 <Text style={styles.commentsSubtitle} numberOfLines={1}>{commentsTarget?.name}</Text>
               </View>
-              <TouchableOpacity onPress={() => setCommentsTarget(null)} accessibilityLabel="Fermer les commentaires" testID="mk-comments-close">
-                <Ionicons name="close" size={23} color={theme.colors.textPrimary} />
-              </TouchableOpacity>
+              <View style={styles.commentsHeaderActions}>
+                {commentsTarget && mainUser?.id === commentsTarget.seller_id && (
+                  <TouchableOpacity
+                    style={[styles.commentsToggle, commentsTarget.comments_enabled === false && styles.commentsToggleClosed]}
+                    onPress={() => void toggleListingComments()}
+                    disabled={!!socialBusy[`comments:${commentsTarget.id}`]}
+                    accessibilityRole="button"
+                    accessibilityLabel={commentsTarget.comments_enabled === false ? "Activer les commentaires" : "Fermer les commentaires"}
+                    testID="mk-comments-toggle"
+                  >
+                    {socialBusy[`comments:${commentsTarget.id}`]
+                      ? <ActivityIndicator size="small" color={theme.colors.primary} />
+                      : <Ionicons name={commentsTarget.comments_enabled === false ? "lock-open-outline" : "lock-closed-outline"} size={14} color={theme.colors.primary} />}
+                    <Text style={styles.commentsToggleText}>
+                      {commentsTarget.comments_enabled === false ? "Activer" : "Fermer"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => setCommentsTarget(null)} accessibilityLabel="Fermer les commentaires" testID="mk-comments-close">
+                  <Ionicons name="close" size={23} color={theme.colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
             </View>
+            {commentsTarget?.comments_enabled === false && (
+              <View style={styles.commentsClosedNotice} testID="mk-comments-closed">
+                <Ionicons name="lock-closed-outline" size={15} color={theme.colors.textSecondary} />
+                <Text style={styles.commentsClosedText}>Le vendeur a fermé les commentaires. Les messages publiés restent visibles.</Text>
+              </View>
+            )}
             {commentsLoading ? <ActivityIndicator color={theme.colors.primary} style={{ padding: 22 }} /> : (
               <ScrollView style={styles.commentsList} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled">
                 {comments.length ? comments.map(comment => (
@@ -894,20 +1187,22 @@ function MarketplaceScreenInner() {
                         </TouchableOpacity>
                       )}
                     </View>
-                    <TouchableOpacity
-                      onPress={() => { setReplyTarget(comment); setCommentText(""); }}
-                      style={styles.replyButton}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Répondre à ${comment.username}`}
-                      testID={`mk-comment-reply-${comment.id}`}
-                    >
-                      <Text style={styles.replyButtonText}>Répondre</Text>
-                      {!!comment.replies?.length && (
-                        <Text style={styles.replyCount}>
-                          {comment.replies.length} {comment.replies.length > 1 ? "réponses" : "réponse"}
-                        </Text>
-                      )}
-                    </TouchableOpacity>
+                    {commentsTarget?.comments_enabled !== false && (
+                      <TouchableOpacity
+                        onPress={() => { setReplyTarget(comment); setCommentText(""); }}
+                        style={styles.replyButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Répondre à ${comment.username}`}
+                        testID={`mk-comment-reply-${comment.id}`}
+                      >
+                        <Text style={styles.replyButtonText}>Répondre</Text>
+                        {!!comment.replies?.length && (
+                          <Text style={styles.replyCount}>
+                            {comment.replies.length} {comment.replies.length > 1 ? "réponses" : "réponse"}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    )}
                     {!!comment.replies?.length && (
                       <View style={styles.replyThread}>
                         {comment.replies.map(reply => (
@@ -943,7 +1238,7 @@ function MarketplaceScreenInner() {
                 )}
               </ScrollView>
             )}
-            {replyTarget && (
+            {replyTarget && commentsTarget?.comments_enabled !== false && (
               <View style={styles.replyingTo} testID="mk-replying-to">
                 <Text style={styles.replyingToText}>Réponse à {replyTarget.username}</Text>
                 <TouchableOpacity
@@ -955,7 +1250,12 @@ function MarketplaceScreenInner() {
                 </TouchableOpacity>
               </View>
             )}
-            <View style={styles.commentComposer}>
+            {commentsTarget?.comments_enabled === false ? (
+              <View style={styles.commentComposerClosed} testID="mk-comment-composer-closed">
+                <Ionicons name="lock-closed-outline" size={17} color={theme.colors.textSecondary} />
+                <Text style={styles.commentComposerClosedText}>La saisie est désactivée pour cette annonce.</Text>
+              </View>
+            ) : <View style={styles.commentComposer}>
               <TextInput
                 value={commentText}
                 onChangeText={setCommentText}
@@ -977,12 +1277,16 @@ function MarketplaceScreenInner() {
               >
                 {commentBusy ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="send" size={17} color="#fff" />}
               </TouchableOpacity>
-            </View>
+            </View>}
           </KeyboardAvoidingView>
         </View>
       </Modal>
-      {mainUser ? <BottomNav /> : null}
+      {mainUser ? <BottomNav onHeightChange={height => {
+        const clearance = height > 0 ? height + 14 : 0;
+        setBottomNavHeight(previous => previous === clearance ? previous : clearance);
+      }} /> : null}
     </ScreenContainer>
+    </View>
   );
 }
 
@@ -1011,10 +1315,13 @@ const styles = StyleSheet.create({
   notice: { zIndex: 3, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#10845f", paddingHorizontal: 14, paddingVertical: 9 },
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
+  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#fff" },
   feedArea: { flex: 1, backgroundColor: "#050914" },
+  feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#050914" },
   mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#050914" },
+  doubleTapHeart: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", zIndex: 2 },
   noMedia: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center", backgroundColor: "#111c32" },
   noMediaText: { color: "rgba(255,255,255,0.75)", marginTop: 8, fontWeight: "700" },
   topOverlay: { position: "absolute", top: 12, left: 12, right: 12, zIndex: 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
@@ -1084,6 +1391,12 @@ const styles = StyleSheet.create({
   commentsBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(5,15,35,0.58)" },
   commentsSheet: { maxHeight: "82%", minHeight: "48%", backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 17, paddingBottom: Platform.OS === "web" ? 14 : 24 },
   commentsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  commentsHeaderActions: { flexDirection: "row", alignItems: "center", gap: 12 },
+  commentsToggle: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 10, borderRadius: 17, backgroundColor: theme.colors.primaryBg },
+  commentsToggleClosed: { backgroundColor: "#EEF2F7" },
+  commentsToggleText: { color: theme.colors.primary, fontSize: 11, fontWeight: "800" },
+  commentsClosedNotice: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 10, backgroundColor: "#F1F5F9" },
+  commentsClosedText: { flex: 1, color: theme.colors.textSecondary, fontSize: 11, lineHeight: 15 },
   commentsTitle: { color: theme.colors.textPrimary, fontSize: 17, fontWeight: "900" },
   commentsSubtitle: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 2, maxWidth: 280 },
   commentsList: { flexGrow: 1, flexShrink: 1, marginTop: 6 },
@@ -1107,6 +1420,8 @@ const styles = StyleSheet.create({
   noComments: { alignItems: "center", justifyContent: "center", paddingVertical: 34, gap: 8 },
   noCommentsText: { color: theme.colors.textSecondary, fontSize: 13 },
   commentComposer: { flexDirection: "row", alignItems: "flex-end", gap: 9, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.colors.border },
+  commentComposerClosed: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 13, borderTopWidth: 1, borderTopColor: theme.colors.border },
+  commentComposerClosedText: { color: theme.colors.textSecondary, fontSize: 12, fontWeight: "700" },
   commentInput: { flex: 1, minHeight: 44, maxHeight: 100, borderRadius: 15, backgroundColor: "#F1F5F9", paddingHorizontal: 13, paddingVertical: 10, color: theme.colors.textPrimary, fontSize: 13, outlineStyle: "none" as any },
   commentSend: { width: 42, height: 42, borderRadius: 22, backgroundColor: theme.colors.primary, alignItems: "center", justifyContent: "center" },
 });

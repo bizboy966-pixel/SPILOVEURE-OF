@@ -20,6 +20,9 @@ import { normalizeSpvUsername } from "./userLinks";
 import { setActiveNotificationConversation } from "./notificationRuntime";
 import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { chatVisual } from "./chatVisualTokens";
+import { sortConversations } from "./conversationOrder";
+import { getConversationPreview } from "./messagePreview";
+import { removeCachedConversationMessages } from "./offlineCache";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
@@ -86,10 +89,62 @@ export default function MessengerScreen() {
   const handledUserLink = useRef<string | null>(null);
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat } = useChat();
   const navTransition = useNavigationTransition();
-  const { items, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
+  const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const [photoPreview, setPhotoPreview] = useState<{ uri: string; label: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const longPressHandledRef = useRef(false);
+  const selectionActive = selectedIds.length > 0;
+  const toggleSelectConversation = (conversationId: string) => {
+    setSelectedIds(previous => previous.includes(conversationId)
+      ? previous.filter(id => id !== conversationId)
+      : [...previous, conversationId]);
+  };
+  const clearSelection = () => {
+    setSelectedIds([]);
+    setDeleteConfirmOpen(false);
+  };
+  const deleteSelectedConversations = async () => {
+    if (!selectedIds.length || deletingSelected) return;
+    setDeletingSelected(true);
+    setActionError("");
+    const targets = items.filter(item => selectedIds.includes(item.id));
+    const deletedIds: string[] = [];
+    let firstError = "";
+    try {
+      for (const target of targets) {
+        try {
+          if ((target.kind === "group" || target.kind === "channel") && target.owner_id !== user?.id) {
+            await messengerApi.leaveConversation(target.id);
+          } else {
+            await messengerApi.deleteConversation(target.id);
+          }
+          deletedIds.push(target.id);
+          if (user?.id) void removeCachedConversationMessages(user.id, target.id);
+        } catch (e: any) {
+          if (!firstError) firstError = e?.detail || "Impossible de supprimer certaines discussions.";
+        }
+      }
+      if (deletedIds.length) {
+        const deletedSet = new Set(deletedIds);
+        setItems(previous => previous.filter(row => !deletedSet.has(row.id)));
+        if (selected && deletedSet.has(selected.id)) {
+          setSelected(null);
+          setSelectedMessageId(null);
+          setSelectedMessageConversationId(null);
+        }
+      }
+      if (firstError) setActionError(firstError);
+      setSelectedIds(previous => previous.filter(id => !deletedIds.includes(id)));
+      setDeleteConfirmOpen(false);
+      await refresh();
+    } finally {
+      setDeletingSelected(false);
+    }
+  };
   const [reduceMotion, setReduceMotion] = useState(false);
   const [logoutMarkerChecked, setLogoutMarkerChecked] = useState(false);
   const [explicitlyLoggedOut, setExplicitlyLoggedOut] = useState(false);
@@ -188,8 +243,19 @@ export default function MessengerScreen() {
     return () => window.removeEventListener("spv-capacitor-back", onBack, true);
   }, [selected]);
   useEffect(() => {
+    if (tab !== "Échanges" && selectedIds.length) {
+      setSelectedIds([]);
+      setDeleteConfirmOpen(false);
+    }
+  }, [tab, selectedIds.length]);
+  useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (selectedIds.length) {
+        setSelectedIds([]);
+        setDeleteConfirmOpen(false);
+        return true;
+      }
       const action = resolveAndroidBackAction({
         scope: "messenger",
         isMessengerRoute: true,
@@ -208,7 +274,7 @@ export default function MessengerScreen() {
       return true;
     });
     return () => subscription.remove();
-  }, [router, selected]);
+  }, [router, selected, selectedIds.length]);
   useEffect(() => {
     setActiveNotificationConversation(tab === "Échanges" ? selected?.id || null : null);
     return () => setActiveNotificationConversation(null);
@@ -361,13 +427,13 @@ export default function MessengerScreen() {
       .finally(() => current && setSearchPeopleLoading(false)), 250);
     return () => { current = false; clearTimeout(timer); };
   }, [query, searchOpen, user?.id]);
-  const visible = useMemo(() => items.filter(item => {
+  const visible = useMemo(() => sortConversations(items.filter(item => {
     const matchesFilter = ((filter === "Tous" || filter === "Messages privés") && item.kind === "private")
       || (filter === "Groupes" && item.kind === "group")
       || (filter === "Canaux" && item.kind === "channel");
     const q = query.trim().toLowerCase();
     return matchesFilter && (!q || item.title.toLowerCase().includes(q) || item.last_message?.text?.toLowerCase().includes(q));
-  }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()), [items, filter, query]);
+  })), [items, filter, query]);
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -511,9 +577,7 @@ export default function MessengerScreen() {
     void refreshStatusAuthors();
   };
   const renderConversation = (item: Conversation, onSelect?: () => void) => {
-    const preview = item.last_message?.deleted ? "Message supprimé"
-      : item.last_message?.text || item.draft
-        || (item.last_message?.offline_attachments ? "Pièce jointe indisponible hors connexion" : item.last_message?.attachments?.length ? "Pièce jointe" : "");
+    const preview = getConversationPreview(item);
     const otherPerson = item.is_saved
       ? item.member_profiles.find(person => person.id === user?.id)
       : item.member_profiles.find(person => person.id !== user?.id);
@@ -521,24 +585,49 @@ export default function MessengerScreen() {
     const statusAuthorId = item.kind === "private" && !item.is_saved ? otherPerson?.id : undefined;
     const hasActiveStatus = !!statusAuthorId && statusAuthorIds.has(statusAuthorId);
     const hasUnreadStatus = !!statusAuthorId && statusUnreadAuthorIds.has(statusAuthorId);
+    const selectable = !onSelect;
+    const isChecked = selectable && selectedIds.includes(item.id);
     const openConversation = () => onSelect ? onSelect() : setSelected(item);
     return <TouchableOpacity
       key={item.id}
-      style={[styles.conversationRow, selected?.id === item.id && styles.rowSelected]}
-      onPress={openConversation}
+      style={[styles.conversationRow, selected?.id === item.id && styles.rowSelected, isChecked && styles.rowChecked]}
+      onLongPress={selectable ? () => {
+        longPressHandledRef.current = true;
+        toggleSelectConversation(item.id);
+      } : undefined}
+      delayLongPress={320}
+      onPress={() => {
+        if (longPressHandledRef.current) {
+          longPressHandledRef.current = false;
+          return;
+        }
+        if (selectable && selectionActive) {
+          toggleSelectConversation(item.id);
+          return;
+        }
+        openConversation();
+      }}
       activeOpacity={0.82}
       accessibilityRole="button"
-      accessibilityLabel={`Ouvrir la conversation ${item.title}`}
+      accessibilityState={selectable && selectionActive ? { selected: isChecked } : undefined}
+      accessibilityLabel={selectable && selectionActive
+        ? `${isChecked ? "Désélectionner" : "Sélectionner"} la conversation ${item.title}`
+        : `Ouvrir la conversation ${item.title}`}
       testID={`messenger-conversation-${item.id}`}
     >
       <View style={[styles.avatarRing, hasActiveStatus && (hasUnreadStatus ? styles.avatarRingUnread : styles.avatarRingSeen)]}>
         <TouchableOpacity style={[styles.rowAvatar, hasActiveStatus && styles.rowAvatarInside]} onPress={event => {
           event.stopPropagation();
+          if (selectable && selectionActive) {
+            toggleSelectConversation(item.id);
+            return;
+          }
           if (hasActiveStatus && statusAuthorId) openStatusFor(statusAuthorId);
           else if (photo) setPhotoPreview({ uri: photo, label: item.title });
-        }} disabled={!photo && !hasActiveStatus} activeOpacity={0.8} accessibilityRole={photo || hasActiveStatus ? "button" : undefined} accessibilityLabel={hasActiveStatus ? `Voir le statut de ${item.title}` : photo ? `Afficher la photo de ${item.title}` : `Profil de ${item.title}`} testID={`messenger-conversation-avatar-${item.id}`}>
+        }} disabled={!photo && !hasActiveStatus && !(selectable && selectionActive)} activeOpacity={0.8} accessibilityRole={photo || hasActiveStatus || (selectable && selectionActive) ? "button" : undefined} accessibilityLabel={hasActiveStatus ? `Voir le statut de ${item.title}` : photo ? `Afficher la photo de ${item.title}` : `Profil de ${item.title}`} testID={`messenger-conversation-avatar-${item.id}`}>
           {photo ? <Image source={{ uri: photo }} style={[styles.rowPhoto, hasActiveStatus && styles.rowPhotoInside]} /> : <Text style={styles.rowAvatarLetter}>{item.title.slice(0, 1).toUpperCase()}</Text>}
-          {item.kind === "private" && otherPerson?.online && <View style={styles.onlineDot} />}
+          {item.kind === "private" && otherPerson?.online && !isChecked && <View style={styles.onlineDot} />}
+          {isChecked && <View style={styles.selectedCheckBadge} testID={`messenger-conversation-checked-${item.id}`}><Ionicons name="checkmark" size={13} color="#fff" /></View>}
         </TouchableOpacity>
       </View>
       <View style={styles.rowMain}>
@@ -553,7 +642,20 @@ export default function MessengerScreen() {
           </View>
         </View>
         <View style={styles.rowOpenPreview}>
-          <View style={styles.rowBottom}><Text style={[styles.preview, !!item.draft && !item.last_message?.text && styles.draftText]} numberOfLines={1}>{item.draft && !item.last_message?.text ? "Brouillon : " : ""}{preview}</Text>
+          <View style={styles.rowBottom}>
+            <View style={styles.previewRow}>
+              {preview.icon ? (
+                <Ionicons
+                  name={preview.icon}
+                  size={14}
+                  color={item.unread > 0 ? blue : "#748198"}
+                  style={styles.previewIcon}
+                />
+              ) : null}
+              <Text style={[styles.preview, preview.isDraft && styles.draftText]} numberOfLines={1}>
+                {preview.isDraft ? "Brouillon : " : ""}{preview.label}
+              </Text>
+            </View>
             <View style={styles.rowMarkers}>{item.muted && <Ionicons name="notifications-off" size={13} color="#9ba4b3" />}{item.pinned && <Ionicons name="pin" size={13} color={blue} />}{item.unread > 0 && <View style={styles.unread} accessibilityLabel={`${item.unread} messages non lus`} testID={`messenger-conversation-unread-${item.id}`}><Text style={styles.unreadText}>{item.unread > 999 ? "999+" : item.unread}</Text></View>}</View>
           </View>
         </View>
@@ -608,12 +710,36 @@ export default function MessengerScreen() {
           />
         </Svg>
       </View>
-      <TouchableOpacity onPress={goHome} style={styles.brand} accessibilityLabel="Retourner à SPILOVEURE">
-        <Image source={logo} style={styles.logo} resizeMode="contain" />
-        <View><Text style={styles.brandTitle}>SPILOVEURE</Text><Text style={styles.brandSub}>Chat</Text></View>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={openSearch} style={styles.headerIcon} testID="messenger-search-toggle" accessibilityLabel="Rechercher"><Ionicons name="search" size={23} color="#fff" /></TouchableOpacity>
-      <TouchableOpacity onPress={() => setMenuOpen(true)} style={styles.headerIcon}><Ionicons name="ellipsis-vertical" size={21} color="#fff" /></TouchableOpacity>
+      {selectionActive ? (
+        <>
+          <TouchableOpacity onPress={clearSelection} style={styles.headerIcon} testID="messenger-selection-close" accessibilityLabel="Annuler la sélection">
+            <Ionicons name="close" size={23} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.selectionCount} numberOfLines={1} testID="messenger-selection-count">
+            {selectedIds.length} {selectedIds.length > 1 ? "sélectionnées" : "sélectionnée"}
+          </Text>
+          <TouchableOpacity
+            onPress={() => setDeleteConfirmOpen(true)}
+            disabled={deletingSelected}
+            style={[styles.headerIcon, styles.headerDeleteIcon]}
+            testID="messenger-selection-delete"
+            accessibilityLabel="Supprimer les discussions sélectionnées"
+          >
+            {deletingSelected
+              ? <ActivityIndicator size="small" color="#fff" />
+              : <Ionicons name="trash-outline" size={22} color="#fff" />}
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          <TouchableOpacity onPress={goHome} style={styles.brand} accessibilityLabel="Retourner à SPILOVEURE">
+            <Image source={logo} style={styles.logo} resizeMode="contain" />
+            <View><Text style={styles.brandTitle}>SPILOVEURE</Text><Text style={styles.brandSub}>Chat</Text></View>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={openSearch} style={styles.headerIcon} testID="messenger-search-toggle" accessibilityLabel="Rechercher"><Ionicons name="search" size={23} color="#fff" /></TouchableOpacity>
+          <TouchableOpacity onPress={() => setMenuOpen(true)} style={styles.headerIcon}><Ionicons name="ellipsis-vertical" size={21} color="#fff" /></TouchableOpacity>
+        </>
+      )}
     </LinearGradient>
     <View style={styles.filters} testID="messenger-filter-row">
        {filters.map(name => {
@@ -705,6 +831,42 @@ export default function MessengerScreen() {
         {!!actionError && <Text style={styles.errorText}>{actionError}</Text>}
       </View></View>
     </Modal>
+    <Modal visible={deleteConfirmOpen} transparent animationType="fade" onRequestClose={() => !deletingSelected && setDeleteConfirmOpen(false)}>
+      <View style={styles.confirmBackdrop}>
+        <View style={styles.confirmSheet} testID="messenger-delete-confirm-modal">
+          <Text style={styles.confirmTitle}>
+            {selectedIds.length > 1
+              ? `Supprimer ${selectedIds.length} discussions ?`
+              : "Supprimer cette discussion ?"}
+          </Text>
+          <Text style={styles.confirmCopy}>
+            {selectedIds.length > 1
+              ? "Les discussions sélectionnées et leur historique seront définitivement retirés de votre Chat."
+              : "Cette discussion et son historique seront définitivement retirés de votre Chat."}
+          </Text>
+          <View style={styles.confirmActions}>
+            <TouchableOpacity
+              style={styles.confirmCancel}
+              onPress={() => setDeleteConfirmOpen(false)}
+              disabled={deletingSelected}
+              testID="messenger-delete-cancel"
+            >
+              <Text style={styles.confirmCancelText}>Annuler</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.confirmDelete, deletingSelected && { opacity: 0.7 }]}
+              onPress={() => void deleteSelectedConversations()}
+              disabled={deletingSelected}
+              testID="messenger-delete-confirm"
+            >
+              {deletingSelected
+                ? <ActivityIndicator size="small" color="#fff" />
+                : <Text style={styles.confirmDeleteText}>Supprimer</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
     <PublicChannelsModal visible={publicChannelsOpen} onClose={() => setPublicChannelsOpen(false)} onJoined={openJoinedChannel} />
     <ProfilePhotoViewer photo={photoPreview} onClose={() => setPhotoPreview(null)} />
     <Modal visible={searchOpen} animationType="slide" onRequestClose={closeSearch}>
@@ -767,6 +929,8 @@ const styles = StyleSheet.create({
   goldSwoop: { ...StyleSheet.absoluteFillObject, zIndex: 0, opacity: .95 },
   brand: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }, logo: { width: 48, height: 48, borderRadius: 26, backgroundColor: "#0649b5" }, brandTitle: { color: "#fff", fontSize: 16, fontWeight: "900", letterSpacing: .35 }, brandSub: { color: "#f5dfad", fontSize: 13, fontWeight: "700", marginTop: 1, letterSpacing: .2 },
   headerIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: "rgba(255,255,255,.1)" },
+  headerDeleteIcon: { backgroundColor: "rgba(239,68,68,.24)" },
+  selectionCount: { flex: 1, color: "#fff", fontSize: 16, fontWeight: "800", marginLeft: 4 },
   filters: { flexGrow: 0, flexShrink: 0, minHeight: 58, flexDirection: "row", alignItems: "center", paddingHorizontal: 11, backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderColor: chatVisual.border },
   searchModalPage: { flex: 1, backgroundColor: chatVisual.canvas },
   searchModalHeader: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderColor: chatVisual.border },
@@ -786,11 +950,11 @@ const styles = StyleSheet.create({
   discoverChannels: { marginHorizontal: 14, marginTop: 10, marginBottom: 5, minHeight: 40, borderRadius: 12, backgroundColor: "#f1f6ff", borderWidth: 1, borderColor: "#e1eafb", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, discoverText: { color: blue, fontSize: 12, fontWeight: "800" },
   filter: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 11, marginHorizontal: 2, paddingHorizontal: 4, paddingVertical: 7, backgroundColor: "#f2f5f9" }, filterPrivate: { flexGrow: 1.55 }, filterActive: { backgroundColor: blue }, filterText: { flexShrink: 1, textAlign: "center", color: "#34445f", fontSize: 11, fontWeight: "700" }, filterActiveText: { color: "#fff" }, filterSoon: { color: "#8692a6" },
   filterBadge: { flexShrink: 0, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: "#e34252" }, filterBadgeText: { color: "#fff", fontSize: 10, fontWeight: "900", lineHeight: 13 },
-  conversationRow: { minHeight: 82, minWidth: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, borderBottomWidth: 1, borderColor: "#edf0f4", gap: 13, backgroundColor: chatVisual.paper }, rowSelected: { backgroundColor: "#f1f6ff" },
+  conversationRow: { minHeight: 82, minWidth: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, borderBottomWidth: 1, borderColor: "#edf0f4", gap: 13, backgroundColor: chatVisual.paper }, rowSelected: { backgroundColor: "#f1f6ff" }, rowChecked: { backgroundColor: "#e6f0ff" },
   avatarRing: { width: 54, height: 54, alignItems: "center", justifyContent: "center" }, avatarRingUnread: { width: 60, height: 60, borderRadius: 30, padding: 2, borderWidth: 2, borderColor: "#13b981" }, avatarRingSeen: { width: 60, height: 60, borderRadius: 30, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
-  rowAvatar: { width: 54, height: 54, borderRadius: 29, backgroundColor: "#e7effd", alignItems: "center", justifyContent: "center", position: "relative" }, rowAvatarInside: { width: 50, height: 50, borderRadius: 25 }, rowPhoto: { width: 54, height: 54, borderRadius: 28 }, rowPhotoInside: { width: 50, height: 50, borderRadius: 25 }, rowAvatarLetter: { color: blue, fontSize: 22, fontWeight: "900" }, onlineDot: { position: "absolute", width: 13, height: 13, borderRadius: 7, backgroundColor: "#1bb779", bottom: -1, right: 0, borderWidth: 2, borderColor: "#fff" },
+  rowAvatar: { width: 54, height: 54, borderRadius: 29, backgroundColor: "#e7effd", alignItems: "center", justifyContent: "center", position: "relative" }, rowAvatarInside: { width: 50, height: 50, borderRadius: 25 }, rowPhoto: { width: 54, height: 54, borderRadius: 28 }, rowPhotoInside: { width: 50, height: 50, borderRadius: 25 }, rowAvatarLetter: { color: blue, fontSize: 22, fontWeight: "900" }, onlineDot: { position: "absolute", width: 13, height: 13, borderRadius: 7, backgroundColor: "#1bb779", bottom: -1, right: 0, borderWidth: 2, borderColor: "#fff" }, selectedCheckBadge: { position: "absolute", width: 22, height: 22, borderRadius: 11, backgroundColor: blue, bottom: -2, right: -2, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#fff" },
   rowOpenTitle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowControls: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 10 }, rowOpenPreview: { flex: 1, minWidth: 0 },
-   rowMain: { flex: 1, minWidth: 0 }, rowTop: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowTitle: { flex: 1, flexShrink: 1, minWidth: 0, color: "#17263f", fontSize: 14, fontWeight: "800" }, rowTime: { flexShrink: 0, color: "#8994a5", fontSize: 10 }, rowBottom: { flexDirection: "row", alignItems: "center", marginTop: 5, gap: 8 }, preview: { flex: 1, color: "#748198", fontSize: 12 }, draftText: { color: "#4f78b8" }, rowMarkers: { flexDirection: "row", alignItems: "center", gap: 5 }, unread: { minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: blue }, unreadText: { color: "#fff", fontSize: 10, fontWeight: "800" },
+   rowMain: { flex: 1, minWidth: 0 }, rowTop: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowTitle: { flex: 1, flexShrink: 1, minWidth: 0, color: "#17263f", fontSize: 14, fontWeight: "800" }, rowTime: { flexShrink: 0, color: "#8994a5", fontSize: 10 }, rowBottom: { flexDirection: "row", alignItems: "center", marginTop: 5, gap: 8 }, previewRow: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }, previewIcon: { flexShrink: 0 }, preview: { flex: 1, minWidth: 0, color: "#748198", fontSize: 12 }, draftText: { color: "#4f78b8" }, rowMarkers: { flexDirection: "row", alignItems: "center", gap: 5 }, unread: { minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: blue }, unreadText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   rowQuickActions: { flexDirection: "row", gap: 12, paddingTop: 5, opacity: .82 }, quickText: { color: blue, fontSize: 10, fontWeight: "700" },
   fab: { position: "absolute", right: 19, bottom: 18, width: 54, height: 54, borderRadius: 18, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 5, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .2, shadowRadius: 8 },
   loading: { padding: 18, gap: 14 }, skeleton: { height: 68, borderRadius: 18, backgroundColor: "#edf2f8" }, emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28 }, featureSoon: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, backgroundColor: chatVisual.paper }, emptyCircle: { width: 62, height: 62, borderRadius: 32, backgroundColor: "#eaf1ff", alignItems: "center", justifyContent: "center" }, emptyTitle: { color: ink, fontSize: 16, fontWeight: "800", textAlign: "center", marginTop: 13 }, emptyCopy: { color: muted, fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 7, maxWidth: 300 }, emptyLink: { color: blue, fontSize: 13, fontWeight: "800", marginTop: 10 }, emptyButton: { marginTop: 17, backgroundColor: blue, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 17 }, emptyButtonText: { color: "#fff", fontSize: 13, fontWeight: "800" },
@@ -800,4 +964,13 @@ const styles = StyleSheet.create({
   menuBackdrop: { flex: 1, backgroundColor: "rgba(5,15,34,.16)" }, menu: { position: "absolute", right: 11, top: 74, width: 242, backgroundColor: chatVisual.paper, borderRadius: 16, padding: 7, borderWidth: 1, borderColor: chatVisual.border, shadowColor: "#11243e", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .16, shadowRadius: 16, elevation: 8 }, menuRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 10, borderRadius: 10 }, menuText: { color: ink, fontWeight: "700", fontSize: 13 }, menuSoon: { color: muted, fontSize: 11 },
   publicToggle: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 8 }, publicTitle: { color: ink, fontSize: 13, fontWeight: "800" }, publicHelp: { color: muted, fontSize: 11, marginTop: 2 },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(13,24,42,.38)", justifyContent: "flex-end" }, createSheet: { backgroundColor: chatVisual.paper, borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: "86%", paddingHorizontal: 20, paddingTop: 18, paddingBottom: 24 }, sheetTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }, sheetTitle: { color: ink, fontSize: 19, fontWeight: "800" }, createInput: { backgroundColor: "#f3f6fa", borderWidth: 1, borderColor: chatVisual.border, borderRadius: 12, paddingHorizontal: 13, height: 46, marginBottom: 10, color: ink, outlineStyle: "none" as any }, selectedLine: { color: blue, fontSize: 12, fontWeight: "700", paddingBottom: 9 }, personChoice: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: 1, borderColor: "#edf0f4" }, choiceName: { color: ink, fontSize: 14, fontWeight: "700" }, createButton: { backgroundColor: blue, borderRadius: 13, height: 46, alignItems: "center", justifyContent: "center", marginTop: 14 }, createButtonText: { color: "#fff", fontSize: 14, fontWeight: "800" }, createHint: { color: muted, textAlign: "center", fontSize: 12, marginTop: 13 }, errorText: { color: "#c33", fontSize: 12, padding: 8 }, archiveBanner: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 14, paddingVertical: 11, backgroundColor: "#eef4ff" }, archiveText: { color: ink, fontWeight: "800", fontSize: 13 }, errorBanner: { backgroundColor: "#fff0ef", padding: 8 },
+  confirmBackdrop: { flex: 1, backgroundColor: "rgba(13,24,42,.48)", justifyContent: "center", alignItems: "center", padding: 20 },
+  confirmSheet: { width: "100%", maxWidth: 360, backgroundColor: chatVisual.paper, borderRadius: 20, padding: 20, borderWidth: 1, borderColor: chatVisual.border },
+  confirmTitle: { color: ink, fontSize: 17, fontWeight: "900" },
+  confirmCopy: { color: muted, fontSize: 13, lineHeight: 19, marginTop: 8 },
+  confirmActions: { flexDirection: "row", gap: 10, marginTop: 18 },
+  confirmCancel: { flex: 1, height: 44, borderRadius: 12, backgroundColor: "#eef2f7", alignItems: "center", justifyContent: "center" },
+  confirmCancelText: { color: ink, fontSize: 13, fontWeight: "800" },
+  confirmDelete: { flex: 1, height: 44, borderRadius: 12, backgroundColor: "#dc2626", alignItems: "center", justifyContent: "center" },
+  confirmDeleteText: { color: "#fff", fontSize: 13, fontWeight: "800" },
 });

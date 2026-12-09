@@ -72,11 +72,19 @@ export default function AdminPayments() {
     setReprocessing(p.reference);
     try {
       const r = await api.post<any>(`/admin/payments/${p.reference}/reprocess`, {});
+      setItems((previous) => previous.map((row) =>
+        row.reference === p.reference
+          ? { ...row, activation_done: true, activation_error: null }
+          : row,
+      ));
+      setCounts((previous: any) => ({
+        ...previous,
+        stuck: Math.max(0, Number(previous.stuck || 0) - (p.activation_done ? 0 : 1)),
+      }));
       if (typeof window !== "undefined") {
         if (r.already_activated) window.alert(`ℹ️ Déjà activé (niveau ${r.level})`);
         else window.alert(`✅ Niveau ${r.level} activé pour ${p.username}`);
       }
-      await load();
     } catch (e: any) {
       const msg = e?.detail || "Échec de la réactivation";
       if (typeof window !== "undefined") window.alert(`❌ ${msg}`);

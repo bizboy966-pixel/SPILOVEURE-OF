@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Svg, { Path } from "react-native-svg";
@@ -8,9 +8,10 @@ import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import type { Attachment, ContactState, Conversation, Message, Person, ReadReceipts } from "./types";
 import {
-  cacheableMessage, getCachedMessages, getQueuedMessages, removeQueuedMessage,
-  saveCachedMessages, saveQueuedMessage, type QueuedMessage,
+  cacheableMessage, getCachedMessages, getMemoryCachedMessages, getQueuedMessages, removeQueuedMessage,
+  saveCachedMessages, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
 } from "./offlineCache";
+import { getMessagePreview } from "./messagePreview";
 import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
 import MediaComposer from "./MediaComposer";
@@ -182,10 +183,46 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true }: { file: Attachment
   />;
 }
 
+function PendingClockIcon({ color = "#707a85", testID }: { color?: string; testID?: string }) {
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 1400,
+        easing: Easing.linear,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [spin]);
+  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
+  return (
+    <Animated.View
+      style={[styles.pendingClockWrap, { transform: [{ rotate }] }]}
+      accessibilityLabel="Envoi en cours"
+      testID={testID}
+    >
+      <Ionicons name="time-outline" size={12} color={color} />
+    </Animated.View>
+  );
+}
+
 export default function ConversationThread({ conversation, userId, onBack, onChanged, onDetails, onViewPhoto, onOpenUsername, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const emojiPickerHeight = Math.min(420, Math.max(180, windowHeight - 300));
-  const [messages, setMessages] = useState<Message[]>([]);
+  const initialCachedMessages = useMemo(() => {
+    const inMemory = getMemoryCachedMessages(userId, conversation.id);
+    if (inMemory && inMemory.length > 0) return inMemory;
+    if (conversation.last_message && !conversation.last_message.deleted) {
+      return [conversation.last_message];
+    }
+    return [];
+  // Seed once per conversation mount so cached/known history appears immediately on open.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation.id, userId]);
+  const [messages, setMessages] = useState<Message[]>(initialCachedMessages);
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [jumpingToPinned, setJumpingToPinned] = useState(false);
   const [visualSettings, setVisualSettings] = useState<ChatVisualSettings>({});
@@ -207,7 +244,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     })));
   }, [readReceipts]);
   const [more, setMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialCachedMessages.length === 0);
   const [messageError, setMessageError] = useState("");
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreview | null>(null);
   const [savedStickers, setSavedStickers] = useState<Attachment[]>([]);
@@ -359,11 +396,19 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         } catch (error: any) {
           const status = Number(error?.status);
           const retryable = !status || status === 408 || status === 429 || status >= 500;
-          await saveQueuedMessage(userId, { ...item, retryable, error: messengerErrorMessage(error, "L’envoi du message a échoué.") });
+          await saveQueuedMessage(userId, {
+            ...item,
+            retryable,
+            ...(retryable ? { error: undefined } : { error: messengerErrorMessage(error, "L’envoi du message a échoué.") }),
+          });
+          if (retryable) {
+            setFailedIds(previous => previous.filter(id => id !== item.payload.client_id));
+            clearFailedMessage(item.payload.client_id);
+            break;
+          }
           setFailedIds(previous => previous.includes(item.payload.client_id) ? previous : [...previous, item.payload.client_id]);
           setFailedMessages(previous => ({ ...previous, [item.payload.client_id]: messengerErrorMessage(error, "L’envoi du message a échoué.") }));
-          if (!retryable) continue;
-          break;
+          continue;
         }
       }
       const remaining = await getQueuedMessages(userId, conversation.id);
@@ -382,7 +427,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   syncQueueRef.current = syncQueuedMessages;
 
   const loadMessages = async (q?: string, mode: "replace" | "merge" = "replace") => {
-    let hasCachedHistory = messages.length > 0;
+    const seed = !q && mode === "replace" ? getMemoryCachedMessages(userId, conversation.id) : null;
+    let hasCachedHistory = Boolean((seed && seed.length > 0) || messages.length > 0 || (!q && conversation.last_message && !conversation.last_message.deleted));
     if (!q && mode === "replace") {
       try {
         const [cached, queued] = await Promise.all([
@@ -391,7 +437,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         ]);
         if (cached?.length || queued.length) {
           const pending = queued.map(item => item.message);
-          setMessages(previous => mergeMessages(cached || [], [...pending, ...previous.filter(message => message.id.startsWith("pending:"))]));
+          setMessages(previous => mergeMessages(cached || [], [...pending, ...previous.filter(message => message.id.startsWith("pending:") || Boolean(message.attachments?.length))]));
           setQueuedIds(queued.map(item => item.payload.client_id));
           const failed = queued.filter(item => item.error);
           setFailedIds(failed.map(item => item.payload.client_id));
@@ -437,11 +483,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       setQueuedIds(queued.map(item => item.payload.client_id));
       setFailedIds(previous => previous.filter(id => !resolved.has(id)));
       setFailedMessages(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !resolved.has(id))));
-      if (!q) void saveCachedMessages(userId, conversation.id, combined);
+      if (!q) {
+        setMemoryCachedMessages(userId, conversation.id, combined);
+        void saveCachedMessages(userId, conversation.id, combined);
+      }
       setMore(result.has_more);
       setMessageError("");
       if (!q && queued.some(item => item.retryable)) void syncQueuedMessages();
-    } catch (e: any) { setMessageError(e?.detail || "Impossible de charger l’historique."); }
+    } catch (e: any) {
+      if (!hasCachedHistory) setMessageError(e?.detail || "Impossible de charger l’historique.");
+    }
     finally { setLoading(false); }
   };
   const loadPinnedMessages = async () => {
@@ -453,7 +504,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }
   };
   useEffect(() => {
-    setMessages([]);
+    setMessages(initialCachedMessages);
+    setLoading(initialCachedMessages.length === 0);
     setPinnedMessages([]);
     messageLayoutY.current.clear();
     loadMessages();
@@ -464,10 +516,21 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   useEffect(() => {
     void syncQueueRef.current();
     if (Platform.OS !== "web" || typeof window === "undefined") return;
-    const onOnline = () => { void syncQueueRef.current(); };
+    const onOnline = () => {
+      void syncQueueRef.current();
+      void loadMessages(undefined, "merge");
+    };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.id, userId, version]);
+  useEffect(() => {
+    if (!queuedIds.length) return;
+    const timer = setInterval(() => {
+      void syncQueueRef.current();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [queuedIds.length]);
   useEffect(() => {
     if (!focusMessageId) return;
     const requestKey = `${conversation.id}:${focusMessageId}`;
@@ -631,7 +694,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     retries.current[client_id] = transmit;
     const persistable = !extra.attachments?.some(file => file.view_once)
       && (extra.attachments || []).every(file => !file.local_url && !file.uploading);
-    let queuePersisted = false;
+    let queuePersistPromise: Promise<boolean> = Promise.resolve(false);
     if (persistable && userId) {
       const safeMessage = cacheableMessage({
         ...optimistic,
@@ -651,7 +714,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         retryable: true,
       };
       setQueuedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
-      queuePersisted = await saveQueuedMessage(userId, queued);
+      queuePersistPromise = saveQueuedMessage(userId, queued).catch(() => false);
     }
     try {
       const sent = await transmit();
@@ -662,12 +725,22 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       });
       onChanged();
       delete retries.current[client_id];
-      if (persistable && userId) await removeQueuedMessage(userId, client_id);
+      if (persistable && userId) {
+        await queuePersistPromise;
+        await removeQueuedMessage(userId, client_id);
+      }
       setQueuedIds(previous => previous.filter(id => id !== client_id));
+      setFailedIds(previous => previous.filter(id => id !== client_id));
+      clearFailedMessage(client_id);
     } catch (error) {
-      setFailedIds(prev => prev.includes(client_id) ? prev : [...prev, client_id]);
       const status = Number((error as any)?.status);
       const retryable = !status || status === 408 || status === 429 || status >= 500;
+      const queuePersisted = await queuePersistPromise;
+      if (retryable && persistable && queuePersisted) {
+        setQueuedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
+        return;
+      }
+      setFailedIds(prev => prev.includes(client_id) ? prev : [...prev, client_id]);
       setFailedMessages(previous => ({
         ...previous,
         [client_id]: messengerErrorMessage(error, "L’envoi du message a échoué."),
@@ -1351,9 +1424,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     ? `Vu ${new Date(otherPerson.last_seen).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
     : conversation.kind === "private" ? "Membre SPILOVEURE" : `${conversation.member_profiles.length} membres`;
   const pinnedMessage = pinnedMessages[0];
-  const pinnedMessagePreview = pinnedMessage?.text
-    || pinnedMessage?.attachments?.[0]?.name
-    || "Pièce jointe";
+  const pinnedMessagePreview = getMessagePreview(pinnedMessage).label || "Message épinglé";
 
   return (
     <View
@@ -1489,6 +1560,18 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   </TouchableOpacity>)}
               </>}
               <View style={[styles.meta, mediaOnlyMessage && { position: "absolute", bottom: 7, right: 8, backgroundColor: "#0007", borderRadius: 10, paddingHorizontal: 5, paddingVertical: 1 }]}><Text style={[styles.time, mediaOnlyMessage && { color: "#fff" }]}>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}{message.edited_at ? " · modifié" : ""}</Text>{own && (() => {
+                const isFailed = Boolean(message.client_id && failedIds.includes(message.client_id));
+                const isPending = message.id.startsWith("pending:")
+                  || Boolean(message.client_id && queuedIds.includes(message.client_id));
+                if (isPending && !isFailed) {
+                  return (
+                    <PendingClockIcon
+                      color={mediaOnlyMessage ? "#fff" : "#707a85"}
+                      testID={`messenger-pending-clock-${message.client_id || message.id}`}
+                    />
+                  );
+                }
+                if (isFailed) return null;
                 const peers = conversation.members.filter(memberId => memberId !== userId);
                 const read = peers.length > 0 && peers.every(peerId => message.read_by?.includes(peerId));
                 const delivered = peers.some(peerId => message.delivered_by?.includes(peerId));
@@ -1503,8 +1586,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   <Text style={styles.retryText}>Réessayer</Text>
                 </TouchableOpacity>
               </View>}
-              {message.client_id && queuedIds.includes(message.client_id) && !failedIds.includes(message.client_id)
-                && <Text style={styles.offlinePending}>En attente de connexion…</Text>}
               {Object.entries(message.reactions || {}).filter(([, ids]) => ids.length).map(([emoji, ids]) => <AnimatedReactionChip
                 key={`${emoji}-${ids.length}`}
                 emoji={emoji}
@@ -1839,7 +1920,7 @@ const styles = StyleSheet.create({
   statusReplyMedia: { marginTop: 6, maxWidth: 220, alignSelf: "flex-start" },
    replyQuoteSender: ({ color: blue, fontSize: 11, fontWeight: "800", maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere" } as any),
   fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 250, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, offlinePending: { alignSelf: "flex-end", paddingTop: 3, color: "#8a6a2b", fontSize: 11 }, offlineAttachmentHint: { color: "#748198", fontSize: 11, lineHeight: 15, marginTop: 4 }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
-  meta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 5 }, time: { fontSize: 10, color: "#71836d" }, receipt: { color: "#71836d", fontSize: 11, fontWeight: "700" }, receiptDelivered: { color: "#71836d" }, receiptRead: { color: blue }, retryText: { color: "#c33", fontWeight: "800", fontSize: 10 },
+  meta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 5 }, time: { fontSize: 10, color: "#71836d" }, receipt: { color: "#71836d", fontSize: 11, fontWeight: "700" }, receiptDelivered: { color: "#71836d" }, receiptRead: { color: blue }, pendingClockWrap: { width: 13, height: 13, alignItems: "center", justifyContent: "center" }, retryText: { color: "#c33", fontWeight: "800", fontSize: 10 },
   reactionChip: { alignSelf: "flex-start", marginTop: 3, borderRadius: 12, borderWidth: 1, borderColor: "#e4e9ef", backgroundColor: "#fff" }, reactionChipMine: { borderColor: "#8db4f3", backgroundColor: "#edf4ff" }, reaction: { color: ink, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2 },
   uploadingText: { color: muted, fontSize: 11, marginTop: 3, alignSelf: "flex-end" },
   focusedBubble: { borderColor: "#2684ff", borderWidth: 2 },

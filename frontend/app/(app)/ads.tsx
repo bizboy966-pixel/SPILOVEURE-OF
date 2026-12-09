@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   Platform,
+  Pressable,
   RefreshControl,
+  ScrollView,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -13,6 +16,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
@@ -120,6 +124,8 @@ function AdsScreenInner() {
 
   const [commentPosting, setCommentPosting] = useState<Record<string, boolean>>({});
   const [commentError, setCommentError] = useState<Record<string, string>>({});
+  const commentsScrollRef = useRef<ScrollView | null>(null);
+  const expandedAd = ads.find((ad) => ad.id === expandedId) || null;
 
   const onComment = async (adId: string) => {
     const text = (newComment[adId] || "").trim();
@@ -284,137 +290,6 @@ function AdsScreenInner() {
             <Text style={styles.actionN}>{item.views_count}</Text>
           </View>
         </View>
-        {isExpanded && (
-          <View style={styles.commentsBox}>
-            {item.comments.length === 0 ? (
-              <Text style={styles.commentsEmpty}>{t("ads.comments_empty")}</Text>
-            ) : (
-              item.comments.map((c) => {
-                const isCreator = c.user_id === item.user_id;
-                const canReply = user?.id === item.user_id && !c.is_reply;
-                const canDelete = user?.role === "admin";
-                return (
-                  <View
-                    key={c.id}
-                    style={[
-                      styles.commentItem,
-                      c.is_reply && styles.commentReplyItem,
-                    ]}
-                    testID={`ad-comment-item-${c.id}`}
-                    nativeID={`ad-comment-item-${c.id}`}
-                  >
-                    {/* WhatsApp-style quote block when this comment is a
-                        creator's reply targeting a parent comment. */}
-                    {c.is_reply && c.reply_to_username && (
-                      <View style={styles.quoteBlock} testID={`ad-comment-quote-${c.id}`} nativeID={`ad-comment-quote-${c.id}`}>
-                        <View style={styles.quoteBar} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.quoteUser}>Réponse à @{c.reply_to_username}</Text>
-                          <Text style={styles.quoteText} numberOfLines={2}>
-                            {c.reply_to_text || ""}
-                          </Text>
-                        </View>
-                      </View>
-                    )}
-                    <View style={styles.commentHeaderRow}>
-                      <Text style={styles.commentUser}>
-                        @{c.username}
-                        {isCreator && !c.is_reply && (
-                          <Text style={styles.badgeCreator}> · {t("ads.creator")}</Text>
-                        )}
-                        {c.is_reply && (
-                          <Text style={styles.badgeCreator}> · {t("ads.creator")}</Text>
-                        )}
-                      </Text>
-                      <View style={styles.commentActions}>
-                        {canReply && (
-                          <TouchableOpacity
-                            onPress={() => setReplyTo((r) => ({ ...r, [item.id]: c }))}
-                            testID={`ad-comment-reply-${c.id}`}
-                          >
-                            <Ionicons name="return-up-back" size={16} color={theme.colors.primary} />
-                          </TouchableOpacity>
-                        )}
-                        {canDelete && (
-                          <TouchableOpacity
-                            onPress={() => onDeleteComment(item.id, c.id)}
-                            testID={`ad-comment-delete-${c.id}`}
-                            style={{ marginLeft: 10 }}
-                          >
-                            <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    </View>
-                    <Text style={styles.commentText}>{c.text}</Text>
-                  </View>
-                );
-              })
-            )}
-
-            {/* Reply preview banner (WhatsApp-style) */}
-            {replyTo[item.id] && user?.id === item.user_id && (
-              <View style={styles.replyPreview} testID={`ad-reply-preview-${item.id}`}>
-                <View style={styles.quoteBar} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.quoteUser}>Réponse à @{replyTo[item.id]?.username}</Text>
-                  <Text style={styles.quoteText} numberOfLines={2}>
-                    {replyTo[item.id]?.text || ""}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setReplyTo((r) => ({ ...r, [item.id]: null }))}
-                  testID={`ad-reply-cancel-${item.id}`}
-                  hitSlop={10}
-                >
-                  <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
-                </TouchableOpacity>
-              </View>
-            )}
-
-            <View style={styles.commentInputRow}>
-              <TextInput
-                style={styles.commentInput}
-                placeholder={
-                  replyTo[item.id] && user?.id === item.user_id
-                    ? t("ads.reply_to", { username: replyTo[item.id]?.username || "" })
-                    : t("ads.add_comment")
-                }
-                value={newComment[item.id] || ""}
-                onChangeText={(v) => {
-                  setNewComment((n) => ({ ...n, [item.id]: v }));
-                  // Clear any lingering error the instant the user edits the
-                  // field again — otherwise the banner from a previous failed
-                  // attempt stays visible while they type a corrected version.
-                  if (commentError[item.id]) {
-                    setCommentError((e) => ({ ...e, [item.id]: "" }));
-                  }
-                }}
-                editable={!commentPosting[item.id]}
-                onSubmitEditing={() => onComment(item.id)}
-                returnKeyType="send"
-                testID={`ad-comment-input-${item.id}`}
-              />
-              <TouchableOpacity
-                onPress={() => onComment(item.id)}
-                disabled={!!commentPosting[item.id]}
-                style={[styles.commentSend, commentPosting[item.id] && { opacity: 0.6 }]}
-                testID={`ad-comment-send-${item.id}`}
-              >
-                {commentPosting[item.id] ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Ionicons name="send" size={16} color="#fff" />
-                )}
-              </TouchableOpacity>
-            </View>
-            {commentError[item.id] ? (
-              <Text style={styles.commentErr} testID={`ad-comment-error-${item.id}`}>
-                ⚠️ {commentError[item.id]}
-              </Text>
-            ) : null}
-          </View>
-        )}
       </View>
     );
   };
@@ -451,6 +326,167 @@ function AdsScreenInner() {
           testID="ads-feed"
         />
       )}
+      <Modal
+        visible={!!expandedAd}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setExpandedId(null)}
+        statusBarTranslucent
+      >
+        <View style={styles.commentsModalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setExpandedId(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Fermer les commentaires"
+            testID="ad-comments-backdrop"
+          />
+          <KeyboardAvoidingView
+            style={styles.commentsKeyboard}
+            behavior="padding"
+            keyboardVerticalOffset={0}
+          >
+            <View style={styles.commentsSheet} testID="ad-comments-panel">
+              <View style={styles.commentsSheetHeader}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.commentsSheetTitle}>Commentaires</Text>
+                  <Text style={styles.commentsSheetSubtitle} numberOfLines={1}>
+                    {expandedAd ? `@${expandedAd.username} · ${expandedAd.comments.length}` : ""}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setExpandedId(null)}
+                  style={styles.commentsClose}
+                  accessibilityRole="button"
+                  accessibilityLabel="Fermer les commentaires"
+                  testID="ad-comments-close"
+                >
+                  <Ionicons name="close" size={21} color={theme.colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
+              {expandedAd && (
+                <>
+                  <ScrollView
+                    ref={commentsScrollRef}
+                    style={styles.commentsList}
+                    contentContainerStyle={styles.commentsListContent}
+                    keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="interactive"
+                    onContentSizeChange={() => commentsScrollRef.current?.scrollToEnd({ animated: true })}
+                    testID="ad-comments-list"
+                  >
+                    {expandedAd.comments.length === 0 ? (
+                      <Text style={styles.commentsEmpty}>{t("ads.comments_empty")}</Text>
+                    ) : expandedAd.comments.map((c) => {
+                      const isCreator = c.user_id === expandedAd.user_id;
+                      const canReply = user?.id === expandedAd.user_id && !c.is_reply;
+                      const canDelete = user?.role === "admin";
+                      return (
+                        <View
+                          key={c.id}
+                          style={[styles.commentItem, c.is_reply && styles.commentReplyItem]}
+                          testID={`ad-comment-item-${c.id}`}
+                          nativeID={`ad-comment-item-${c.id}`}
+                        >
+                          {c.is_reply && c.reply_to_username && (
+                            <View style={styles.quoteBlock} testID={`ad-comment-quote-${c.id}`} nativeID={`ad-comment-quote-${c.id}`}>
+                              <View style={styles.quoteBar} />
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.quoteUser}>Réponse à @{c.reply_to_username}</Text>
+                                <Text style={styles.quoteText} numberOfLines={2}>{c.reply_to_text || ""}</Text>
+                              </View>
+                            </View>
+                          )}
+                          <View style={styles.commentHeaderRow}>
+                            <Text style={styles.commentUser}>
+                              @{c.username}
+                              {(isCreator || c.is_reply) && <Text style={styles.badgeCreator}> · {t("ads.creator")}</Text>}
+                            </Text>
+                            <View style={styles.commentActions}>
+                              {canReply && (
+                                <TouchableOpacity
+                                  onPress={() => setReplyTo((r) => ({ ...r, [expandedAd.id]: c }))}
+                                  testID={`ad-comment-reply-${c.id}`}
+                                  accessibilityLabel={`Répondre à ${c.username}`}
+                                >
+                                  <Ionicons name="return-up-back" size={16} color={theme.colors.primary} />
+                                </TouchableOpacity>
+                              )}
+                              {canDelete && (
+                                <TouchableOpacity
+                                  onPress={() => onDeleteComment(expandedAd.id, c.id)}
+                                  testID={`ad-comment-delete-${c.id}`}
+                                  style={{ marginLeft: 10 }}
+                                  accessibilityLabel="Supprimer le commentaire"
+                                >
+                                  <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                          <Text style={styles.commentText}>{c.text}</Text>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                  {replyTo[expandedAd.id] && user?.id === expandedAd.user_id && (
+                    <View style={styles.replyPreview} testID={`ad-reply-preview-${expandedAd.id}`}>
+                      <View style={styles.quoteBar} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.quoteUser}>Réponse à @{replyTo[expandedAd.id]?.username}</Text>
+                        <Text style={styles.quoteText} numberOfLines={2}>{replyTo[expandedAd.id]?.text || ""}</Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => setReplyTo((r) => ({ ...r, [expandedAd.id]: null }))}
+                        testID={`ad-reply-cancel-${expandedAd.id}`}
+                        hitSlop={10}
+                      >
+                        <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  <View style={styles.commentInputRow} testID="ad-comment-composer">
+                    <TextInput
+                      style={styles.commentInput}
+                      placeholder={
+                        replyTo[expandedAd.id] && user?.id === expandedAd.user_id
+                          ? t("ads.reply_to", { username: replyTo[expandedAd.id]?.username || "" })
+                          : t("ads.add_comment")
+                      }
+                      value={newComment[expandedAd.id] || ""}
+                      onChangeText={(v) => {
+                        setNewComment((n) => ({ ...n, [expandedAd.id]: v }));
+                        if (commentError[expandedAd.id]) setCommentError((e) => ({ ...e, [expandedAd.id]: "" }));
+                      }}
+                      editable={!commentPosting[expandedAd.id]}
+                      onSubmitEditing={() => onComment(expandedAd.id)}
+                      returnKeyType="send"
+                      testID={`ad-comment-input-${expandedAd.id}`}
+                    />
+                    <TouchableOpacity
+                      onPress={() => onComment(expandedAd.id)}
+                      disabled={!!commentPosting[expandedAd.id]}
+                      style={[styles.commentSend, commentPosting[expandedAd.id] && { opacity: 0.6 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Envoyer le commentaire"
+                      testID={`ad-comment-send-${expandedAd.id}`}
+                    >
+                      {commentPosting[expandedAd.id]
+                        ? <ActivityIndicator size="small" color="#fff" />
+                        : <Ionicons name="send" size={16} color="#fff" />}
+                    </TouchableOpacity>
+                  </View>
+                  {commentError[expandedAd.id] ? (
+                    <Text style={styles.commentErr} testID={`ad-comment-error-${expandedAd.id}`}>
+                      ⚠️ {commentError[expandedAd.id]}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
       <MediaLightbox
         open={lightbox.open}
         slides={lightbox.slides}
@@ -512,18 +548,30 @@ const styles = StyleSheet.create({
   },
   action: { flexDirection: "row", alignItems: "center", gap: 4 },
   actionN: { fontSize: 12, color: theme.colors.textSecondary, fontWeight: "700" },
-  commentsBox: {
-    padding: 10, borderTopWidth: 1, borderTopColor: theme.colors.border,
-    backgroundColor: theme.colors.background,
+  commentsModalBackdrop: { flex: 1, backgroundColor: "rgba(5,15,35,0.58)" },
+  commentsKeyboard: { flex: 1, justifyContent: "flex-end" },
+  commentsSheet: {
+    height: "76%", maxHeight: "82%", width: "100%", maxWidth: 640, alignSelf: "center",
+    backgroundColor: theme.colors.background, borderTopLeftRadius: 22, borderTopRightRadius: 22,
+    paddingHorizontal: 14, paddingTop: 12, paddingBottom: Platform.OS === "web" ? 14 : 24,
   },
-  commentsEmpty: { color: theme.colors.textSecondary, fontStyle: "italic", fontSize: 12 },
-  commentItem: { paddingVertical: 4 },
+  commentsSheetHeader: {
+    flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 10,
+    borderBottomWidth: 1, borderBottomColor: theme.colors.border,
+  },
+  commentsSheetTitle: { color: theme.colors.textPrimary, fontSize: 16, fontWeight: "900" },
+  commentsSheetSubtitle: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 2 },
+  commentsClose: { width: 34, height: 34, borderRadius: 18, backgroundColor: theme.colors.surface, alignItems: "center", justifyContent: "center" },
+  commentsList: { flex: 1, minHeight: 0, marginTop: 6 },
+  commentsListContent: { flexGrow: 1, paddingBottom: 12 },
+  commentsEmpty: { color: theme.colors.textSecondary, fontStyle: "italic", fontSize: 12, paddingVertical: 16 },
+  commentItem: { paddingVertical: 6 },
   commentUser: { fontWeight: "800", fontSize: 12, color: theme.colors.primary },
   commentText: { fontSize: 12, color: theme.colors.textPrimary },
-  commentInputRow: { flexDirection: "row", gap: 6, marginTop: 8 },
+  commentInputRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, paddingTop: 9, borderTopWidth: 1, borderTopColor: theme.colors.border },
   commentInput: {
     flex: 1, borderWidth: 1, borderColor: theme.colors.border,
-    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12,
+    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, minHeight: 40, fontSize: 13,
     backgroundColor: theme.colors.surface,
   },
   commentSend: {

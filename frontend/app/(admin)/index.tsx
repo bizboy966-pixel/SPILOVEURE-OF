@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, FlatList, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, TextInput, TouchableOpacity, useWindowDimensions, type DimensionValue,
 } from "react-native";
@@ -48,6 +48,8 @@ export default function AdminHome() {
   const [tab, setTab] = useState<Tab>("dashboard");
   const [refreshing, setRefreshing] = useState(false);
   const [providerCardVersion, setProviderCardVersion] = useState(0);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const actionLock = useRef(false);
   // v27q — dropdown "3 dots" menu that lists all tabs vertically
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -494,19 +496,32 @@ export default function AdminHome() {
     }
   }, [serverIp]);
 
-  const action = async (fn: () => Promise<any>, ok = "✅ Opération réussie") => {
+  const action = async (
+    fn: () => Promise<any>,
+    ok = "✅ Opération réussie",
+    onSuccess?: (result: any) => void,
+    actionKey = "admin-action",
+  ) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setActionBusy(actionKey);
     try {
       const result = await fn();
       if (result?.ok === false) {
         notify("Statut non confirmé", result.message || result.detail || "Le prestataire n’a pas encore confirmé le retrait.");
+        await load();
       } else {
+        if (onSuccess) onSuccess(result);
         notify("Succès", ok);
+        if (!onSuccess) await load();
       }
-      await load();
     } catch (e: any) {
       const msg = e?.detail || e?.message || "Une erreur est survenue.";
       console.error("[admin action] failed:", e);
       notify("Erreur", msg);
+    } finally {
+      actionLock.current = false;
+      setActionBusy(null);
     }
   };
 
@@ -995,13 +1010,23 @@ export default function AdminHome() {
                 </View>
                 {a.status === "pending" && !isAuto && (
                   <View style={styles.actRow}>
-                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} onPress={() => action(() => api.post(`/admin/activations/${a.id}/validate`))} testID={`admin-validate-act-${a.id}`}>
+                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} onPress={() => action(
+                      () => api.post(`/admin/activations/${a.id}/validate`),
+                      "✅ Activation validée",
+                      () => setActivations((prev) => prev.filter((row) => row.id !== a.id)),
+                      `activation-${a.id}`,
+                    )} disabled={actionBusy === `activation-${a.id}`} testID={`admin-validate-act-${a.id}`}>
                       <Ionicons name="checkmark" size={14} color="#fff" />
-                      <Text style={styles.actT}>Valider</Text>
+                      <Text style={styles.actT}>{actionBusy === `activation-${a.id}` ? "Validation…" : "Valider"}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.actBtn} onPress={() => action(() => api.post(`/admin/activations/${a.id}/reject`))} testID={`admin-reject-act-${a.id}`}>
+                    <TouchableOpacity style={styles.actBtn} onPress={() => action(
+                      () => api.post(`/admin/activations/${a.id}/reject`),
+                      "✅ Activation rejetée",
+                      () => setActivations((prev) => prev.filter((row) => row.id !== a.id)),
+                      `activation-${a.id}`,
+                    )} disabled={actionBusy === `activation-${a.id}`} testID={`admin-reject-act-${a.id}`}>
                       <Ionicons name="close" size={14} color="#fff" />
-                      <Text style={styles.actT}>Rejeter</Text>
+                      <Text style={styles.actT}>{actionBusy === `activation-${a.id}` ? "Rejet…" : "Rejeter"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1009,16 +1034,22 @@ export default function AdminHome() {
                   <View style={styles.actRow}>
                     <TouchableOpacity
                       style={[styles.actBtn, { backgroundColor: theme.colors.warning, flex: 2 }]}
+                      disabled={actionBusy === `activation-${a.id}`}
                       onPress={() => {
                         if (typeof window !== "undefined" && !window.confirm(
                           `Forcer l'activation du niveau ${a.level} pour ${a.username} ?\n\nRéférence: ${a.reference}\nMontant: ${a.amount} ${a.currency || "XOF"}`
                         )) return;
-                        action(() => api.post(`/admin/payments/${a.reference}/reprocess`, {}));
+                        action(
+                          () => api.post(`/admin/payments/${a.reference}/reprocess`, {}),
+                          "✅ Activation effectuée",
+                          () => setActivations((prev) => prev.filter((row) => row.id !== a.id)),
+                          `activation-${a.id}`,
+                        );
                       }}
                       testID={`admin-force-activate-${a.id}`}
                     >
                       <Ionicons name="flash" size={14} color="#fff" />
-                      <Text style={styles.actT}>🚨 FORCER L'ACTIVATION</Text>
+                      <Text style={styles.actT}>{actionBusy === `activation-${a.id}` ? "Activation…" : "🚨 FORCER L'ACTIVATION"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1034,29 +1065,41 @@ export default function AdminHome() {
                   <View style={styles.actRow}>
                     <TouchableOpacity
                       style={[styles.actBtn, { backgroundColor: theme.colors.success }]}
+                      disabled={actionBusy === `activation-${a.id}`}
                       onPress={() => {
                         if (typeof window !== "undefined" && !window.confirm(
                           `Valider manuellement le paiement automatique ?\n\nUtilisateur: ${a.username}\nNiveau: ${a.level}\nRéférence: ${a.reference}\nMontant: ${a.amount} ${a.currency || "XOF"}`
                         )) return;
-                        action(() => api.post(`/admin/activations/${a.id}/validate`));
+                        action(
+                          () => api.post(`/admin/activations/${a.id}/validate`),
+                          "✅ Activation validée",
+                          () => setActivations((prev) => prev.filter((row) => row.id !== a.id)),
+                          `activation-${a.id}`,
+                        );
                       }}
                       testID={`admin-validate-act-${a.id}`}
                     >
                       <Ionicons name="checkmark" size={14} color="#fff" />
-                      <Text style={styles.actT}>Valider</Text>
+                      <Text style={styles.actT}>{actionBusy === `activation-${a.id}` ? "Validation…" : "Valider"}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.actBtn}
+                      disabled={actionBusy === `activation-${a.id}`}
                       onPress={() => {
                         if (typeof window !== "undefined" && !window.confirm(
                           `Rejeter le paiement automatique ?\n\nUtilisateur: ${a.username}\nRéférence: ${a.reference}`
                         )) return;
-                        action(() => api.post(`/admin/activations/${a.id}/reject`));
+                        action(
+                          () => api.post(`/admin/activations/${a.id}/reject`),
+                          "✅ Activation rejetée",
+                          () => setActivations((prev) => prev.filter((row) => row.id !== a.id)),
+                          `activation-${a.id}`,
+                        );
                       }}
                       testID={`admin-reject-act-${a.id}`}
                     >
                       <Ionicons name="close" size={14} color="#fff" />
-                      <Text style={styles.actT}>Rejeter</Text>
+                      <Text style={styles.actT}>{actionBusy === `activation-${a.id}` ? "Rejet…" : "Rejeter"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1277,13 +1320,13 @@ export default function AdminHome() {
                       </TouchableOpacity>
                       {!needsProviderVerification ? (
                         <>
-                          <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} onPress={() => action(() => api.post(`/admin/withdrawals/${w.id}/validate`), "✅ Statut validé (sans nouvel envoi au prestataire)")} testID={`admin-validate-wd-${w.id}`}>
+                          <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} disabled={actionBusy === `withdrawal-${w.id}`} onPress={() => action(() => api.post(`/admin/withdrawals/${w.id}/validate`), "✅ Statut validé (sans nouvel envoi au prestataire)", undefined, `withdrawal-${w.id}`)} testID={`admin-validate-wd-${w.id}`}>
                             <Ionicons name="checkmark" size={14} color="#fff" />
-                            <Text style={styles.actT}>Valider</Text>
+                            <Text style={styles.actT}>{actionBusy === `withdrawal-${w.id}` ? "Validation…" : "Valider"}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={styles.actBtn} onPress={() => action(() => api.post(`/admin/withdrawals/${w.id}/reject`), "✅ Retrait rejeté")} testID={`admin-reject-wd-${w.id}`}>
+                          <TouchableOpacity style={styles.actBtn} disabled={actionBusy === `withdrawal-${w.id}`} onPress={() => action(() => api.post(`/admin/withdrawals/${w.id}/reject`), "✅ Retrait rejeté", undefined, `withdrawal-${w.id}`)} testID={`admin-reject-wd-${w.id}`}>
                             <Ionicons name="close" size={14} color="#fff" />
-                            <Text style={styles.actT}>Rejeter</Text>
+                            <Text style={styles.actT}>{actionBusy === `withdrawal-${w.id}` ? "Rejet…" : "Rejeter"}</Text>
                           </TouchableOpacity>
                         </>
                       ) : (
@@ -1566,8 +1609,9 @@ export default function AdminHome() {
                 testID="ads-durations"
               />
               <Button
-                title="Enregistrer la tarification"
-                onPress={() => action(async () => {
+                title={actionBusy === "ads-pricing" ? "Enregistrement…" : "Enregistrer la tarification"}
+                disabled={actionBusy === "ads-pricing"}
+                onPress={() => {
                   const price = Number(adPricePerDay || adsPricing?.price_per_day || 0);
                   const durs = (adDurations || (adsPricing?.available_durations || []).join(","))
                     .toString()
@@ -1576,12 +1620,13 @@ export default function AdminHome() {
                     if (typeof window !== "undefined") window.alert("Renseignez prix + durées.");
                     return;
                   }
-                  const r = await api.put<any>("/admin/ads/pricing", {
+                  action(() => api.put<any>("/admin/ads/pricing", {
                     price_per_day: price, currency: "FCFA", available_durations: durs,
-                  });
-                  setAdsPricing(r);
-                  setAdPricePerDay(""); setAdDurations("");
-                })}
+                  }), "✅ Tarification enregistrée", (r) => {
+                    setAdsPricing(r);
+                    setAdPricePerDay(""); setAdDurations("");
+                  }, "ads-pricing");
+                }}
                 testID="ads-pricing-save"
               />
               {adsPricing?.configured ? (
@@ -1640,13 +1685,11 @@ export default function AdminHome() {
               </View>
 
               <Button
-                title="💾 Enregistrer la répartition"
-                onPress={() => action(async () => {
-                  const r = await api.put<any>("/admin/ads-reactor-config", {
+                title={actionBusy === "ads-reactor" ? "Enregistrement…" : "💾 Enregistrer la répartition"}
+                disabled={actionBusy === "ads-reactor"}
+                onPress={() => action(() => api.put<any>("/admin/ads-reactor-config", {
                     distribution_percentage: Number(adsReactor.distribution_percentage) || 0,
-                  });
-                  setAdsReactor(r);
-                })}
+                  }), "✅ Répartition enregistrée", (r) => setAdsReactor(r), "ads-reactor")}
                 testID="ads-reactor-save"
               />
               <View style={{ marginTop: 8, padding: 8, backgroundColor: theme.colors.background, borderRadius: 10 }}>
@@ -1728,22 +1771,32 @@ export default function AdminHome() {
                   <View style={styles.actRow}>
                     <TouchableOpacity
                       style={[styles.actBtn, { backgroundColor: theme.colors.success }]}
-                      onPress={() => action(() => api.post(`/admin/ads/${a.id}/approve`))}
+                      disabled={actionBusy === `ad-${a.id}`}
+                      onPress={() => action(
+                        () => api.post(`/admin/ads/${a.id}/approve`),
+                        "✅ Publicité approuvée",
+                        (updated) => setAdsList((prev) => prev.map((row) => row.id === a.id ? { ...row, ...updated } : row)),
+                        `ad-${a.id}`,
+                      )}
                       testID={`admin-ad-approve-${a.id}`}
                     >
                       <Ionicons name="checkmark" size={14} color="#fff" />
-                      <Text style={styles.actT}>Approuver</Text>
+                      <Text style={styles.actT}>{actionBusy === `ad-${a.id}` ? "Approbation…" : "Approuver"}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.actBtn}
+                      disabled={actionBusy === `ad-${a.id}`}
                       onPress={() => action(async () => {
                         const reason = typeof window !== "undefined" ? window.prompt("Motif du rejet :") || "" : "";
-                        await api.post(`/admin/ads/${a.id}/reject`, { reason });
-                      })}
+                        return await api.post(`/admin/ads/${a.id}/reject`, { reason });
+                      },
+                      "✅ Publicité rejetée",
+                      (updated) => setAdsList((prev) => prev.map((row) => row.id === a.id ? { ...row, ...updated } : row)),
+                      `ad-${a.id}`)}
                       testID={`admin-ad-reject-${a.id}`}
                     >
                       <Ionicons name="close" size={14} color="#fff" />
-                      <Text style={styles.actT}>Rejeter</Text>
+                      <Text style={styles.actT}>{actionBusy === `ad-${a.id}` ? "Rejet…" : "Rejeter"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1753,17 +1806,20 @@ export default function AdminHome() {
                 <View style={[styles.actRow, { marginTop: 6 }]}>
                   <TouchableOpacity
                     style={[styles.actBtn, { backgroundColor: theme.colors.danger }]}
+                    disabled={actionBusy === `ad-delete-${a.id}`}
                     onPress={() => {
                       if (typeof window !== "undefined" && !window.confirm(`Supprimer définitivement la publicité de @${a.username} ?`)) return;
-                      action(async () => {
-                        await api.delete(`/admin/ads/${a.id}`);
-                        setAdsList((prev) => prev.filter((x) => x.id !== a.id));
-                      });
+                      action(
+                        () => api.delete(`/admin/ads/${a.id}`),
+                        "✅ Publicité supprimée",
+                        () => setAdsList((prev) => prev.filter((x) => x.id !== a.id)),
+                        `ad-delete-${a.id}`,
+                      );
                     }}
                     testID={`admin-ad-delete-${a.id}`}
                   >
                     <Ionicons name="trash" size={14} color="#fff" />
-                    <Text style={styles.actT}>Supprimer</Text>
+                    <Text style={styles.actT}>{actionBusy === `ad-delete-${a.id}` ? "Suppression…" : "Supprimer"}</Text>
                   </TouchableOpacity>
                 </View>
               </Card>
@@ -1846,12 +1902,13 @@ export default function AdminHome() {
                 </View>
               );
             })}
-            <Button title="Enregistrer la configuration" onPress={() => action(async () => {
-              await api.put("/admin/special-tasks/config", {
+            <Button title={actionBusy === "special-task-config" ? "Enregistrement…" : "Enregistrer la configuration"} disabled={actionBusy === "special-task-config"} onPress={() => action(() => api.put<any>("/admin/special-tasks/config", {
                 action_types: stCfg,
                 distribution_percentage: stDistPct,
-              });
-            })} testID="st-save" />
+              }), "✅ Configuration enregistrée", (updated) => {
+                setStCfg(updated?.action_types || {});
+                setStDistPct(Number(updated?.distribution_percentage) || 70);
+              }, "special-task-config")} testID="st-save" />
           </Card>
         )}
 
@@ -1916,30 +1973,34 @@ export default function AdminHome() {
                     <View style={styles.actRow}>
                       <TouchableOpacity
                         style={[styles.actBtn, { backgroundColor: theme.colors.success }]}
-                        onPress={() => action(async () => {
-                          await api.post(`/admin/special-tasks/${t.id}/approve`, {});
-                          const tl = await api.get<any>("/admin/special-tasks");
-                          setStList(tl?.items || []);
-                        })}
+                        disabled={actionBusy === `special-task-${t.id}`}
+                        onPress={() => action(
+                          () => api.post(`/admin/special-tasks/${t.id}/approve`, {}),
+                          "✅ Tâche publiée",
+                          (updated) => setStList((prev) => prev.map((row) => row.id === t.id ? { ...row, ...updated } : row)),
+                          `special-task-${t.id}`,
+                        )}
                         testID={`admin-st-approve-${t.id}`}
                       >
                         <Ionicons name="checkmark-circle" size={14} color="#fff" />
-                        <Text style={styles.actT}>Valider et publier</Text>
+                        <Text style={styles.actT}>{actionBusy === `special-task-${t.id}` ? "Publication…" : "Valider et publier"}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={[styles.actBtn, { backgroundColor: theme.colors.danger }]}
+                        disabled={actionBusy === `special-task-${t.id}`}
                         onPress={() => {
                           if (typeof window !== "undefined" && !window.confirm("Rejeter cette tâche payée ? Elle sera masquée et signalée pour remboursement manuel, sans remboursement automatique.")) return;
-                          action(async () => {
-                            await api.post(`/admin/special-tasks/${t.id}/reject`, {});
-                            const tl = await api.get<any>("/admin/special-tasks");
-                            setStList(tl?.items || []);
-                          });
+                          action(
+                            () => api.post(`/admin/special-tasks/${t.id}/reject`, {}),
+                            "✅ Tâche rejetée, remboursement manuel à examiner",
+                            (updated) => setStList((prev) => prev.map((row) => row.id === t.id ? { ...row, ...updated } : row)),
+                            `special-task-${t.id}`,
+                          );
                         }}
                         testID={`admin-st-reject-${t.id}`}
                       >
                         <Ionicons name="close-circle" size={14} color="#fff" />
-                        <Text style={styles.actT}>Rejeter — remboursement manuel</Text>
+                        <Text style={styles.actT}>{actionBusy === `special-task-${t.id}` ? "Rejet…" : "Rejeter — remboursement manuel"}</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -1947,15 +2008,17 @@ export default function AdminHome() {
                     <View style={styles.actRow}>
                       <TouchableOpacity
                         style={[styles.actBtn, { backgroundColor: theme.colors.success }]}
-                        onPress={() => action(async () => {
-                          await api.post(`/admin/special-tasks/${t.id}/force-activate`);
-                          const tl = await api.get<any>("/admin/special-tasks");
-                          setStList(tl?.items || []);
-                        })}
+                        disabled={actionBusy === `special-task-${t.id}`}
+                        onPress={() => action(
+                          () => api.post(`/admin/special-tasks/${t.id}/force-activate`),
+                          "✅ Tâche activée",
+                          (updated) => setStList((prev) => prev.map((row) => row.id === t.id ? { ...row, ...updated } : row)),
+                          `special-task-${t.id}`,
+                        )}
                         testID={`admin-st-force-${t.id}`}
                       >
                         <Ionicons name="rocket" size={14} color="#fff" />
-                        <Text style={styles.actT}>Forcer l'activation</Text>
+                        <Text style={styles.actT}>{actionBusy === `special-task-${t.id}` ? "Activation…" : "Forcer l'activation"}</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -1963,17 +2026,20 @@ export default function AdminHome() {
                   <View style={[styles.actRow, { marginTop: 6 }]}>
                     <TouchableOpacity
                       style={[styles.actBtn, { backgroundColor: theme.colors.danger }]}
+                      disabled={actionBusy === `special-task-delete-${t.id}`}
                       onPress={() => {
                         if (typeof window !== "undefined" && !window.confirm(`Supprimer définitivement cette tâche spéciale ?`)) return;
-                        action(async () => {
-                          await api.delete(`/admin/special-tasks/${t.id}`);
-                          setStList((prev) => prev.filter((x) => x.id !== t.id));
-                        });
+                        action(
+                          () => api.delete(`/admin/special-tasks/${t.id}`),
+                          "✅ Tâche supprimée",
+                          () => setStList((prev) => prev.filter((row) => row.id !== t.id)),
+                          `special-task-delete-${t.id}`,
+                        );
                       }}
                       testID={`admin-st-delete-${t.id}`}
                     >
                       <Ionicons name="trash" size={14} color="#fff" />
-                      <Text style={styles.actT}>Supprimer</Text>
+                      <Text style={styles.actT}>{actionBusy === `special-task-delete-${t.id}` ? "Suppression…" : "Supprimer"}</Text>
                     </TouchableOpacity>
                   </View>
                 </Card>
@@ -1995,9 +2061,12 @@ export default function AdminHome() {
                 <Ionicons name={mkCfg.enabled ? "checkbox" : "square-outline"} size={22} color={mkCfg.enabled ? theme.colors.success : theme.colors.textSecondary} />
                 <Text style={{ fontWeight: "700" }}>Publication ouverte aux utilisateurs</Text>
               </TouchableOpacity>
-              <Button title="Enregistrer" onPress={() => action(async () => {
-                await api.put("/admin/marketplace/config", { duration_days: mkCfg.duration_days || 14, enabled: !!mkCfg.enabled });
-              })} testID="mk-save-cfg" />
+              <Button title={actionBusy === "marketplace-config" ? "Enregistrement…" : "Enregistrer"} disabled={actionBusy === "marketplace-config"} onPress={() => action(
+                () => api.put<any>("/admin/marketplace/config", { duration_days: mkCfg.duration_days || 14, enabled: !!mkCfg.enabled }),
+                "✅ Configuration enregistrée",
+                (updated) => setMkCfg(updated),
+                "marketplace-config",
+              )} testID="mk-save-cfg" />
             </Card>
 
             <View style={{ height: 12 }} />
@@ -2042,20 +2111,35 @@ export default function AdminHome() {
 
                 {l.status === "pending_admin_review" && (
                   <View style={styles.actRow}>
-                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} onPress={() => action(() => api.post(`/admin/marketplace/${l.id}/approve`))} testID={`admin-mk-approve-${l.id}`}>
-                      <Ionicons name="checkmark" size={14} color="#fff" /><Text style={styles.actT}>Approuver</Text>
+                    <TouchableOpacity style={[styles.actBtn, { backgroundColor: theme.colors.success }]} disabled={actionBusy === `marketplace-${l.id}`} onPress={() => action(
+                      () => api.post(`/admin/marketplace/${l.id}/approve`),
+                      "✅ Annonce approuvée",
+                      (updated) => setMkList((prev) => prev.map((row) => row.id === l.id ? { ...row, ...updated } : row)),
+                      `marketplace-${l.id}`,
+                    )} testID={`admin-mk-approve-${l.id}`}>
+                      <Ionicons name="checkmark" size={14} color="#fff" /><Text style={styles.actT}>{actionBusy === `marketplace-${l.id}` ? "Approbation…" : "Approuver"}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.actBtn} onPress={() => action(() => api.post(`/admin/marketplace/${l.id}/reject`))} testID={`admin-mk-reject-${l.id}`}>
-                      <Ionicons name="close" size={14} color="#fff" /><Text style={styles.actT}>Rejeter</Text>
+                    <TouchableOpacity style={styles.actBtn} disabled={actionBusy === `marketplace-${l.id}`} onPress={() => action(
+                      () => api.post(`/admin/marketplace/${l.id}/reject`),
+                      "✅ Annonce rejetée",
+                      () => setMkList((prev) => prev.map((row) => row.id === l.id ? { ...row, status: "rejected" } : row)),
+                      `marketplace-${l.id}`,
+                    )} testID={`admin-mk-reject-${l.id}`}>
+                      <Ionicons name="close" size={14} color="#fff" /><Text style={styles.actT}>{actionBusy === `marketplace-${l.id}` ? "Rejet…" : "Rejeter"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
                 {l.status !== "pending_admin_review" && (
-                  <TouchableOpacity style={[styles.actBtn, { marginTop: 6 }]} onPress={() => action(async () => {
+                  <TouchableOpacity style={[styles.actBtn, { marginTop: 6 }]} disabled={actionBusy === `marketplace-delete-${l.id}`} onPress={() => {
                     if (typeof window !== "undefined" && !window.confirm(`Supprimer "${l.name}" ?`)) return;
-                    await api.delete(`/admin/marketplace/${l.id}`);
-                  })} testID={`admin-mk-delete-${l.id}`}>
-                    <Ionicons name="trash" size={14} color="#fff" /><Text style={styles.actT}>Supprimer</Text>
+                    action(
+                      () => api.delete(`/admin/marketplace/${l.id}`),
+                      "✅ Annonce supprimée",
+                      () => setMkList((prev) => prev.filter((row) => row.id !== l.id)),
+                      `marketplace-delete-${l.id}`,
+                    );
+                  }} testID={`admin-mk-delete-${l.id}`}>
+                    <Ionicons name="trash" size={14} color="#fff" /><Text style={styles.actT}>{actionBusy === `marketplace-delete-${l.id}` ? "Suppression…" : "Supprimer"}</Text>
                   </TouchableOpacity>
                 )}
               </Card>
