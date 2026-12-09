@@ -213,7 +213,8 @@ test("Chat filter bar, floating bottom bar, and message context menu use compact
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const menu = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessageContextMenu.tsx"), "utf8");
   assert.match(screen, /filters:\s*\{[^}]*minHeight:\s*42/);
-  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*54[^}]*shadowOpacity:\s*0/);
+  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*60[^}]*shadowOpacity:\s*0/);
+  assert.match(screen, /fab:\s*\{[^}]*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /workspace:\s*\{[^}]*paddingBottom:\s*0/);
   assert.match(menu, /isSticker \? 168 : 196/);
   assert.match(menu, /minHeight:\s*38/);
