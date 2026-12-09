@@ -1501,17 +1501,17 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       onTouchEnd={finishVoiceHold}
     >
       {!darkMode && <ChatWallpaper />}
-      <View style={[styles.threadHead, { backgroundColor: chatSurface }, darkMode && styles.threadHeadDark]}>
-        <TouchableOpacity onPress={onBack} style={[styles.backButton, darkMode && styles.headerPillDark]} accessibilityLabel="Retour aux conversations" testID="messenger-back"><Ionicons name="arrow-back" size={23} color={blue} /></TouchableOpacity>
+      <View style={[styles.threadHead, darkMode && styles.threadHeadDark]}>
+        <TouchableOpacity onPress={onBack} style={styles.backButton} accessibilityLabel="Retour aux conversations" testID="messenger-back"><Ionicons name="arrow-back" size={22} color={blue} /></TouchableOpacity>
         <View style={[styles.identityPill, darkMode && styles.headerPillDark]}>
           <TouchableOpacity onPress={() => conversation.is_saved ? onDetails() : hasActiveStatus ? onOpenStatus?.() : otherPhoto ? onViewPhoto(otherPhoto, conversation.title) : onDetails()} style={[styles.avatar, conversation.is_saved && styles.savedAvatar, hasActiveStatus && styles.avatarStoryRing]} accessibilityRole="button" accessibilityLabel={hasActiveStatus ? `Voir le statut de ${conversation.title}` : conversation.is_saved ? "Messages enregistrés" : otherPhoto ? `Afficher la photo de ${conversation.title}` : `Détails de ${conversation.title}`} testID="messenger-thread-avatar">
-            {conversation.is_saved ? <Ionicons name="bookmark" size={22} color="#fff" /> : otherPhoto ? <Image source={{ uri: otherPhoto }} style={[styles.avatarPhoto, hasActiveStatus && styles.avatarPhotoStory]} /> : <Text style={styles.avatarText}>{conversation.title.slice(0, 1).toUpperCase()}</Text>}
+            {conversation.is_saved ? <Ionicons name="bookmark" size={20} color="#fff" /> : otherPhoto ? <Image source={{ uri: otherPhoto }} style={[styles.avatarPhoto, hasActiveStatus && styles.avatarPhotoStory]} /> : <Text style={styles.avatarText}>{conversation.title.slice(0, 1).toUpperCase()}</Text>}
           </TouchableOpacity>
           <TouchableOpacity onPress={onDetails} style={styles.identityText} activeOpacity={0.75} accessibilityRole="button">
             <Text style={[styles.name, darkMode && styles.nameDark]} numberOfLines={1} testID="messenger-thread-title">{conversation.title}</Text><Text style={[styles.presence, darkMode && styles.presenceDark, typing && styles.typing]}>{typing ? `${typing.username || "Quelqu’un"} écrit…` : presence}</Text>
           </TouchableOpacity>
         </View>
-        <View style={[styles.headerActionPill, darkMode && styles.headerPillDark]}>
+        <View style={styles.headerActionPill}>
           <TouchableOpacity style={styles.headerAction} onPress={() => setSearching(v => !v)} accessibilityLabel="Rechercher dans la discussion" testID="messenger-thread-search"><Ionicons name="search" size={21} color={blue} /></TouchableOpacity>
           <TouchableOpacity style={styles.headerAction} onPress={() => setHeaderMenuOpen(true)} accessibilityLabel="Plus d’options" testID="messenger-header-more"><Ionicons name="ellipsis-vertical" size={20} color={blue} /></TouchableOpacity>
         </View>
@@ -1976,19 +1976,19 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
 
 const styles = StyleSheet.create({
   thread: { flex: 1, backgroundColor: "#c8ebe3", minHeight: 0, position: "relative" },
-  threadHead: { minHeight: 54, paddingVertical: 5, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,.91)", paddingHorizontal: 10, gap: 8, borderBottomWidth: 1, borderColor: "rgba(16,32,66,.1)" },
-  threadHeadDark: { backgroundColor: "#111827" },
-  backButton: { width: 44, height: 44, borderRadius: 13, backgroundColor: "#fffefa", alignItems: "center", justifyContent: "center", flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
-  identityPill: { flex: 1, minWidth: 0, height: 44, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 13, backgroundColor: "#fffefa", paddingHorizontal: 7, paddingVertical: 3, borderWidth: 1, borderColor: "#e2e8f0" },
-  headerPillDark: { backgroundColor: "#202b3a", borderColor: "#37465a", borderWidth: 1 },
+  threadHead: { alignSelf: "stretch", height: 58, marginHorizontal: 10, marginTop: 8, marginBottom: 4, paddingHorizontal: 8, paddingVertical: 7, flexDirection: "row", alignItems: "center", backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4, flexShrink: 0 },
+  threadHeadDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
+  backButton: { width: 37, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  identityPill: { flex: 1, minWidth: 0, height: 42, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 21, backgroundColor: "#f2f5f9", paddingHorizontal: 8, paddingVertical: 3 },
+  headerPillDark: { backgroundColor: "#263345" },
   identityText: { flex: 1, minWidth: 0, justifyContent: "center" },
-  avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#e4edff", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 },
+  avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#e4edff", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 },
   savedAvatar: { backgroundColor: "#2999ef" },
-  avatarStoryRing: { width: 38, height: 38, borderRadius: 19, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
-  avatarPhoto: { width: 34, height: 34, borderRadius: 17 }, avatarPhotoStory: { width: 30, height: 30, borderRadius: 15 }, avatarText: { color: blue, fontWeight: "900", fontSize: 15 },
+  avatarStoryRing: { width: 36, height: 36, borderRadius: 18, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
+  avatarPhoto: { width: 32, height: 32, borderRadius: 16 }, avatarPhotoStory: { width: 28, height: 28, borderRadius: 14 }, avatarText: { color: blue, fontWeight: "900", fontSize: 14 },
   name: { fontSize: 14, color: ink, fontWeight: "800", lineHeight: 17 }, nameDark: { color: "#f3f6fb" }, presence: { fontSize: 11, color: muted, marginTop: 1, lineHeight: 14 }, presenceDark: { color: "#aab5c4" }, typing: { color: blue, fontWeight: "700" },
-  headerActionPill: { height: 44, flexDirection: "row", alignItems: "center", borderRadius: 13, backgroundColor: "#fffefa", paddingHorizontal: 3, flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
-  headerAction: { width: 38, height: 40, alignItems: "center", justifyContent: "center" },
+  headerActionPill: { height: 42, flexDirection: "row", alignItems: "center", borderRadius: 21, flexShrink: 0 },
+  headerAction: { width: 36, height: 42, alignItems: "center", justifyContent: "center" },
   headerMenuOverlay: { flex: 1, backgroundColor: "rgba(16,32,66,.14)" },
   headerMenuDismiss: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   headerMenu: { position: "absolute", top: 64, right: 12, minWidth: 236, borderRadius: 15, backgroundColor: "#fffefa", paddingHorizontal: 12, paddingVertical: 5, borderWidth: 1, borderColor: "#e2e8f0", shadowColor: "#102042", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .14, shadowRadius: 16, elevation: 10 },
@@ -2036,8 +2036,8 @@ const styles = StyleSheet.create({
    pickerTabTextDark: { color: "#aab5c4" },
    pickerTabTextActive: { color: blue },
    pickerContent: { flex: 1, minHeight: 0, overflow: "hidden" },
-  composer: { alignSelf: "stretch", minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "flex-end", backgroundColor: "#fffefa", marginHorizontal: 10, marginBottom: 10, paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4, flexShrink: 0 },
-  composerIcon: { width: 37, height: 44, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 24, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  composer: { alignSelf: "stretch", minHeight: 58, minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "flex-end", backgroundColor: "#fffefa", marginHorizontal: 10, marginBottom: 8, paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4, flexShrink: 0 },
+  composerIcon: { width: 37, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 21, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0 }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
   composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end", paddingHorizontal: 12, paddingBottom: 16 }, composerActionsDismiss: { flex: 1 }, composerActionsSheet: { backgroundColor: "#fff", borderRadius: 22, padding: 12 }, actionsTitle: { color: ink, fontSize: 16, fontWeight: "800", paddingHorizontal: 9, paddingBottom: 8 }, composerActionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 10, borderTopWidth: 1, borderColor: "#edf0f5" }, composerActionText: { color: ink, fontSize: 14, fontWeight: "600" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "center", alignItems: "center", padding: 20 }, forwardModal: { backgroundColor: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 380 }, modalTitle: { fontSize: 18, fontWeight: "800", color: ink, marginBottom: 12 }, targetRow: { minHeight: 48, borderBottomWidth: 1, borderColor: "#edf0f4", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, targetName: { color: ink, fontWeight: "700" }, deleteOption: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderColor: "#edf0f4" }, deleteCancel: { alignItems: "flex-end", paddingTop: 10 },
