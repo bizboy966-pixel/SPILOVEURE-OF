@@ -65,6 +65,8 @@ function harness(platform) {
     },
     "./NavigationTransition": { useNavigationTransition: () => ({ active: false }) },
     "./notificationRuntime": { setActiveNotificationConversation: noop },
+    "./useBackNavigation": { useBackLayer: noop },
+    "./conversationOrder": { sortConversations: conversations => conversations },
     "@/src/chat/chatLaunchState": { wasChatExplicitlyLoggedOut: async () => false },
     "./chatVisualTokens": { chatVisual: {} },
   };
