@@ -35,8 +35,9 @@ type Props = {
   files: File[];
   visible: boolean;
   initialCaption?: string;
+  allowViewOnce?: boolean;
   onClose: () => void;
-  onConfirm: (files: File[], caption: string) => Promise<void>;
+  onConfirm: (files: File[], caption: string, viewOnce?: boolean) => Promise<void>;
 };
 
 const cropHandles: Exclude<CropHandle, "move">[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -68,12 +69,13 @@ const blankEdit = (): MediaEdit => ({
 });
 const fileIsMedia = (file: File) => file.type.startsWith("image/") || file.type.startsWith("video/");
 
-export default function MediaComposer({ files, visible, initialCaption = "", onClose, onConfirm }: Props) {
+export default function MediaComposer({ files, visible, initialCaption = "", allowViewOnce = true, onClose, onConfirm }: Props) {
   const { height: windowHeight } = useWindowDimensions();
   const maxStageHeight = Math.max(145, Math.min(390, windowHeight * 0.36));
   const [index, setIndex] = useState(0);
   const [edits, setEdits] = useState<MediaEdit[]>([]);
   const [caption, setCaption] = useState(initialCaption);
+  const [viewOnce, setViewOnce] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [videoPreviewError, setVideoPreviewError] = useState("");
@@ -131,6 +133,7 @@ export default function MediaComposer({ files, visible, initialCaption = "", onC
     setIndex(0);
     setEdits(files.map(() => blankEdit()));
     setCaption(initialCaptionOnOpen.current);
+    setViewOnce(false);
     setError("");
     setVideoPreviewError("");
     setSending(false);
@@ -454,7 +457,7 @@ export default function MediaComposer({ files, visible, initialCaption = "", onC
     try {
       const edited = await Promise.all(files.map(async (file, itemIndex) =>
         file.type.startsWith("image/") ? makeEditedImage(file, edits[itemIndex] || blankEdit()) : file));
-      await onConfirm(edited, caption.trim());
+      await onConfirm(edited, caption.trim(), allowViewOnce ? viewOnce : false);
     } catch (e: any) {
       const detail = typeof e?.detail === "string" ? e.detail.trim() : "";
       const message = typeof e?.message === "string" ? e.message.trim() : "";
@@ -663,6 +666,48 @@ export default function MediaComposer({ files, visible, initialCaption = "", onC
               onDrawDone={() => setActiveTool("view")}
             />}
 
+            {allowViewOnce && <TouchableOpacity
+              onPress={() => setViewOnce(value => !value)}
+              disabled={sending}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: viewOnce }}
+              accessibilityLabel={viewOnce ? "Désactiver la vue unique" : "Activer la vue unique"}
+              testID="messenger-media-view-once"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 9,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: viewOnce ? "#3b82f6" : "rgba(255,255,255,.16)",
+                backgroundColor: viewOnce ? "rgba(37,99,235,.26)" : "rgba(255,255,255,.06)",
+                marginBottom: 8,
+              }}
+            >
+              <View style={{
+                width: 24,
+                height: 24,
+                borderRadius: 12,
+                borderWidth: 1.8,
+                borderColor: viewOnce ? "#60a5fa" : "#b8c4d9",
+                backgroundColor: viewOnce ? "#2563eb" : "transparent",
+                alignItems: "center",
+                justifyContent: "center",
+              }}>
+                <Text style={{ color: "#fff", fontSize: 12, fontWeight: "900" }}>1</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}>
+                  {viewOnce ? "Vue unique activée" : "Envoyer en vue unique"}
+                </Text>
+                <Text style={{ color: "#b8c4d9", fontSize: 11, marginTop: 1 }}>
+                  {viewOnce ? "Le destinataire ne pourra l’ouvrir qu’une seule fois." : "Appuyez pour limiter à une seule ouverture."}
+                </Text>
+              </View>
+              <Ionicons name={viewOnce ? "checkmark-circle" : "timer-outline"} size={20} color={viewOnce ? "#60a5fa" : "#b8c4d9"} />
+            </TouchableOpacity>}
             <TextInput
               value={caption}
               onChangeText={setCaption}

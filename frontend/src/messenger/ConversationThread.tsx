@@ -174,13 +174,16 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPl
   if (viewOnce && !requested) return <TouchableOpacity
     onPress={() => { setError(""); setRequested(true); }}
     accessibilityRole="button"
-    accessibilityLabel="Ouvrir le message vocal une seule fois"
+    accessibilityLabel="Ouvrir le message vocal en vue unique"
     testID={`messenger-voice-once-open-${file.id}`}
-    style={styles.voiceLoad}
+    style={styles.voiceOnceCard}
   >
-    <Ionicons name="play-circle-outline" size={24} color={blue} />
-    <Text style={styles.fileLabel}>Écouter une fois</Text>
-    <Ionicons name="timer-outline" size={18} color={blue} />
+    <View style={styles.onceBadgeCircle}><Text style={styles.onceBadgeCircleText}>1</Text></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={styles.voiceOnceTitle}>Vocal · Vue unique</Text>
+      <Text style={styles.voiceOnceSub}>Écouter 1 seule fois</Text>
+    </View>
+    <Ionicons name="mic-outline" size={18} color={blue} />
   </TouchableOpacity>;
   if (!requested) return <TouchableOpacity onPress={() => setRequested(true)} accessibilityRole="button" accessibilityLabel={`Charger le vocal ${file.name}`} testID={`messenger-voice-load-${file.id}`} style={styles.voiceLoad}>
     <Ionicons name="download-outline" size={20} color={blue} /><Text style={styles.fileLabel}>Charger le vocal</Text>
@@ -244,6 +247,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.id, userId]);
   const [messages, setMessages] = useState<Message[]>(initialCachedMessages);
+  const [openedOnceFiles, setOpenedOnceFiles] = useState<Set<string>>(() => new Set());
   const [playedVoices, setPlayedVoices] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     if (!userId) return;
@@ -1067,16 +1071,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         const files = Array.from(input.files || []).map(normalizeMediaFile);
         if (!files.length) return;
         validateChatFiles(files);
-        if (files.some(file => file.type.startsWith("image/") || file.type.startsWith("video/"))) {
-          setPendingStickerCreation(false);
-          setPendingMedia(files);
-          return;
-        }
-        const attached: Attachment[] = [];
-        for (const file of files) {
-          attached.push(await messengerApi.file(conversation.id, file));
-        }
-        await send({ attachments: attached });
+        setPendingStickerCreation(false);
+        setPendingMedia(files);
       } catch (e: any) { window.alert(e?.detail || e.message || "Envoi du fichier impossible."); }
     };
     input.click();
@@ -1104,7 +1100,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     };
     input.click();
   };
-  const sendSelectedMedia = async (files: File[], caption: string) => {
+  const sendSelectedMedia = async (files: File[], caption: string, viewOnce = false) => {
     const filesToSend = pendingStickerCreation
       ? files.map(file => file.name.startsWith("sticker-") ? file : new File(
         [file], `sticker-${file.name}`, { type: file.type, lastModified: file.lastModified },
@@ -1112,8 +1108,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       : files;
     validateChatFiles(filesToSend);
     const attached: Attachment[] = [];
+    const sendAsViewOnce = !pendingStickerCreation && Boolean(viewOnce);
     for (const file of filesToSend) {
-      attached.push(await messengerApi.file(conversation.id, file, undefined, false, pendingStickerCreation));
+      attached.push(await messengerApi.file(conversation.id, file, undefined, sendAsViewOnce, pendingStickerCreation));
     }
     await send({ attachments: attached, text: pendingStickerCreation ? "" : caption });
     setPendingMedia(null);
@@ -1582,7 +1579,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 </View>}
                 {!!mediaFiles.length && <View style={[styles.mediaGroup, { maxWidth: mediaMaxWidth }, own ? { alignSelf: "flex-end", justifyContent: "flex-end" } : { alignSelf: "flex-start" }]}>
                   {mediaFiles.map(file =>
-                    <ProtectedMessageMedia key={file.id} file={file} compact={message.attachments.length > 1} maxWidth={mediaMaxWidth} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} autoLoad={visualSettings.auto_load_media !== false} />)}
+                    <ProtectedMessageMedia key={file.id} file={file} own={own} compact={message.attachments.length > 1} maxWidth={mediaMaxWidth} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} autoLoad={visualSettings.auto_load_media !== false} />)}
                 </View>}
                 {!!message.text && (isEmojiOnlyMessage(message.text)
                   ? <AnimatedEmojiMessage
@@ -1605,17 +1602,47 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                       ? peers.some(peerId => message.played_by?.includes(peerId))
                       : Boolean(message.played_by?.includes(userId)));
                   return <View key={file.id} style={[styles.voiceCard, own && styles.ownAttachment]}>
+                    {own && file.view_once && <View style={styles.onceSenderTag} testID={`messenger-voice-once-badge-${file.id}`}>
+                      <Text style={styles.onceSenderTagText}>① Vue unique</Text>
+                    </View>}
                     {file.local_url
                       ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} testID={`messenger-pending-voice-${message.client_id}`} />
                       : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} autoLoad={visualSettings.auto_load_media !== false} />}
                     {file.uploading && <Text style={styles.uploadingText}>Envoi du vocal…</Text>}
                   </View>;
                 })}
-                {message.attachments?.filter(file => !file.mime.startsWith("audio/") && !file.mime.startsWith("image/") && !file.mime.startsWith("video/")).map(file =>
-                  <TouchableOpacity key={file.id} onPress={event => { event.stopPropagation?.(); openAttachment(file); }} style={[styles.fileChip, own && styles.ownAttachment]}>
-                    <Ionicons name="document-outline" size={17} color={blue} />
-                    <Text style={styles.fileLabel} numberOfLines={1}>{file.name}</Text><Ionicons name="download-outline" size={16} color={blue} />
-                  </TouchableOpacity>)}
+                {message.attachments?.filter(file => !file.mime.startsWith("audio/") && !file.mime.startsWith("image/") && !file.mime.startsWith("video/")).map(file => {
+                  const fileReceiverOnce = Boolean(file.view_once && !own);
+                  const fileConsumed = fileReceiverOnce && (openedOnceFiles.has(file.id) || Boolean(file.view_once_opened));
+                  if (fileConsumed) {
+                    return <View key={file.id} style={[styles.onceOpened, own && styles.ownAttachment]} testID={`messenger-file-once-opened-${file.id}`}>
+                      <Ionicons name="checkmark-circle-outline" size={18} color="#6d9271" />
+                      <Text style={styles.onceOpenedText}>Fichier déjà ouvert</Text>
+                      <Ionicons name="timer-outline" size={16} color="#6d9271" />
+                    </View>;
+                  }
+                  return <TouchableOpacity
+                    key={file.id}
+                    onPress={event => {
+                      event.stopPropagation?.();
+                      if (fileReceiverOnce) {
+                        setOpenedOnceFiles(previous => new Set(previous).add(file.id));
+                      }
+                      void openAttachment(file);
+                    }}
+                    style={[styles.fileChip, file.view_once && styles.fileChipOnce, own && styles.ownAttachment]}
+                    testID={file.view_once ? `messenger-file-once-${file.id}` : `messenger-file-${file.id}`}
+                  >
+                    {file.view_once
+                      ? <View style={styles.onceBadgeCircle}><Text style={styles.onceBadgeCircleText}>1</Text></View>
+                      : <Ionicons name="document-outline" size={17} color={blue} />}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.fileLabel} numberOfLines={1}>{file.name}</Text>
+                      {file.view_once && <Text style={styles.voiceOnceSub}>{own ? "Vue unique" : "Vue unique · 1 seule ouverture"}</Text>}
+                    </View>
+                    <Ionicons name="download-outline" size={16} color={blue} />
+                  </TouchableOpacity>;
+                })}
               </>}
               <View style={[styles.meta, mediaOnlyMessage && { position: "absolute", bottom: 7, right: 8, backgroundColor: "#0007", borderRadius: 10, paddingHorizontal: 5, paddingVertical: 1 }]}><Text style={[styles.time, mediaOnlyMessage && { color: "#fff" }]}>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}{message.edited_at ? " · modifié" : ""}</Text>{own && (() => {
                 const isFailed = Boolean(message.client_id && failedIds.includes(message.client_id));
@@ -1901,6 +1928,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         visible={!!pendingMedia}
         files={pendingMedia || []}
         initialCaption={pendingStickerCreation ? "" : text}
+        allowViewOnce={!pendingStickerCreation}
         onClose={() => { setPendingMedia(null); setPendingStickerCreation(false); }}
         onConfirm={sendSelectedMedia}
       />
@@ -1971,7 +1999,7 @@ const styles = StyleSheet.create({
   statusReplyText: ({ color: muted, fontSize: 11, marginTop: 2, overflowWrap: "anywhere" } as any),
   statusReplyMedia: { marginTop: 6, maxWidth: 220, alignSelf: "flex-start" },
    replyQuoteSender: ({ color: blue, fontSize: 11, fontWeight: "800", maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere" } as any),
-  fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 250, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, offlinePending: { alignSelf: "flex-end", paddingTop: 3, color: "#8a6a2b", fontSize: 11 }, offlineAttachmentHint: { color: "#748198", fontSize: 11, lineHeight: 15, marginTop: 4 }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
+  fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, fileChipOnce: { backgroundColor: "#eef5ff", borderWidth: 1, borderColor: "#c7ddff" }, voiceOnceCard: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 44, borderRadius: 12, backgroundColor: "#eef5ff", borderWidth: 1, borderColor: "#c7ddff", paddingHorizontal: 10, paddingVertical: 7 }, onceBadgeCircle: { width: 22, height: 22, borderRadius: 11, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0 }, onceBadgeCircleText: { color: "#fff", fontSize: 11, fontWeight: "900" }, voiceOnceTitle: { color: ink, fontSize: 13, fontWeight: "800" }, voiceOnceSub: { color: blue, fontSize: 10, fontWeight: "700", marginTop: 1 }, onceSenderTag: { alignSelf: "flex-start", backgroundColor: "#e6f0ff", borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2, marginBottom: 3 }, onceSenderTagText: { color: blue, fontSize: 10, fontWeight: "800" }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 250, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, offlinePending: { alignSelf: "flex-end", paddingTop: 3, color: "#8a6a2b", fontSize: 11 }, offlineAttachmentHint: { color: "#748198", fontSize: 11, lineHeight: 15, marginTop: 4 }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
   meta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 5 }, time: { fontSize: 10, color: "#71836d" }, receipt: { color: "#71836d", fontSize: 11, fontWeight: "700" }, receiptDelivered: { color: "#71836d" }, receiptRead: { color: blue }, pendingClockWrap: { width: 13, height: 13, alignItems: "center", justifyContent: "center" }, retryText: { color: "#c33", fontWeight: "800", fontSize: 10 },
   reactionChip: { alignSelf: "flex-start", marginTop: 3, borderRadius: 12, borderWidth: 1, borderColor: "#e4e9ef", backgroundColor: "#fff" }, reactionChipMine: { borderColor: "#8db4f3", backgroundColor: "#edf4ff" }, reaction: { color: ink, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2 },
   uploadingText: { color: muted, fontSize: 11, marginTop: 3, alignSelf: "flex-end" },

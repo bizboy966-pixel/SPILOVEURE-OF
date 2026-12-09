@@ -44,8 +44,8 @@ export default function MessageContextMenu({
   const media = message.attachments?.some(file => !file.view_once &&
     (file.mime.startsWith("image/") || file.mime.startsWith("video/") || !file.mime.startsWith("audio/")),
   );
-  const menuWidth = Math.min(isSticker ? 240 : 300, screenWidth - 32);
-  const reactionBarWidth = Math.min(320, screenWidth - 24);
+  const menuWidth = Math.min(isSticker ? 168 : 196, screenWidth - 32);
+  const reactionBarWidth = Math.min(256, screenWidth - 24);
   const centerX = anchor.left + anchor.width / 2;
   const reactionBarLeft = Math.max(12, Math.min(screenWidth - reactionBarWidth - 12, centerX - reactionBarWidth / 2));
   const menuLeft = Math.max(12, Math.min(screenWidth - menuWidth - 12, centerX - menuWidth / 2));
@@ -66,8 +66,8 @@ export default function MessageContextMenu({
   const actions = isSticker
     ? (canDelete ? [{ label: "Supprimer", icon: "trash-outline" as const, onPress: onDelete, testID: "delete", danger: true }] : [])
     : generalActions;
-  const menuHeight = Math.min(actions.length * 51 + 10, Math.max(70, screenHeight * 0.48));
-  const reactionHeight = 54;
+  const menuHeight = Math.min(actions.length * 39 + 8, Math.max(64, screenHeight * 0.45));
+  const reactionHeight = 44;
   const gap = 7;
   const belowReactionTop = anchor.top + anchor.height + 7;
   const belowMenuTop = belowReactionTop + reactionHeight + gap;
@@ -102,7 +102,7 @@ export default function MessageContextMenu({
             accessibilityLabel="Afficher tous les emojis"
             testID="messenger-context-more-reactions"
           >
-            <Ionicons name="add-circle-outline" size={27} color={chatVisual.brand} />
+            <Ionicons name="add-circle-outline" size={22} color={chatVisual.brand} />
           </TouchableOpacity>
         </View>
         <View
@@ -126,7 +126,7 @@ export default function MessageContextMenu({
                 accessibilityRole="button"
                 testID={`messenger-context-${item.testID}`}
               >
-                <Ionicons name={item.icon} size={22} color={item.danger ? "#d73546" : "#202833"} />
+                <Ionicons name={item.icon} size={18} color={item.danger ? "#d73546" : "#202833"} />
                 <Text style={[styles.actionText, item.danger && styles.dangerText]}>{item.label}</Text>
               </TouchableOpacity>
             ))}
@@ -166,22 +166,22 @@ export default function MessageContextMenu({
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(16,32,66,.16)" },
   reactionBar: {
-    position: "absolute", height: 54, flexDirection: "row", alignItems: "center", borderRadius: 16, backgroundColor: "#fffefa",
-    paddingLeft: 7, paddingRight: 5, borderWidth: 1, borderColor: "#e1e7ef", shadowColor: "#152238", shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.13, shadowRadius: 13, elevation: 8,
+    position: "absolute", height: 44, flexDirection: "row", alignItems: "center", borderRadius: 14, backgroundColor: "#fffefa",
+    paddingLeft: 6, paddingRight: 4, borderWidth: 1, borderColor: "#e1e7ef", shadowColor: "#152238", shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.11, shadowRadius: 10, elevation: 6,
   },
   reactionScroll: { flex: 1, minWidth: 0 },
-  reactionRow: { alignItems: "center", gap: 2, paddingRight: 3 },
-  reactionButton: { width: 42, height: 46, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  moreReactionButton: { width: 42, height: 46, alignItems: "center", justifyContent: "center" },
-  reactionEmoji: { fontSize: 25 },
+  reactionRow: { alignItems: "center", gap: 2, paddingRight: 2 },
+  reactionButton: { width: 36, height: 38, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  moreReactionButton: { width: 36, height: 38, alignItems: "center", justifyContent: "center" },
+  reactionEmoji: { fontSize: 21 },
   menu: {
-    position: "absolute", overflow: "hidden", borderRadius: 15, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#e1e7ef",
-    paddingVertical: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14, shadowRadius: 12, elevation: 8,
+    position: "absolute", overflow: "hidden", borderRadius: 13, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#e1e7ef",
+    paddingVertical: 4, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.12, shadowRadius: 10, elevation: 6,
   },
-  action: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 16 },
-  actionText: { color: "#202833", fontSize: 14, fontWeight: "600", flexShrink: 1 },
+  action: { minHeight: 38, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 13 },
+  actionText: { color: "#202833", fontSize: 13, fontWeight: "600", flexShrink: 1 },
   dangerText: { color: "#d73546" },
   emojiSheet: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: "#fffefa", borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: "hidden", paddingTop: 10, borderWidth: 1, borderColor: "#e7eaf0" },
   emojiSheetHeader: { height: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
