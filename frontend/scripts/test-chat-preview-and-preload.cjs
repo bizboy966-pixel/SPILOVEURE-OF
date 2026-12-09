@@ -209,6 +209,32 @@ test("Media and voice notes cache persistently with download progress and clean 
   assert.doesNotMatch(thread, /bubbleTail/);
 });
 
+test("Chat filter bar, floating bottom bar, and message context menu use compact dimensions", () => {
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+  const menu = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessageContextMenu.tsx"), "utf8");
+  assert.match(screen, /filters:\s*\{[^}]*minHeight:\s*42/);
+  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*54[^}]*shadowOpacity:\s*0/);
+  assert.match(screen, /workspace:\s*\{[^}]*paddingBottom:\s*0/);
+  assert.match(menu, /isSticker \? 168 : 196/);
+  assert.match(menu, /minHeight:\s*38/);
+});
+
+test("View-once toggle and clear badge work across media, voices, and files", () => {
+  const composer = fs.readFileSync(path.join(frontendRoot, "src/messenger/MediaComposer.tsx"), "utf8");
+  const media = fs.readFileSync(path.join(frontendRoot, "src/messenger/ProtectedMessageMedia.tsx"), "utf8");
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+
+  assert.match(composer, /testID="messenger-media-view-once"/);
+  assert.match(composer, /Envoyer en vue unique/);
+  assert.match(media, /messenger-media-once-open-/);
+  assert.match(media, /Ouvrable 1 seule fois/);
+  assert.match(media, /① Vue unique/);
+  assert.match(thread, /Vocal · Vue unique/);
+  assert.match(thread, /Écouter 1 seule fois/);
+  assert.match(thread, /Vue unique · 1 seule ouverture/);
+  assert.match(thread, /messenger-voice-once-badge-/);
+});
+
 test("Marketplace locks mobile web viewport and applies CSS scroll-snap per listing", () => {
   const marketplace = fs.readFileSync(path.join(frontendRoot, "app/(app)/marketplace.tsx"), "utf8");
   assert.match(marketplace, /window\.visualViewport/);
