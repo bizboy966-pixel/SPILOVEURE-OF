@@ -31,6 +31,7 @@ import {
 } from "./mediaEditing";
 import MediaEditorControls, { type Tool } from "./MediaEditorControls";
 import { mediaComposerStyles as styles } from "./mediaComposerStyles";
+import { useBackLayer } from "./useBackNavigation";
 type Props = {
   files: File[];
   visible: boolean;
@@ -70,6 +71,7 @@ const blankEdit = (): MediaEdit => ({
 const fileIsMedia = (file: File) => file.type.startsWith("image/") || file.type.startsWith("video/");
 
 export default function MediaComposer({ files, visible, initialCaption = "", allowViewOnce = true, onClose, onConfirm }: Props) {
+  useBackLayer(visible, () => { if (!sending) onClose(); });
   const { height: windowHeight } = useWindowDimensions();
   const maxStageHeight = Math.max(145, Math.min(390, windowHeight * 0.36));
   const [index, setIndex] = useState(0);

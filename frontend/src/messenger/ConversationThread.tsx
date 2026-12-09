@@ -15,6 +15,7 @@ import {
 import { getMessagePreview } from "./messagePreview";
 import { notoAnimatedEmojiUrl, splitEmojiGraphemes } from "./animatedEmoji";
 import { formatLastSeen } from "./presenceFormat";
+import { useBackLayer } from "./useBackNavigation";
 import { storage } from "@/src/utils/storage";
 import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
@@ -879,6 +880,43 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     setPickerTab("emoji");
     setEmojiPickerOpen(true);
   };
+  const deleteBackwardInComposer = () => {
+    const current = draftValue.current;
+    if (!current.length) return;
+    const start = Math.max(0, Math.min(composerSelection.start, current.length));
+    const end = Math.max(start, Math.min(composerSelection.end, current.length));
+    if (end > start) {
+      const next = `${current.slice(0, start)}${current.slice(end)}`;
+      setComposerSelection({ start, end: start });
+      updateComposer(next);
+      return;
+    }
+    const before = current.slice(0, start);
+    if (!before.length) return;
+    let trimmedBefore = "";
+    if (typeof Intl !== "undefined" && typeof (Intl as any).Segmenter === "function") {
+      const segments = Array.from(
+        new (Intl as any).Segmenter("fr", { granularity: "grapheme" }).segment(before),
+        (part: any) => String(part.segment),
+      );
+      segments.pop();
+      trimmedBefore = segments.join("");
+    } else {
+      const chars = Array.from(before);
+      chars.pop();
+      trimmedBefore = chars.join("");
+    }
+    const next = `${trimmedBefore}${current.slice(end)}`;
+    setComposerSelection({ start: trimmedBefore.length, end: trimmedBefore.length });
+    updateComposer(next);
+  };
+  useBackLayer(emojiPickerOpen, () => setEmojiPickerOpen(false));
+  useBackLayer(!!contextMessage, () => setContextMessage(null));
+  useBackLayer(headerMenuOpen, () => setHeaderMenuOpen(false));
+  useBackLayer(searching, () => setSearching(false));
+  useBackLayer(!!forwarding, () => setForwarding(null));
+  useBackLayer(!!deletePromptMessage, () => setDeletePromptMessage(null));
+  useBackLayer(sharingContact, () => setSharingContact(false));
   const toggleEmojiPicker = () => {
     if (emojiPickerOpen) {
       setEmojiPickerOpen(false);
@@ -1848,6 +1886,20 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             <Ionicons name="albums-outline" size={18} color={pickerTab === "stickers" ? blue : darkMode ? "#aab5c4" : muted} />
             <Text style={[styles.pickerTabText, darkMode && styles.pickerTabTextDark, pickerTab === "stickers" && styles.pickerTabTextActive]}>Stickers</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            onPress={deleteBackwardInComposer}
+            disabled={!text.length}
+            style={[
+              styles.pickerBackspace,
+              darkMode && styles.pickerTabDark,
+              !text.length && { opacity: 0.4 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Effacer un caractère ou un emoji"
+            testID="messenger-picker-backspace"
+          >
+            <Ionicons name="backspace-outline" size={20} color={text.length ? blue : darkMode ? "#aab5c4" : muted} />
+          </TouchableOpacity>
         </View>
         {pickerTab === "emoji" ? <View style={styles.pickerContent}>
           <EmojiKeyboard
@@ -2032,6 +2084,7 @@ const styles = StyleSheet.create({
    pickerTab: { minWidth: 118, height: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: 12, backgroundColor: "#f1f4f8", paddingHorizontal: 14 },
    pickerTabDark: { backgroundColor: "#1e272b" },
    pickerTabActive: { backgroundColor: "#e5efff" },
+  pickerBackspace: { width: 40, height: 34, borderRadius: 10, backgroundColor: "#f2f5f9", alignItems: "center", justifyContent: "center", flexShrink: 0 },
    pickerTabText: { color: muted, fontSize: 13, fontWeight: "700" },
    pickerTabTextDark: { color: "#aab5c4" },
    pickerTabTextActive: { color: blue },
