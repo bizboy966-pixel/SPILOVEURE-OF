@@ -29,6 +29,7 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import get_current_user, require_admin
 from matrix import activate_level
+from finance_tracking import restore_profit_balance
 
 log = logging.getLogger("moneyfusion")
 
@@ -1543,10 +1544,10 @@ async def _apply_payout_status(
             {"$unset": {"gateway_error": "", "gateway_error_code": ""}},
         )
         if wd.get("status") not in ("completed", "rejected"):
-            await db.users.update_one(
-                {"id": wd["user_id"], "moneyfusion_refunded_withdrawals": {"$ne": wd_id}},
-                {"$inc": {"balance_profit": float(wd.get("amount") or 0)},
-                 "$addToSet": {"moneyfusion_refunded_withdrawals": wd_id}},
+            await restore_profit_balance(
+                db, wd["user_id"], float(wd.get("amount") or 0), wd.get("tracking_allocation"),
+                extra_filter={"moneyfusion_refunded_withdrawals": {"$ne": wd_id}},
+                extra_add_to_set={"moneyfusion_refunded_withdrawals": wd_id},
             )
         await _notify_payout_terminal(db, settled, "rejected",
                                       push=bool(result.modified_count))

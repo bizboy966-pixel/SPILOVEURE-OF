@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from levels import LEVELS_BY_NUM
+from finance_tracking import ensure_user_tracking
 
 log = logging.getLogger("matrix")
 
@@ -228,10 +229,12 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
         if kind in ("spillover_sponsor", "spillover_beneficiary"):
             # keep legacy total for old dashboards / API consumers.
             legacy_bump = {"commission_spillover": amount}
+        await ensure_user_tracking(db, user_id)
         await db.users.update_one(
             {"id": user_id},
             {"$inc": {
                 "balance_profit": profit_share,
+                "balance_tracking_referral": profit_share,
                 "balance_upgrade": upgrade_share,
                 f"earnings_per_level.{level}": amount,
                 "total_earned": amount,

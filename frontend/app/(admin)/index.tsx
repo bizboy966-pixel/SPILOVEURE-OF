@@ -38,7 +38,7 @@ import MoneyFusionSettings from "@/src/components/MoneyFusionSettings";
 import AdminTelegramBotSettings from "@/src/components/AdminTelegramBotSettings";
 import { AdminHeader, AdminMenuModal } from "@/src/components/admin/AdminChrome";
 
-type Tab = "dashboard" | "users" | "admins" | "activations" | "withdrawals" | "announcements" | "payment" | "providers" | "fees" | "rates" | "challenges" | "ads" | "special_tasks" | "marketplace" | "features" | "versions" | "activation_videos";
+type Tab = "dashboard" | "statistics" | "users" | "admins" | "activations" | "withdrawals" | "announcements" | "payment" | "providers" | "fees" | "rates" | "challenges" | "ads" | "special_tasks" | "marketplace" | "features" | "versions" | "activation_videos";
 
 export default function AdminHome() {
   const router = useRouter();
@@ -54,6 +54,8 @@ export default function AdminHome() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const [stats, setStats] = useState<any>(null);
+  const [financeStats, setFinanceStats] = useState<any>(null);
+  const [financeStatsError, setFinanceStatsError] = useState<string | null>(null);
   const [serverIp, setServerIp] = useState<string | null>(null);
   const [ipLoading, setIpLoading] = useState(false);
   const [ipError, setIpError] = useState<string | null>(null);
@@ -325,6 +327,10 @@ export default function AdminHome() {
       if (tab === "dashboard") {
         setStats(await api.get("/admin/stats"));
       }
+      if (tab === "statistics") {
+        setFinanceStatsError(null);
+        setFinanceStats(await api.get("/admin/financial-statistics"));
+      }
       if (tab === "users") setUsers(await api.get(`/admin/users${usersQ ? `?q=${encodeURIComponent(usersQ)}` : ""}`));
       if (tab === "activations") setActivations(await api.get(`/admin/activations?status=${actFilter}`));
       if (tab === "withdrawals") {
@@ -450,6 +456,9 @@ export default function AdminHome() {
       }
     } catch (e: any) {
       console.log("admin load err", e?.detail);
+      if (tab === "statistics") {
+        setFinanceStatsError(e?.detail || "Impossible de charger les statistiques financières.");
+      }
     }
   }, [tab, usersQ, actFilter]);
 
@@ -568,6 +577,7 @@ export default function AdminHome() {
 
   const TABS: { key: Tab; label: string; icon: any }[] = [
     { key: "dashboard", label: "Dashboard", icon: "stats-chart" },
+    { key: "statistics", label: "Statistiques", icon: "analytics" },
     { key: "users", label: "Utilisateurs", icon: "people" },
     { key: "admins", label: "Administrateurs", icon: "shield-checkmark" },
     { key: "activations", label: "Activations", icon: "checkmark-circle" },
@@ -775,6 +785,86 @@ export default function AdminHome() {
               )}
             </Card>
           </>
+        )}
+
+        {tab === "statistics" && (
+          financeStats ? (
+            <>
+              <View style={styles.statGrid}>
+                <StatCard
+                  width={viewportWidth >= 1100 ? "23%" : viewportWidth >= 700 ? "31%" : "47%"}
+                  icon="people" color={theme.colors.primary}
+                  label="Commissions de parrainage disponibles"
+                  value={formatFCFA(financeStats.referral_available_xof)} small
+                />
+                <StatCard
+                  width={viewportWidth >= 1100 ? "23%" : viewportWidth >= 700 ? "31%" : "47%"}
+                  icon="flash" color={theme.colors.secondary}
+                  label="Gains des tâches disponibles"
+                  value={formatFCFA(financeStats.task_available_xof)} small
+                />
+                <StatCard
+                  width={viewportWidth >= 1100 ? "23%" : viewportWidth >= 700 ? "31%" : "47%"}
+                  icon="calendar" color={theme.colors.success}
+                  label="Bénéfices du mois"
+                  value={formatFCFA(financeStats.current_month_profit_xof)} small
+                />
+                <StatCard
+                  width={viewportWidth >= 1100 ? "23%" : viewportWidth >= 700 ? "31%" : "47%"}
+                  icon="trending-up" color={theme.colors.info}
+                  label="Bénéfices cumulés"
+                  value={formatFCFA(financeStats.lifetime_profit_xof)} small
+                />
+              </View>
+
+              <View style={styles.financeNote}>
+                <Text style={styles.financeNoteTitle}>Périmètre des montants disponibles</Text>
+                <Text style={styles.financeNoteText}>
+                  Comptes actifs uniquement. Les anciens soldes non séparables restent disponibles, mais ne sont pas attribués aux commissions de parrainage ou aux tâches.
+                </Text>
+                <Text style={styles.financeNoteText}>
+                  Solde ancien ou non réparti : {formatFCFA(financeStats.unclassified_available_xof)}. Les retraits et conversions le déduisent d’abord, puis répartissent le reste au prorata.
+                </Text>
+                <Text style={styles.financeNoteText}>
+                  Les tâches incluent les portefeuilles YouTube, TikTok, Instagram, Facebook et questionnaires.
+                </Text>
+              </View>
+
+              <View style={styles.financeHistory}>
+                <View style={styles.financeHistoryHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.section}>Historique des bénéfices mensuels</Text>
+                    <Text style={styles.financeHistoryCaption}>
+                      Première activation payée de niveau 1 : 500 XOF, mois calculé selon l’heure de Lomé.
+                    </Text>
+                  </View>
+                </View>
+                {(financeStats.monthly_history || []).length === 0 ? (
+                  <Text style={styles.empty}>Aucune activation payée admissible pour le moment.</Text>
+                ) : (
+                  (financeStats.monthly_history || []).map((row: any) => (
+                    <View key={row.month} style={styles.financeMonthRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.financeMonthTitle}>{formatMonthKey(row.month)}</Text>
+                        <Text style={styles.financeMonthMeta}>
+                          {Number(row.activations || 0).toLocaleString("fr-FR")} activation{Number(row.activations) === 1 ? "" : "s"}
+                        </Text>
+                      </View>
+                      <Text style={styles.financeMonthValue}>{formatFCFA(row.profit_xof)}</Text>
+                    </View>
+                  ))
+                )}
+              </View>
+            </>
+          ) : financeStatsError ? (
+            <View style={styles.financeHistory}>
+              <Text style={styles.empty}>{financeStatsError}</Text>
+            </View>
+          ) : (
+            <View style={styles.financeHistory}>
+              <Text style={styles.empty}>Chargement des statistiques…</Text>
+            </View>
+          )
         )}
 
         {tab === "users" && (
@@ -3390,6 +3480,15 @@ function SubTabs({
 }
 
 
+function formatMonthKey(month: string) {
+  const [year, number] = String(month || "").split("-").map(Number);
+  if (!year || !number) return month;
+  return new Intl.DateTimeFormat("fr-FR", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(Date.UTC(year, number - 1, 1, 12)));
+}
+
 function StatCard({ icon, color, label, value, small, width }: { icon: any; color: string; label: string; value: any; small?: boolean; width: DimensionValue }) {  return (
     <View style={[styles.statCard, { width }]}>
       <View style={[styles.statIcon, { backgroundColor: `${color}22` }]}>
@@ -3497,6 +3596,27 @@ const styles = StyleSheet.create({
   statIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center", marginBottom: 8 },
   statLbl: { color: theme.colors.textSecondary, fontSize: 11 },
   statVal: { color: theme.colors.textPrimary, fontWeight: "800", fontSize: 20, marginTop: 2, letterSpacing: -0.3 },
+  financeNote: {
+    marginTop: 14, padding: 14, borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border,
+    gap: 6,
+  },
+  financeNoteTitle: { color: theme.colors.textPrimary, fontSize: 13, fontWeight: "800" },
+  financeNoteText: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 18 },
+  financeHistory: {
+    marginTop: 14, padding: 14, borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border,
+    ...theme.shadow.card,
+  },
+  financeHistoryHeader: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
+  financeHistoryCaption: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: -6, marginBottom: 6 },
+  financeMonthRow: {
+    flexDirection: "row", alignItems: "center", gap: 12,
+    paddingVertical: 11, borderTopWidth: 1, borderTopColor: theme.colors.border,
+  },
+  financeMonthTitle: { color: theme.colors.textPrimary, fontSize: 13, fontWeight: "700", textTransform: "capitalize" },
+  financeMonthMeta: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 2 },
+  financeMonthValue: { color: theme.colors.success, fontSize: 14, fontWeight: "800" },
 
   searchRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
   searchBox: { flex: 1, backgroundColor: "#fff", borderRadius: 14, borderWidth: 1, borderColor: theme.colors.border, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10 },

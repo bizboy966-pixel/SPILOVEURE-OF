@@ -36,6 +36,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
+from finance_tracking import credit_profit_balance
 
 DEFAULT_SETTINGS = {
     "enabled": True,
@@ -142,9 +143,7 @@ async def _auto_complete_if_due(db, draw: dict) -> dict:
     # Credit winners & log commissions
     for win in enriched:
         if win["prize"] > 0:
-            await db.users.update_one(
-                {"id": win["user_id"]}, {"$inc": {"balance_profit": win["prize"]}}
-            )
+            await credit_profit_balance(db, win["user_id"], win["prize"], "unclassified")
             await db.commissions.insert_one({
                 "id": str(uuid.uuid4()),
                 "user_id": win["user_id"],
@@ -760,9 +759,7 @@ async def admin_announce_draw(
     # Credit and log each winner
     for win in enriched:
         if win["prize"] > 0:
-            await db.users.update_one(
-                {"id": win["user_id"]}, {"$inc": {"balance_profit": win["prize"]}}
-            )
+            await credit_profit_balance(db, win["user_id"], win["prize"], "unclassified")
             await db.commissions.insert_one({
                 "id": str(uuid.uuid4()),
                 "user_id": win["user_id"],
