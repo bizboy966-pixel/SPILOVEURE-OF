@@ -734,6 +734,21 @@ async def pin(cid: str, mid: str, request: Request, user=Depends(chat_user)):
     return clean(await db.spv_messages.find_one({"id": mid}))
 
 
+@api.post("/conversations/{cid}/messages/{mid}/played")
+async def mark_message_played(cid: str, mid: str, request: Request, user=Depends(chat_user)):
+    db = request.app.state.db
+    conv = await member(db, cid, user)
+    msg = await get_message(db, conv, mid)
+    if msg.get("deleted"):
+        raise HTTPException(400, "Message supprimé.")
+    await db.spv_messages.update_one(
+        {"id": mid, "conversation_id": cid},
+        {"$addToSet": {"played_by": user["id"]}},
+    )
+    await notify(db, conv, "message_played", message_id=mid, user_id=user["id"])
+    return {"ok": True}
+
+
 @api.post("/conversations/{cid}/read")
 async def mark_read(cid: str, request: Request, user=Depends(chat_user)):
     db = request.app.state.db

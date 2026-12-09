@@ -1,4 +1,5 @@
 import { api, reportChatUnauthorized } from "@/src/api";
+import { getPersistentMediaUrl, saveMediaBlob } from "./mediaCache";
 import type { Attachment, Conversation, Message, Person, PublicChannel, ScheduledMessage, MessengerCapabilities } from "./types";
 
 export const messengerApi = {
@@ -33,6 +34,8 @@ export const messengerApi = {
     api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/delivered`, {}),
   markConversationRead: (conversationId: string) =>
     api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/read`, {}),
+  markMessagePlayed: (conversationId: string, messageId: string) =>
+    api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/played`, {}),
   file: (id: string, file: File, durationSeconds?: number, viewOnce = false, sticker = false) =>
     uploadChatFile(
       `/messenger/conversations/${encodeURIComponent(id)}/files/upload-url`,
@@ -188,7 +191,9 @@ async function uploadChatFile(
     // Keep previews and older VPS builds working while the new backend is
     // prepared. The updated backend reports false if its R2 credentials are
     // missing, in which case we fail rather than silently storing locally.
-    return api.upload<Attachment>(legacyPath, file, "file", legacyFields);
+    const uploaded = await api.upload<Attachment>(legacyPath, file, "file", legacyFields);
+    if (!metadata.view_once && uploaded?.id) void saveMediaBlob(uploaded.id, file);
+    return uploaded;
   }
   if (!capabilities.r2_direct_uploads) {
     throw new Error("Le stockage R2 du Chat n’est pas encore configuré sur le serveur.");
@@ -218,46 +223,132 @@ async function uploadChatFile(
     await api.delete(`/messenger/uploads/${encodeURIComponent(ticket.id)}`).catch(() => {});
     throw error;
   }
-  return api.post<Attachment>(`/messenger/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
+  const completed = await api.post<Attachment>(`/messenger/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
+  if (!metadata.view_once && completed?.id) void saveMediaBlob(completed.id, file);
+  return completed;
 }
 
-export async function protectedFileUrl(fileId: string, download = false): Promise<string> {
-  if (typeof window === "undefined" || typeof URL === "undefined") throw new Error("Fichier indisponible");
-  const base = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/+$/, "");
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
-  try {
-    const capabilities = await getMessengerCapabilities();
-    if (capabilities.r2_direct_uploads === undefined) {
-      // Older VPS versions stream the file from their protected endpoint and
-      // do not expose the short-lived R2 URL route yet.
-      const legacyResponse = await fetch(
-        `${base}/api/messenger/files/${encodeURIComponent(fileId)}`,
-        { credentials: "include", cache: "no-store", signal: controller?.signal },
-      );
-      if (legacyResponse.status === 401) reportChatUnauthorized();
-      if (!legacyResponse.ok) throw await responseError(legacyResponse, "Impossible d’ouvrir ce fichier");
-      return URL.createObjectURL(await legacyResponse.blob());
-    }
-    const query = download ? "?download=true" : "";
-    const response = await fetch(`${base}/api/messenger/files/${encodeURIComponent(fileId)}/url${query}`, {
-      credentials: "include", cache: "no-store", signal: controller?.signal,
-    });
-    if (response.status === 401) reportChatUnauthorized();
-    if (!response.ok) throw await responseError(response, "Impossible d’obtenir le lien du fichier");
-    const result = await response.json();
-    if (result.direct && typeof result.url === "string") return result.url;
-    const fileUrl = new URL(result.url, base || window.location.origin).toString();
-    const fileResponse = await fetch(fileUrl, {
-      credentials: "include", cache: "no-store", signal: controller?.signal,
-    });
-    if (fileResponse.status === 401) reportChatUnauthorized();
-    if (!fileResponse.ok) throw await responseError(fileResponse, "Impossible de télécharger le fichier");
-    return URL.createObjectURL(await fileResponse.blob());
-  } catch (error: any) {
-    if (controller?.signal.aborted) throw new Error("Le chargement du fichier a expiré. Réessayez.");
-    throw error;
-  } finally {
-    if (timeout) clearTimeout(timeout);
+async function readBlobWithProgress(
+  response: Response,
+  onProgress?: (percent: number) => void,
+): Promise<Blob> {
+  const total = Number(response.headers.get("content-length") || 0);
+  if (!response.body || typeof response.body.getReader !== "function") {
+    onProgress?.(50);
+    const blob = await response.blob();
+    onProgress?.(100);
+    return blob;
   }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loaded += value.byteLength;
+      if (total > 0) {
+        onProgress?.(Math.min(99, Math.max(1, Math.round((loaded / total) * 100))));
+      } else {
+        onProgress?.(Math.min(95, Math.max(10, Math.round((1 - Math.exp(-loaded / 120_000)) * 95))));
+      }
+    }
+  }
+  onProgress?.(100);
+  const contentType = response.headers.get("content-type") || "application/octet-stream";
+  return new Blob(chunks as BlobPart[], { type: contentType });
+}
+
+export type ProtectedFileOptions = {
+  download?: boolean;
+  cache?: boolean;
+  onProgress?: (percent: number) => void;
+};
+
+const inflightDownloads = new Map<string, Promise<string>>();
+
+export async function protectedFileUrl(
+  fileId: string,
+  downloadOrOptions: boolean | ProtectedFileOptions = false,
+): Promise<string> {
+  if (typeof window === "undefined" || typeof URL === "undefined") throw new Error("Fichier indisponible");
+  const options: ProtectedFileOptions = typeof downloadOrOptions === "boolean"
+    ? { download: downloadOrOptions, cache: true }
+    : { download: false, cache: true, ...downloadOrOptions };
+  const allowCache = options.cache !== false && !options.download;
+
+  if (allowCache) {
+    const cached = await getPersistentMediaUrl(fileId);
+    if (cached) {
+      options.onProgress?.(100);
+      return cached;
+    }
+    const existing = inflightDownloads.get(fileId);
+    if (existing && !options.onProgress) return existing;
+  }
+
+  const run = async (): Promise<string> => {
+    const base = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/+$/, "");
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+    try {
+      options.onProgress?.(5);
+      const capabilities = await getMessengerCapabilities();
+      if (capabilities.r2_direct_uploads === undefined) {
+        const legacyResponse = await fetch(
+          `${base}/api/messenger/files/${encodeURIComponent(fileId)}`,
+          { credentials: "include", cache: "no-store", signal: controller?.signal },
+        );
+        if (legacyResponse.status === 401) reportChatUnauthorized();
+        if (!legacyResponse.ok) throw await responseError(legacyResponse, "Impossible d’ouvrir ce fichier");
+        const blob = await readBlobWithProgress(legacyResponse, options.onProgress);
+        return allowCache ? saveMediaBlob(fileId, blob) : URL.createObjectURL(blob);
+      }
+      const query = options.download ? "?download=true" : "";
+      const response = await fetch(`${base}/api/messenger/files/${encodeURIComponent(fileId)}/url${query}`, {
+        credentials: "include", cache: "no-store", signal: controller?.signal,
+      });
+      if (response.status === 401) reportChatUnauthorized();
+      if (!response.ok) throw await responseError(response, "Impossible d’obtenir le lien du fichier");
+      const result = await response.json();
+      if (result.direct && typeof result.url === "string") {
+        if (!allowCache) {
+          options.onProgress?.(100);
+          return result.url;
+        }
+        try {
+          const directResponse = await fetch(result.url, { mode: "cors", credentials: "omit", signal: controller?.signal });
+          if (directResponse.ok) {
+            const blob = await readBlobWithProgress(directResponse, options.onProgress);
+            return saveMediaBlob(fileId, blob);
+          }
+        } catch {
+          // If CORS blocks direct blob caching, fall back to the signed URL.
+        }
+        options.onProgress?.(100);
+        return result.url;
+      }
+      const fileUrl = new URL(result.url, base || window.location.origin).toString();
+      const fileResponse = await fetch(fileUrl, {
+        credentials: "include", cache: "no-store", signal: controller?.signal,
+      });
+      if (fileResponse.status === 401) reportChatUnauthorized();
+      if (!fileResponse.ok) throw await responseError(fileResponse, "Impossible de télécharger le fichier");
+      const blob = await readBlobWithProgress(fileResponse, options.onProgress);
+      return allowCache ? saveMediaBlob(fileId, blob) : URL.createObjectURL(blob);
+    } catch (error: any) {
+      if (controller?.signal.aborted) throw new Error("Le chargement du fichier a expiré. Réessayez.");
+      throw error;
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  };
+
+  if (allowCache && !inflightDownloads.has(fileId)) {
+    const promise = run().finally(() => inflightDownloads.delete(fileId));
+    inflightDownloads.set(fileId, promise);
+    return promise;
+  }
+  return run();
 }

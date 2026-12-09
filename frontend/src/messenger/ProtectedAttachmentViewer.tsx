@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { Image, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { protectedFileUrl } from "./api";
+import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
 import type { Attachment } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 
@@ -17,17 +18,25 @@ export async function openProtectedAttachment(
   loadedUrl?: string,
 ) {
   const isDisplayMedia = file.mime.startsWith("image/") || file.mime.startsWith("audio/") || file.mime.startsWith("video/");
-  const url = file.view_once && loadedUrl
-    ? loadedUrl
-    : await protectedFileUrl(file.id, !isDisplayMedia);
+  const instantUrl = isDisplayMedia
+    ? (loadedUrl || (!file.view_once ? getMemoryCachedMediaUrl(file.id) || undefined : undefined))
+    : (!file.view_once ? getMemoryCachedMediaUrl(file.id) || undefined : undefined);
+  const url = instantUrl || await protectedFileUrl(file.id, { download: !isDisplayMedia, cache: !file.view_once });
   if (isDisplayMedia) {
-    onPreview({ url, mime: file.mime, name: file.name, releaseUrl: url.startsWith("blob:") });
+    onPreview({
+      url,
+      mime: file.mime,
+      name: file.name,
+      releaseUrl: url.startsWith("blob:") && !isCachedMediaUrl(url),
+    });
     return;
   }
   if (typeof document === "undefined") return;
   const anchor = document.createElement("a");
   anchor.href = url; anchor.download = file.name; anchor.target = "_blank"; anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  if (!isCachedMediaUrl(url) && url.startsWith("blob:")) {
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 }
 
 export function ProtectedAttachmentViewer({

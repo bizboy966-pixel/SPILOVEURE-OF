@@ -1,4 +1,5 @@
 import { storage } from "@/src/utils/storage";
+import { clearPersistentMediaCache } from "./mediaCache";
 import type { Conversation, Message, OfflineAttachmentPreview } from "./types";
 
 const CACHE_VERSION = "v1";
@@ -258,6 +259,7 @@ export async function clearChatOfflineCache(userId: string): Promise<void> {
   for (const key of [...memoryMessages.keys()]) {
     if (key.startsWith(`${userId}::`)) memoryMessages.delete(key);
   }
+  void clearPersistentMediaCache();
   await storage.setItem(revokedKey(userId), "true");
   const conversations = await readJson<string[]>(indexKey(userId), []);
   await Promise.all([

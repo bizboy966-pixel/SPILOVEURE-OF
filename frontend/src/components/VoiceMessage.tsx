@@ -27,20 +27,30 @@ type Props = {
   testID?: string;
   durationSeconds?: number;
   loading?: boolean;
+  downloadProgress?: number;
   viewOnce?: boolean;
+  played?: boolean;
+  onPlayed?: () => void;
 };
 
-export default function VoiceMessage({ src, testID, durationSeconds, loading = false, viewOnce = false }: Props) {
+export default function VoiceMessage({ src, testID, durationSeconds, loading = false, downloadProgress = 0, viewOnce = false, played = false, onPlayed }: Props) {
   const { t } = useI18n();
   const [playing, setPlaying] = useState(false);
+  const [listened, setListened] = useState(Boolean(played));
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(durationSeconds || 0);
   const [loaded, setLoaded] = useState(false);
   const [consumed, setConsumed] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 36 }, () => 7));
+  const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 34 }, () => 5));
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<View | null>(null);
+  const onPlayedRef = useRef(onPlayed);
+  onPlayedRef.current = onPlayed;
+
+  useEffect(() => {
+    if (played) setListened(true);
+  }, [played]);
 
   useEffect(() => {
     const recordedDuration = Number.isFinite(durationSeconds) && (durationSeconds || 0) > 0
@@ -106,7 +116,12 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
         a.load();
       } else setCurrent(0);
     };
-    const onPlay = () => { setPlaying(true); setErr(null); };
+    const onPlay = () => {
+      setPlaying(true);
+      setErr(null);
+      setListened(true);
+      onPlayedRef.current?.();
+    };
     const onPause = () => setPlaying(false);
     const onError = () => {
       // MediaError codes : 1 aborted, 2 network, 3 decode, 4 src unsupported
@@ -176,12 +191,14 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
   };
 
   const pct = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
-  const btnBg = "#75bd70";
+  const btnBg = listened ? "#2f80ed" : "#75bd70";
   const iconColor = "#fff";
   const trackBg = "transparent";
-  const fillBg = "#75bd70";
-  const textCol = "#66865e";
+  const fillBg = listened ? "#2f80ed" : "#75bd70";
+  const waveIdleBg = listened ? "#8dbaf6" : "#a8c89e";
+  const textCol = listened ? "#2f80ed" : "#66865e";
   const errCol = theme.colors.danger;
+  const scaledBarHeight = (value: number) => Math.max(4, Math.min(15, Math.round(value * 0.65)));
 
   if (viewOnce && consumed) {
     return <View style={styles.consumed} testID={testID ? `${testID}-consumed` : undefined}>
@@ -194,19 +211,21 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
   if (!src && loading) {
     return <View style={styles.wrap} testID={testID}>
       <Pressable disabled style={[styles.playBtn, { backgroundColor: btnBg, opacity: 0.75 }]} accessibilityLabel="Chargement du message vocal">
-        <Ionicons name="play" size={16} color={iconColor} />
+        <Ionicons name="play" size={14} color={iconColor} />
       </Pressable>
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={[styles.track, { backgroundColor: trackBg }]}>
           <View style={styles.waveform} pointerEvents="none">
-            {waveform.map((height, index) => <View key={index} style={[styles.waveBar, { height, backgroundColor: "#a8c89e" }]} />)}
+            {waveform.map((height, index) => <View key={index} style={[styles.waveBar, { height: scaledBarHeight(height), backgroundColor: waveIdleBg }]} />)}
           </View>
         </View>
         <View style={styles.loadingRow}>
-          <Text style={{ color: textCol, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
             {durationSeconds ? formatVoiceDuration(durationSeconds) : "…"}
           </Text>
-          <Text style={styles.loadingText}>Chargement du vocal</Text>
+          <Text style={styles.loadingText}>
+            {downloadProgress > 0 ? `Téléchargement ${downloadProgress}%` : "Téléchargement…"}
+          </Text>
           <ActivityIndicator size="small" color={btnBg} />
         </View>
       </View>
@@ -214,7 +233,7 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
   }
 
   return (
-    <View style={styles.wrap} testID={testID}>
+    <View style={styles.wrap} testID={testID} accessibilityState={{ checked: listened }}>
       <Pressable
         onPress={toggle}
         style={[styles.playBtn, { backgroundColor: btnBg }]}
@@ -222,9 +241,9 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
         accessibilityRole="button"
         accessibilityLabel={playing ? "Mettre le message vocal en pause" : "Lire le message vocal"}
       >
-        <Ionicons name={playing ? "pause" : "play"} size={16} color={iconColor} />
+        <Ionicons name={playing ? "pause" : "play"} size={14} color={iconColor} />
       </Pressable>
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Pressable
           ref={trackRef}
           onPress={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
@@ -242,14 +261,21 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
                 key={index}
                 style={[
                   styles.waveBar,
-                  { height, backgroundColor: index / waveform.length <= pct / 100 ? fillBg : "#a8c89e" },
+                  {
+                    height: scaledBarHeight(height),
+                    backgroundColor: (playing || current > 0)
+                      ? (index / waveform.length <= pct / 100 ? fillBg : waveIdleBg)
+                      : listened
+                        ? fillBg
+                        : waveIdleBg,
+                  },
                 ]}
               />
             ))}
           </View>
         </Pressable>
         <View style={{ flexDirection: "row" }}>
-          <Text style={{ color: textCol, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
             {formatVoiceDuration(playing || current > 0 ? current : duration)}
           </Text>
         </View>
@@ -268,24 +294,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingVertical: 4,
+    paddingVertical: 1,
     width: "100%",
     minWidth: 0,
   },
   playBtn: {
-    width: 44, height: 44, borderRadius: 22, flexShrink: 0,
+    width: 34, height: 34, borderRadius: 17, flexShrink: 0,
     alignItems: "center", justifyContent: "center",
   },
   track: {
-    height: 25, borderRadius: 5,
-    overflow: "hidden", justifyContent: "center", paddingHorizontal: 3,
+    height: 18, borderRadius: 4,
+    overflow: "hidden", justifyContent: "center", paddingHorizontal: 2,
     minWidth: 0,
     ...(Platform.OS === "web" ? { cursor: "pointer" as any } : {}),
   },
   waveform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", height: "100%", gap: 2 },
-  loadingRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  consumed: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, paddingHorizontal: 10 },
-  consumedText: { color: "#66865e", fontSize: 13, fontWeight: "700", flex: 1 },
+  loadingRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  consumed: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 34, paddingHorizontal: 10 },
+  consumedText: { color: "#66865e", fontSize: 12, fontWeight: "700", flex: 1 },
   loadingText: { color: "#66865e", fontSize: 11, flex: 1 },
   waveBar: {
     width: 2,

@@ -169,6 +169,46 @@ test("Pending messages show a spinning clock icon without En attente de connexio
   assert.doesNotMatch(thread, /En attente de connexion/);
 });
 
+test("Voice messages are compact and switch from green to blue once played", () => {
+  const voice = fs.readFileSync(path.join(frontendRoot, "src/components/VoiceMessage.tsx"), "utf8");
+  assert.match(voice, /width:\s*34,\s*height:\s*34/);
+  assert.match(voice, /height:\s*18/);
+  assert.match(voice, /listened \? "#2f80ed" : "#75bd70"/);
+  assert.match(voice, /setListened\(true\)/);
+});
+
+test("Conversation header pills share equal height and format last_seen in French", () => {
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+  assert.match(thread, /backButton:\s*\{[^}]*height:\s*44/);
+  assert.match(thread, /identityPill:\s*\{[^}]*height:\s*44/);
+  assert.match(thread, /headerActionPill:\s*\{[^}]*height:\s*44/);
+  const presence = loadTs("src/messenger/presenceFormat.ts");
+  const now = new Date(2026, 11, 9, 10, 0, 0);
+  const todayAt730 = new Date(2026, 11, 9, 7, 30, 0).toISOString();
+  const yesterdayAt1845 = new Date(2026, 11, 8, 18, 45, 0).toISOString();
+  assert.match(presence.formatLastSeen(todayAt730, now), /^En ligne aujourd’hui à 07:30$/);
+  assert.match(presence.formatLastSeen(yesterdayAt1845, now), /^En ligne hier à 18:45$/);
+});
+
+test("Media and voice notes cache persistently with download progress and clean bubble corners", () => {
+  const mediaCache = fs.readFileSync(path.join(frontendRoot, "src/messenger/mediaCache.ts"), "utf8");
+  const apiSource = fs.readFileSync(path.join(frontendRoot, "src/messenger/api.ts"), "utf8");
+  const mediaComp = fs.readFileSync(path.join(frontendRoot, "src/messenger/ProtectedMessageMedia.tsx"), "utf8");
+  const viewer = fs.readFileSync(path.join(frontendRoot, "src/messenger/ProtectedAttachmentViewer.tsx"), "utf8");
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+
+  assert.match(mediaCache, /const DB_NAME = "spv_messenger_media_v1"/);
+  assert.match(mediaCache, /export async function saveMediaBlob/);
+  assert.match(mediaCache, /export async function getPersistentMediaUrl/);
+  assert.match(apiSource, /readBlobWithProgress/);
+  assert.match(apiSource, /saveMediaBlob\(uploaded\.id, file\)/);
+  assert.match(apiSource, /saveMediaBlob\(completed\.id, file\)/);
+  assert.match(mediaComp, /getMemoryCachedMediaUrl\(file\.id\)/);
+  assert.match(mediaComp, /messenger-media-progress-/);
+  assert.match(viewer, /loadedUrl \|\| \(!file\.view_once \? getMemoryCachedMediaUrl\(file\.id\)/);
+  assert.doesNotMatch(thread, /bubbleTail/);
+});
+
 test("Marketplace locks mobile web viewport and applies CSS scroll-snap per listing", () => {
   const marketplace = fs.readFileSync(path.join(frontendRoot, "app/(app)/marketplace.tsx"), "utf8");
   assert.match(marketplace, /window\.visualViewport/);

@@ -6,12 +6,15 @@ import Svg, { Path } from "react-native-svg";
 import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
+import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
 import type { Attachment, ContactState, Conversation, Message, Person, ReadReceipts } from "./types";
 import {
   cacheableMessage, getCachedMessages, getMemoryCachedMessages, getQueuedMessages, removeQueuedMessage,
   saveCachedMessages, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
 } from "./offlineCache";
 import { getMessagePreview } from "./messagePreview";
+import { formatLastSeen } from "./presenceFormat";
+import { storage } from "@/src/utils/storage";
 import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
 import MediaComposer from "./MediaComposer";
@@ -116,28 +119,43 @@ function mergeMessages(existing: Message[], incoming: Message[]) {
   return [...byKey.values()].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
 
-function ProtectedVoicePlayer({ file, own, autoLoad = true }: { file: Attachment; own: boolean; autoLoad?: boolean }) {
-  const [src, setSrc] = useState("");
+function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPlayed }: { file: Attachment; own: boolean; autoLoad?: boolean; played?: boolean; onPlayed?: () => void }) {
+  const viewOnce = Boolean(file.view_once && !own);
+  const [src, setSrc] = useState(() => (!viewOnce ? getMemoryCachedMediaUrl(file.id) || "" : ""));
+  const [progress, setProgress] = useState(() => (!viewOnce && getMemoryCachedMediaUrl(file.id) ? 100 : 0));
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const viewOnce = Boolean(file.view_once && !own);
   const [viewOnceOpened, setViewOnceOpened] = useState(Boolean(file.view_once_opened));
-  const [requested, setRequested] = useState(autoLoad && !viewOnce);
+  const [requested, setRequested] = useState(() => (autoLoad && !viewOnce) || Boolean(!viewOnce && getMemoryCachedMediaUrl(file.id)));
+  useEffect(() => {
+    const cached = !viewOnce ? getMemoryCachedMediaUrl(file.id) : null;
+    if (cached) {
+      setSrc(cached);
+      setProgress(100);
+      setRequested(true);
+      setError("");
+    }
+  }, [file.id, viewOnce]);
   useEffect(() => {
     if (viewOnce) setViewOnceOpened(Boolean(file.view_once_opened));
     if (autoLoad && !viewOnce) setRequested(true);
   }, [autoLoad, file.view_once_opened, viewOnce]);
   useEffect(() => {
-    if (!requested) return;
+    if (!requested || src) return;
     let active = true;
     let url = "";
-    protectedFileUrl(file.id).then(value => {
+    protectedFileUrl(file.id, {
+      cache: !viewOnce,
+      onProgress: value => { if (active) setProgress(value); },
+    }).then(value => {
       url = value;
       if (active) {
         setSrc(value);
+        setProgress(100);
         if (viewOnce) setViewOnceOpened(true);
+      } else if (!isCachedMediaUrl(value) && value.startsWith("blob:")) {
+        URL.revokeObjectURL(value);
       }
-      else URL.revokeObjectURL(value);
     }).catch((loadError: any) => {
       if (!active) return;
       if (viewOnce && loadError?.status === 410) setViewOnceOpened(true);
@@ -145,9 +163,9 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true }: { file: Attachment
     });
     return () => {
       active = false;
-      if (url) URL.revokeObjectURL(url);
+      if (url && !isCachedMediaUrl(url) && url.startsWith("blob:")) URL.revokeObjectURL(url);
     };
-  }, [file.id, requested, attempt, viewOnce]);
+  }, [file.id, requested, attempt, viewOnce, src]);
   if (viewOnce && viewOnceOpened && !src) return <View style={styles.onceOpened}>
     <Ionicons name="checkmark-circle-outline" size={19} color="#6d9271" />
     <Text style={styles.onceOpenedText}>Vocal déjà écouté</Text>
@@ -177,9 +195,12 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true }: { file: Attachment
     src={src}
     durationSeconds={file.duration_seconds}
     loading={!src}
+    downloadProgress={progress}
     tint={own ? "own" : "other"}
     testID={`messenger-voice-${file.id}`}
     viewOnce={viewOnce}
+    played={played}
+    onPlayed={onPlayed}
   />;
 }
 
@@ -223,6 +244,31 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.id, userId]);
   const [messages, setMessages] = useState<Message[]>(initialCachedMessages);
+  const [playedVoices, setPlayedVoices] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    void storage.getItem<string>(`spv_messenger_played_voices_v1:${userId}`, "").then(raw => {
+      if (!active || !raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setPlayedVoices(new Set(parsed.filter((v): v is string => typeof v === "string")));
+      } catch { /* ignore */ }
+    });
+    return () => { active = false; };
+  }, [userId]);
+  const markVoicePlayed = (fileId: string, message: Message, own: boolean) => {
+    setPlayedVoices(previous => {
+      if (previous.has(fileId)) return previous;
+      const next = new Set(previous);
+      next.add(fileId);
+      if (userId) void storage.setItem(`spv_messenger_played_voices_v1:${userId}`, JSON.stringify([...next].slice(-400)));
+      return next;
+    });
+    if (!own && !message.id.startsWith("pending:")) {
+      void messengerApi.markMessagePlayed(conversation.id, message.id).catch(() => undefined);
+    }
+  };
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [jumpingToPinned, setJumpingToPinned] = useState(false);
   const [visualSettings, setVisualSettings] = useState<ChatVisualSettings>({});
@@ -1420,9 +1466,15 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const ownBubbleColor = messageColors[visualSettings.message_color || "green"];
   const mediaMaxWidth = Math.max(1, Math.min(240, Math.floor(windowWidth * 0.64)));
   const textScale = Math.min(1.4, Math.max(0.9, Number(visualSettings.font_scale) || 1));
-  const presence = conversation.is_saved ? "Votre espace privé" : otherPerson?.online ? "En ligne" : otherPerson?.last_seen
-    ? `Vu ${new Date(otherPerson.last_seen).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
-    : conversation.kind === "private" ? "Membre SPILOVEURE" : `${conversation.member_profiles.length} membres`;
+  const presence = conversation.is_saved
+    ? "Votre espace privé"
+    : otherPerson?.online
+      ? "En ligne"
+      : otherPerson?.last_seen
+        ? formatLastSeen(otherPerson.last_seen)
+        : conversation.kind === "private"
+          ? "Membre SPILOVEURE"
+          : `${conversation.member_profiles.length} membres`;
   const pinnedMessage = pinnedMessages[0];
   const pinnedMessagePreview = getMessagePreview(pinnedMessage).label || "Message épinglé";
 
@@ -1546,13 +1598,19 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                     ? "Pièce jointe prête à être envoyée avec la connexion."
                     : "Pièce jointe indisponible hors connexion."}
                 </Text>}
-                {message.attachments?.filter(file => file.mime.startsWith("audio/")).map(file =>
-                  <View key={file.id} style={[styles.voiceCard, own && styles.ownAttachment]}>
+                {message.attachments?.filter(file => file.mime.startsWith("audio/")).map(file => {
+                  const peers = conversation.members.filter(memberId => memberId !== userId);
+                  const voicePlayed = playedVoices.has(file.id)
+                    || (own
+                      ? peers.some(peerId => message.played_by?.includes(peerId))
+                      : Boolean(message.played_by?.includes(userId)));
+                  return <View key={file.id} style={[styles.voiceCard, own && styles.ownAttachment]}>
                     {file.local_url
-                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" testID={`messenger-pending-voice-${message.client_id}`} />
-                      : <ProtectedVoicePlayer file={file} own={own} autoLoad={visualSettings.auto_load_media !== false} />}
+                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} testID={`messenger-pending-voice-${message.client_id}`} />
+                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} autoLoad={visualSettings.auto_load_media !== false} />}
                     {file.uploading && <Text style={styles.uploadingText}>Envoi du vocal…</Text>}
-                  </View>)}
+                  </View>;
+                })}
                 {message.attachments?.filter(file => !file.mime.startsWith("audio/") && !file.mime.startsWith("image/") && !file.mime.startsWith("video/")).map(file =>
                   <TouchableOpacity key={file.id} onPress={event => { event.stopPropagation?.(); openAttachment(file); }} style={[styles.fileChip, own && styles.ownAttachment]}>
                     <Ionicons name="document-outline" size={17} color={blue} />
@@ -1594,11 +1652,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 onPress={() => void action(message, "reaction", { emoji })}
                 testID={`messenger-message-reaction-${message.id}-${emoji}`}
               />)}
-              {!stickerOnlyMessage && <View pointerEvents="none" style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}>
-                <Svg width={11} height={14} viewBox="0 0 11 14">
-                 <Path d={own ? "M0 0 C0 8 3 12 11 14 L0 14 Z" : "M11 0 C11 8 8 12 0 14 L11 14 Z"} fill={own ? ownBubbleColor : "#fff"} />
-                </Svg>
-              </View>}
             </View>;
           const handleMessageLayout = (event: any) => {
             messageLayoutY.current.set(message.id, event.nativeEvent.layout.y);
@@ -1876,19 +1929,19 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
 
 const styles = StyleSheet.create({
   thread: { flex: 1, backgroundColor: "#c8ebe3", minHeight: 0, position: "relative" },
-  threadHead: { minHeight: 70, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,.91)", paddingHorizontal: 12, gap: 9, borderBottomWidth: 1, borderColor: "rgba(16,32,66,.1)" },
+  threadHead: { minHeight: 54, paddingVertical: 5, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,.91)", paddingHorizontal: 10, gap: 8, borderBottomWidth: 1, borderColor: "rgba(16,32,66,.1)" },
   threadHeadDark: { backgroundColor: "#111827" },
-  backButton: { width: 42, height: 42, borderRadius: 13, backgroundColor: "#fffefa", alignItems: "center", justifyContent: "center", flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
-  identityPill: { flex: 1, minWidth: 0, height: 52, flexDirection: "row", alignItems: "center", gap: 9, borderRadius: 15, backgroundColor: "#fffefa", paddingHorizontal: 7, paddingVertical: 4, borderWidth: 1, borderColor: "#e2e8f0" },
+  backButton: { width: 44, height: 44, borderRadius: 13, backgroundColor: "#fffefa", alignItems: "center", justifyContent: "center", flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
+  identityPill: { flex: 1, minWidth: 0, height: 44, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 13, backgroundColor: "#fffefa", paddingHorizontal: 7, paddingVertical: 3, borderWidth: 1, borderColor: "#e2e8f0" },
   headerPillDark: { backgroundColor: "#202b3a", borderColor: "#37465a", borderWidth: 1 },
-  identityText: { flex: 1, minWidth: 0, paddingVertical: 3 },
-  avatar: { width: 44, height: 44, borderRadius: 24, backgroundColor: "#e4edff", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 },
+  identityText: { flex: 1, minWidth: 0, justifyContent: "center" },
+  avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#e4edff", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 },
   savedAvatar: { backgroundColor: "#2999ef" },
-  avatarStoryRing: { width: 49, height: 49, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
-  avatarPhoto: { width: 44, height: 44, borderRadius: 24 }, avatarPhotoStory: { width: 39, height: 39, borderRadius: 20 }, avatarText: { color: blue, fontWeight: "900", fontSize: 18 },
-  name: { fontSize: 16, color: ink, fontWeight: "800" }, nameDark: { color: "#f3f6fb" }, presence: { fontSize: 12, color: muted, marginTop: 2 }, presenceDark: { color: "#aab5c4" }, typing: { color: blue, fontWeight: "700" },
-  headerActionPill: { height: 44, flexDirection: "row", alignItems: "center", borderRadius: 14, backgroundColor: "#fffefa", paddingHorizontal: 3, flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
-  headerAction: { width: 39, height: 40, alignItems: "center", justifyContent: "center" },
+  avatarStoryRing: { width: 38, height: 38, borderRadius: 19, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
+  avatarPhoto: { width: 34, height: 34, borderRadius: 17 }, avatarPhotoStory: { width: 30, height: 30, borderRadius: 15 }, avatarText: { color: blue, fontWeight: "900", fontSize: 15 },
+  name: { fontSize: 14, color: ink, fontWeight: "800", lineHeight: 17 }, nameDark: { color: "#f3f6fb" }, presence: { fontSize: 11, color: muted, marginTop: 1, lineHeight: 14 }, presenceDark: { color: "#aab5c4" }, typing: { color: blue, fontWeight: "700" },
+  headerActionPill: { height: 44, flexDirection: "row", alignItems: "center", borderRadius: 13, backgroundColor: "#fffefa", paddingHorizontal: 3, flexShrink: 0, borderWidth: 1, borderColor: "#e2e8f0" },
+  headerAction: { width: 38, height: 40, alignItems: "center", justifyContent: "center" },
   headerMenuOverlay: { flex: 1, backgroundColor: "rgba(16,32,66,.14)" },
   headerMenuDismiss: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   headerMenu: { position: "absolute", top: 64, right: 12, minWidth: 236, borderRadius: 15, backgroundColor: "#fffefa", paddingHorizontal: 12, paddingVertical: 5, borderWidth: 1, borderColor: "#e2e8f0", shadowColor: "#102042", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .14, shadowRadius: 16, elevation: 10 },
@@ -1908,8 +1961,7 @@ const styles = StyleSheet.create({
   historyError: { alignSelf: "center", backgroundColor: "#fff3f1", paddingVertical: 9, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: "#f1d7d5" }, historyErrorText: { color: "#b63d45", fontSize: 12, fontWeight: "700" },
   empty: { flex: 1, minHeight: 240, justifyContent: "center", alignItems: "center" }, emptyTitle: { fontSize: 17, color: ink, fontWeight: "800" }, emptyText: { marginTop: 7, color: muted, fontSize: 13 },
   bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" }, bubble: { maxWidth: "88%", minWidth: 0, flexShrink: 1, position: "relative", borderRadius: 17, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)" }, stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0 },
-  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7", borderBottomRightRadius: 6 }, otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed", borderBottomLeftRadius: 6 },
-  bubbleTail: { position: "absolute", bottom: -1, width: 11, height: 14 }, ownBubbleTail: { right: -8 }, otherBubbleTail: { left: -8 },
+  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7", borderBottomRightRadius: 4 }, otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed", borderBottomLeftRadius: 4 },
   sender: { fontSize: 11, color: blue, fontWeight: "800", marginBottom: 4, maxWidth: "100%", flexShrink: 1 }, messageText: ({ color: "#172016", fontSize: 15, lineHeight: 22, maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere", wordBreak: "break-word" } as any), linkText: { color: blue, textDecorationLine: "underline" }, deleted: { color: muted, fontStyle: "italic" }, forwarded: { fontSize: 10, color: muted, marginBottom: 4 },
   replyQuote: { borderLeftWidth: 3, borderColor: blue, paddingLeft: 8, paddingVertical: 4, marginBottom: 6, backgroundColor: "rgba(23,105,232,.055)", borderTopRightRadius: 7, borderBottomRightRadius: 7, maxWidth: "100%", minWidth: 0 },
   statusReplyCard: { maxWidth: "100%", minWidth: 0, marginBottom: 6, padding: 7, borderLeftWidth: 3, borderLeftColor: blue, borderRadius: 8, backgroundColor: "rgba(23,105,232,.06)" },

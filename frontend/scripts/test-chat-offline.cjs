@@ -31,6 +31,7 @@ vm.runInNewContext(compiled, {
   module: helperModule,
   require(name) {
     if (name === "@/src/utils/storage") return { storage };
+    if (name === "./mediaCache") return { clearPersistentMediaCache: async () => {} };
     throw new Error(`Unexpected import: ${name}`);
   },
   Date,
