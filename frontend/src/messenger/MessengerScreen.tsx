@@ -944,7 +944,7 @@ const styles = StyleSheet.create({
   headerIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "rgba(255,255,255,.1)" },
   headerDeleteIcon: { backgroundColor: "rgba(239,68,68,.24)" },
   selectionCount: { flex: 1, color: "#fff", fontSize: 16, fontWeight: "800", marginLeft: 4 },
-  filters: { flexGrow: 0, flexShrink: 0, minHeight: 42, paddingVertical: 5, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderColor: chatVisual.border },
+  filters: { flexGrow: 0, flexShrink: 0, minHeight: 42, marginHorizontal: 10, marginTop: 7, marginBottom: 5, paddingVertical: 5, paddingHorizontal: 6, flexDirection: "row", alignItems: "center", borderRadius: 16, backgroundColor: chatVisual.paper, borderWidth: 1, borderColor: "rgba(16,32,66,.1)", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 4 },
   searchModalPage: { flex: 1, backgroundColor: chatVisual.canvas },
   searchModalHeader: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderColor: chatVisual.border },
   searchClose: { width: 38, height: 42, alignItems: "center", justifyContent: "center" },

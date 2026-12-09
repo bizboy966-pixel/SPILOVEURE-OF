@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -110,6 +110,21 @@ const isEmojiOnlyMessage = (value: string) => {
 };
 const messageColors = { blue: "#dbeafe", green: chatVisual.sentBubble, gold: "#fff1cc" };
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
+const MemoEmojiKeyboard = React.memo(EmojiKeyboard);
+const emojiThemeLight = {
+  container: "#ffffff",
+  header: "#ffffff",
+  category: { icon: "#64748b", iconActive: blue, container: "#f3f6fb", containerActive: "#e3efff" },
+  search: { background: "#f2f5f9", text: ink, placeholder: muted, icon: muted },
+  emoji: { selected: "#e3efff" },
+};
+const emojiThemeDark = {
+  container: "#101619",
+  header: "#101619",
+  category: { icon: "#aab5c4", iconActive: blue, container: "#1e272b", containerActive: "#26394a" },
+  search: { background: "#1e272b", text: "#f1f3f4", placeholder: muted, icon: muted },
+  emoji: { selected: "#26394a" },
+};
 const emojiStorage = createMemoryAdapter();
 const emojiTranslation: Record<CategoryTypes, string> = {
   smileys_emotion: "Visages",
@@ -324,7 +339,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [pendingMedia, setPendingMedia] = useState<File[] | null>(null);
   const [text, setText] = useState(conversation.draft || "");
   const [composerInputHeight, setComposerInputHeight] = useState(42);
-  const [composerSelection, setComposerSelection] = useState({ start: (conversation.draft || "").length, end: (conversation.draft || "").length });
+  const composerSelectionRef = useRef({ start: (conversation.draft || "").length, end: (conversation.draft || "").length });
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
@@ -832,7 +847,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   };
   const updateComposer = (value: string) => {
     changeDraft(value);
-    setEmojiPickerOpen(false);
     if (value.trim() && Date.now() - lastTypingAt.current > 1800) {
       lastTypingAt.current = Date.now();
       api.post(`/messenger/conversations/${encodeURIComponent(conversation.id)}/typing`).catch(() => {});
@@ -869,29 +883,33 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       if (secondFrame) cancelAnimationFrame(secondFrame);
     };
   }, [loading, messages.length, conversation.id, focusMessageId]);
-  const insertEmoji = (emoji: string) => {
+  const insertEmoji = useCallback((emoji: string) => {
     const current = draftValue.current;
-    const start = Math.max(0, Math.min(composerSelection.start, current.length));
-    const end = Math.max(start, Math.min(composerSelection.end, current.length));
+    const sel = composerSelectionRef.current;
+    const start = Math.max(0, Math.min(sel.start, current.length));
+    const end = Math.max(start, Math.min(sel.end, current.length));
     const next = `${current.slice(0, start)}${emoji}${current.slice(end)}`;
     const cursor = start + emoji.length;
-    setComposerSelection({ start: cursor, end: cursor });
+    composerSelectionRef.current = { start: cursor, end: cursor };
     updateComposer(next);
-    setPickerTab("emoji");
-    setEmojiPickerOpen(true);
-  };
-  const deleteBackwardInComposer = () => {
+  }, []);
+  const handleEmojiPick = useCallback((item: { emoji: string }) => {
+    insertEmoji(item.emoji);
+  }, [insertEmoji]);
+  const deleteBackwardInComposer = useCallback(() => {
     const current = draftValue.current;
     if (!current.length) return;
-    const start = Math.max(0, Math.min(composerSelection.start, current.length));
-    const end = Math.max(start, Math.min(composerSelection.end, current.length));
+    const sel = composerSelectionRef.current;
+    const start = Math.max(0, Math.min(sel.start, current.length));
+    const end = Math.max(start, Math.min(sel.end, current.length));
     if (end > start) {
       const next = `${current.slice(0, start)}${current.slice(end)}`;
-      setComposerSelection({ start, end: start });
+      composerSelectionRef.current = { start, end: start };
       updateComposer(next);
       return;
     }
-    const before = current.slice(0, start);
+    const targetPos = start > 0 ? start : current.length;
+    const before = current.slice(0, targetPos);
     if (!before.length) return;
     let trimmedBefore = "";
     if (typeof Intl !== "undefined" && typeof (Intl as any).Segmenter === "function") {
@@ -906,10 +924,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       chars.pop();
       trimmedBefore = chars.join("");
     }
-    const next = `${trimmedBefore}${current.slice(end)}`;
-    setComposerSelection({ start: trimmedBefore.length, end: trimmedBefore.length });
+    const next = `${trimmedBefore}${current.slice(targetPos)}`;
+    composerSelectionRef.current = { start: trimmedBefore.length, end: trimmedBefore.length };
     updateComposer(next);
-  };
+  }, []);
   useBackLayer(emojiPickerOpen, () => setEmojiPickerOpen(false));
   useBackLayer(!!contextMessage, () => setContextMessage(null));
   useBackLayer(headerMenuOpen, () => setHeaderMenuOpen(false));
@@ -1799,10 +1817,12 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           <TextInput
             ref={composerInput}
             value={text}
-            onChangeText={updateComposer}
+            onChangeText={value => {
+              composerSelectionRef.current = { start: value.length, end: value.length };
+              updateComposer(value);
+            }}
             onFocus={() => setEmojiPickerOpen(false)}
-            onSelectionChange={event => setComposerSelection(event.nativeEvent.selection)}
-            selection={composerSelection}
+            onSelectionChange={event => { composerSelectionRef.current = event.nativeEvent.selection; }}
             editable={canSend}
             placeholder={canSend ? "Message" : "Lecture seule"}
             multiline
@@ -1902,8 +1922,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           </TouchableOpacity>
         </View>
         {pickerTab === "emoji" ? <View style={styles.pickerContent}>
-          <EmojiKeyboard
-            onEmojiSelected={item => insertEmoji(item.emoji)}
+          <MemoEmojiKeyboard
+            onEmojiSelected={handleEmojiPick}
             enableRecentlyUsed
             storage={emojiStorage}
             enableSearchBar
@@ -1913,13 +1933,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             disableSafeArea
             colorScheme={darkMode ? "dark" : "light"}
             translation={emojiTranslation}
-            theme={{
-              container: darkMode ? "#101619" : "#ffffff",
-              header: darkMode ? "#101619" : "#ffffff",
-              category: { icon: darkMode ? "#aab5c4" : "#64748b", iconActive: blue, container: darkMode ? "#1e272b" : "#f3f6fb", containerActive: darkMode ? "#26394a" : "#e3efff" },
-              search: { background: darkMode ? "#1e272b" : "#f2f5f9", text: darkMode ? "#f1f3f4" : ink, placeholder: muted, icon: muted },
-              emoji: { selected: darkMode ? "#26394a" : "#e3efff" },
-            }}
+            theme={darkMode ? emojiThemeDark : emojiThemeLight}
           />
         </View> : <StickerPickerPanel
           stickers={recentStickers}
