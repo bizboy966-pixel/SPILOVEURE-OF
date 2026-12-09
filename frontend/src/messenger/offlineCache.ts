@@ -1,10 +1,48 @@
 import { storage } from "@/src/utils/storage";
-import type { Conversation, Message } from "./types";
+import type { Conversation, Message, OfflineAttachmentPreview } from "./types";
 
 const CACHE_VERSION = "v1";
 const LAST_ACCOUNT_KEY = "spv_messenger_offline_last_account";
 const MESSAGE_CACHE_LIMIT = 50;
 const MESSAGE_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const memoryMessages = new Map<string, Message[]>();
+
+function memoryKey(userId: string, conversationId: string): string {
+  return `${userId}::${conversationId}`;
+}
+
+export function getMemoryCachedMessages(userId: string, conversationId: string): Message[] | null {
+  if (!userId || !conversationId) return null;
+  const rows = memoryMessages.get(memoryKey(userId, conversationId));
+  return rows ? [...rows] : null;
+}
+
+export function setMemoryCachedMessages(userId: string, conversationId: string, messages: Message[]): void {
+  if (!userId || !conversationId) return;
+  memoryMessages.set(memoryKey(userId, conversationId), messages.slice(-MESSAGE_CACHE_LIMIT));
+}
+
+function summarizeAttachment(message: Message): OfflineAttachmentPreview | undefined {
+  if (message.offline_attachment_preview) return message.offline_attachment_preview;
+  const list = message.attachments?.length ? message.attachments : message.status_reply?.attachments || [];
+  if (!list.length) return undefined;
+  const audio = list.find(file => (file.mime || "").toLowerCase().startsWith("audio/"));
+  if (audio) {
+    return {
+      kind: "voice",
+      ...(typeof audio.duration_seconds === "number" && Number.isFinite(audio.duration_seconds)
+        ? { duration_seconds: audio.duration_seconds }
+        : {}),
+    };
+  }
+  const sticker = list.find(file => file.sticker || (file.name || "").toLowerCase().startsWith("sticker-"));
+  if (sticker) return { kind: "sticker" };
+  const image = list.find(file => (file.mime || "").toLowerCase().startsWith("image/"));
+  if (image) return { kind: "photo" };
+  const video = list.find(file => (file.mime || "").toLowerCase().startsWith("video/"));
+  if (video) return { kind: "video" };
+  return { kind: "file" };
+}
 
 export type QueuedMessage = {
   message: Message;
@@ -62,6 +100,7 @@ export function cacheableMessage(message: Message, now = Date.now()): Message | 
   if (message.attachments?.some(attachment => attachment.view_once)
     || message.status_reply?.attachments?.some(attachment => attachment.view_once)) return null;
   const hasAttachments = Boolean(message.attachments?.length || message.status_reply?.attachments?.length);
+  const attachmentPreview = summarizeAttachment(message);
   const statusReply = message.status_reply
     ? { ...message.status_reply, attachments: [] }
     : undefined;
@@ -70,6 +109,7 @@ export function cacheableMessage(message: Message, now = Date.now()): Message | 
     attachments: [],
     ...(statusReply ? { status_reply: statusReply } : {}),
     ...(hasAttachments || message.offline_attachments ? { offline_attachments: true } : {}),
+    ...(attachmentPreview ? { offline_attachment_preview: attachmentPreview } : {}),
   };
 }
 
@@ -116,20 +156,26 @@ export async function getCachedMessages(userId: string, conversationId: string):
   const rows = await readJson<Message[] | null>(messagesKey(userId, conversationId), null);
   if (!Array.isArray(rows)) return null;
   const now = Date.now();
-  return rows.filter(message => {
+  const valid = rows.filter(message => {
     const expiresAt = (message as Message & { expires_at?: string | null }).expires_at;
     const createdAt = Date.parse(message.created_at);
     return (!expiresAt || Date.parse(expiresAt) > now)
       && (!Number.isFinite(createdAt) || now - createdAt <= MESSAGE_CACHE_MAX_AGE_MS);
   });
+  if (valid.length && !memoryMessages.has(memoryKey(userId, conversationId))) {
+    memoryMessages.set(memoryKey(userId, conversationId), valid);
+  }
+  return valid;
 }
 
 export async function saveCachedMessages(userId: string, conversationId: string, messages: Message[]): Promise<void> {
   if (!userId || !(await cacheAllowed(userId))) return;
+  setMemoryCachedMessages(userId, conversationId, messages);
   const key = messagesKey(userId, conversationId);
   const safe = cacheableMessages(messages);
   await writeJson(key, safe);
   if (!(await cacheAllowed(userId))) {
+    memoryMessages.delete(memoryKey(userId, conversationId));
     await storage.removeItem(key);
     return;
   }
@@ -198,7 +244,20 @@ export async function removePendingRead(userId: string, conversationId: string):
   await writeJson(key, rows.filter(id => id !== conversationId));
 }
 
+export async function removeCachedConversationMessages(userId: string, conversationId: string): Promise<void> {
+  if (!userId || !conversationId) return;
+  memoryMessages.delete(memoryKey(userId, conversationId));
+  await storage.removeItem(messagesKey(userId, conversationId));
+  const index = await readJson<string[]>(indexKey(userId), []);
+  if (index.includes(conversationId)) {
+    await writeJson(indexKey(userId), index.filter(id => id !== conversationId));
+  }
+}
+
 export async function clearChatOfflineCache(userId: string): Promise<void> {
+  for (const key of [...memoryMessages.keys()]) {
+    if (key.startsWith(`${userId}::`)) memoryMessages.delete(key);
+  }
   await storage.setItem(revokedKey(userId), "true");
   const conversations = await readJson<string[]>(indexKey(userId), []);
   await Promise.all([

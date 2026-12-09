@@ -71,8 +71,15 @@ async def people(
 @api.get("/conversations")
 async def conversations(request: Request, archived: bool = False, user=Depends(chat_user)):
     db = request.app.state.db
+    deleted_prefs = await db.spv_preferences.find(
+        {"user_id": user["id"], "deleted": True},
+        {"conversation_id": 1},
+    ).to_list(1000)
+    deleted_ids = {row["conversation_id"] for row in deleted_prefs}
     result = []
     async for conv in db.spv_conversations.find({"members": user["id"]}).sort("updated_at", -1).limit(300):
+        if conv["id"] in deleted_ids:
+            continue
         view = await conversation_view(db, conv, user["id"])
         if view["archived"] == archived:
             result.append(view)
@@ -221,7 +228,7 @@ async def create_conversation(body: ConversationIn, request: Request, user=Depen
                 previous.update({"kind": "private", "is_saved": True, "title": "Messages enregistrés"})
             await db.spv_preferences.update_one(
                 {"user_id": uid, "conversation_id": previous["id"]},
-                {"$set": {"archived": False}}, upsert=True,
+                {"$set": {"archived": False, "deleted": False}}, upsert=True,
             )
             return await conversation_view(db, previous, uid)
     stamp = now()
@@ -415,8 +422,32 @@ async def remove_conversation(cid: str, request: Request, user=Depends(chat_user
     db = request.app.state.db
     conv = await member(db, cid, user)
     if conv["kind"] in ("private", "saved"):
-        await db.spv_preferences.update_one({"user_id": user["id"], "conversation_id": cid},
-                                           {"$set": {"archived": True}}, upsert=True)
+        await db.spv_messages.update_many(
+            {"conversation_id": cid},
+            {"$addToSet": {"hidden_for": user["id"]}},
+        )
+        await db.spv_preferences.update_one(
+            {"user_id": user["id"], "conversation_id": cid},
+            {"$set": {
+                "deleted": True,
+                "archived": False,
+                "pinned": False,
+                "draft": "",
+                "force_unread": False,
+                "read_at": now(),
+            }},
+            upsert=True,
+        )
+        members = conv.get("members") or []
+        deleted_count = await db.spv_preferences.count_documents({
+            "conversation_id": cid,
+            "user_id": {"$in": members},
+            "deleted": True,
+        })
+        if conv["kind"] == "saved" or (members and deleted_count >= len(set(members))):
+            await db.spv_conversations.delete_one({"id": cid})
+            await db.spv_messages.delete_many({"conversation_id": cid})
+            await db.spv_preferences.delete_many({"conversation_id": cid})
     else:
         if conv["owner_id"] != user["id"]:
             raise HTTPException(403, "Seul le propriétaire peut supprimer cette discussion.")
@@ -614,8 +645,12 @@ async def deliver_message(db, cid, body, user):
     except DuplicateKeyError:
         return clean(await db.spv_messages.find_one(key))
     await db.spv_conversations.update_one({"id": cid}, {"$set": {"updated_at": stamp}})
+    await db.spv_preferences.update_many(
+        {"conversation_id": cid, "deleted": True},
+        {"$set": {"deleted": False}},
+    )
     await db.spv_preferences.update_one(
-        {"user_id": uid, "conversation_id": cid}, {"$set": {"draft": "", "archived": False}}, upsert=True,
+        {"user_id": uid, "conversation_id": cid}, {"$set": {"draft": "", "archived": False, "deleted": False}}, upsert=True,
     )
     await notify(db, conv, "message", message_id=msg["id"], sender_id=uid, silent=body.silent)
     if not body.silent:

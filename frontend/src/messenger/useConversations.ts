@@ -4,8 +4,14 @@ import { api, reportChatUnauthorized } from "@/src/api";
 import { messengerApi } from "./api";
 import type { Conversation, ReadReceipts } from "./types";
 import {
-  addPendingRead, getCachedConversations, getPendingReads, removePendingRead, saveCachedConversations,
+  addPendingRead, getCachedConversations, getCachedMessages, getMemoryCachedMessages,
+  getPendingReads, removePendingRead, saveCachedConversations, saveCachedMessages,
 } from "./offlineCache";
+import { sortConversations } from "./conversationOrder";
+
+const PRELOAD_CONVERSATION_LIMIT = 8;
+const PRELOAD_CONCURRENCY = 1;
+const PRELOAD_START_DELAY_MS = 350;
 
 type TypingPresence = { userId?: string; username?: string };
 export function useConversations(currentUserId?: string) {
@@ -23,8 +29,59 @@ export function useConversations(currentUserId?: string) {
   const archivedRef = useRef(archived);
   const pendingReads = useRef(new Set<string>());
   const pendingReadOwner = useRef(currentUserId);
+  const preloadedSignatures = useRef<Map<string, string>>(new Map());
+  const preloadingIds = useRef<Set<string>>(new Set());
   currentUserIdRef.current = currentUserId;
   archivedRef.current = archived;
+
+  const preloadConversations = useCallback((userId: string, rows: Conversation[]) => {
+    if (!userId || !rows.length) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const prioritized = [...rows]
+      .sort((a, b) => {
+        if ((b.unread > 0 ? 1 : 0) !== (a.unread > 0 ? 1 : 0)) return b.unread > 0 ? 1 : -1;
+        return Date.parse(b.updated_at || "") - Date.parse(a.updated_at || "");
+      })
+      .slice(0, PRELOAD_CONVERSATION_LIMIT);
+    const queue = prioritized.filter(row => {
+      const signature = `${row.last_message?.id || ""}:${row.updated_at || ""}`;
+      if (preloadingIds.current.has(row.id)) return false;
+      if (preloadedSignatures.current.get(row.id) === signature && getMemoryCachedMessages(userId, row.id)) {
+        return false;
+      }
+      return true;
+    });
+    if (!queue.length) return;
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length && currentUserIdRef.current === userId) {
+        const conv = queue[cursor++];
+        const signature = `${conv.last_message?.id || ""}:${conv.updated_at || ""}`;
+        preloadingIds.current.add(conv.id);
+        try {
+          if (!getMemoryCachedMessages(userId, conv.id)) {
+            await getCachedMessages(userId, conv.id).catch(() => null);
+          }
+          if (currentUserIdRef.current !== userId) return;
+          const result = await messengerApi.messages(conv.id);
+          if (currentUserIdRef.current !== userId) return;
+          await saveCachedMessages(userId, conv.id, result.items);
+          preloadedSignatures.current.set(conv.id, signature);
+        } catch {
+          // Background preloading is best-effort and must not surface errors.
+        } finally {
+          preloadingIds.current.delete(conv.id);
+        }
+      }
+    };
+
+    const workers = Math.min(PRELOAD_CONCURRENCY, queue.length);
+    setTimeout(() => {
+      if (currentUserIdRef.current !== userId) return;
+      for (let i = 0; i < workers; i++) void worker();
+    }, PRELOAD_START_DELAY_MS);
+  }, []);
 
   const syncRead = useCallback(async (userId: string, conversationId: string) => {
     if (currentUserIdRef.current !== userId) return;
@@ -47,16 +104,25 @@ export function useConversations(currentUserId?: string) {
       return;
     }
     try {
-      const savedReads = await getPendingReads(userId);
-      savedReads.forEach(id => pendingReads.current.add(id));
-      await Promise.all([...pendingReads.current].map(id => syncRead(userId, id)));
-      const rows = await messengerApi.conversations(archived);
+      const savedReadsPromise = getPendingReads(userId).then(savedReads => {
+        savedReads.forEach(id => pendingReads.current.add(id));
+        if (pendingReads.current.size) {
+          void Promise.all([...pendingReads.current].map(id => syncRead(userId, id)));
+        }
+      }).catch(() => undefined);
+      const [rows] = await Promise.all([
+        messengerApi.conversations(archived),
+        savedReadsPromise,
+      ]);
       if (currentUserIdRef.current !== userId || archivedRef.current !== archived) return;
-      const visibleRows = rows.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row);
+      const visibleRows = sortConversations(
+        rows.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row),
+      );
       setItems(visibleRows);
       setItemsUserId(userId);
       setError("");
       void saveCachedConversations(userId, visibleRows, archived);
+      if (!archived) preloadConversations(userId, visibleRows);
       rows.filter(row => row.unread > 0).forEach(row => {
         void messengerApi.markConversationDelivered(row.id).catch(() => undefined);
       });
@@ -66,7 +132,7 @@ export function useConversations(currentUserId?: string) {
     finally {
       if (currentUserIdRef.current === userId && archivedRef.current === archived) setLoading(false);
     }
-  }, [archived, currentUserId, syncRead]);
+  }, [archived, currentUserId, preloadConversations, syncRead]);
 
   const markConversationReadLocal = useCallback((conversationId: string) => {
     const userId = currentUserId;
@@ -75,9 +141,9 @@ export function useConversations(currentUserId?: string) {
     const readAt = new Date().toISOString();
     setItems(previous => {
       if (!previous.some(row => row.id === conversationId)) return previous;
-      const next = previous.map(row => row.id === conversationId
+      const next = sortConversations(previous.map(row => row.id === conversationId
         ? { ...row, unread: 0, read_at: readAt }
-        : row);
+        : row));
       void saveCachedConversations(userId, next, archivedRef.current);
       return next;
     });
@@ -89,6 +155,8 @@ export function useConversations(currentUserId?: string) {
     const userId = currentUserId;
     if (pendingReadOwner.current !== userId) {
       pendingReads.current.clear();
+      preloadedSignatures.current.clear();
+      preloadingIds.current.clear();
       pendingReadOwner.current = userId;
     }
     setError("");
@@ -111,7 +179,7 @@ export function useConversations(currentUserId?: string) {
         savedReads.forEach(id => pendingReads.current.add(id));
         setItemsUserId(userId);
         if (cached) {
-          setItems(cached.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row));
+          setItems(sortConversations(cached.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row)));
           setLoading(false);
         }
       } catch {

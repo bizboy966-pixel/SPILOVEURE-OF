@@ -1,0 +1,179 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const ts = require("typescript");
+
+const frontendRoot = path.join(__dirname, "..");
+
+function loadTs(relative) {
+  const source = fs.readFileSync(path.join(frontendRoot, relative), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInNewContext(compiled, { module: mod, exports: mod.exports, Math, Number, String });
+  return mod.exports;
+}
+
+const preview = loadTs("src/messenger/messagePreview.ts");
+
+const baseConversation = (last_message, overrides = {}) => ({
+  id: "conv-1",
+  kind: "private",
+  title: "Andres01",
+  members: ["u1", "u2"],
+  admins: [],
+  owner_id: "u1",
+  created_at: "2026-12-09T09:00:00Z",
+  updated_at: "2026-12-09T09:19:00Z",
+  last_message,
+  unread: 1,
+  muted: false,
+  archived: false,
+  pinned: false,
+  draft: "",
+  member_profiles: [],
+  ...overrides,
+});
+
+const baseMessage = (overrides = {}) => ({
+  id: "msg-1",
+  conversation_id: "conv-1",
+  sender_id: "u2",
+  sender_name: "Andres01",
+  text: "",
+  created_at: "2026-12-09T09:19:00Z",
+  deleted: false,
+  attachments: [],
+  reactions: {},
+  pinned: false,
+  read_by: [],
+  ...overrides,
+});
+
+test("Chat list shows mic icon, Vocal label, and duration for voice messages instead of Pièce jointe", () => {
+  const voice75 = preview.getConversationPreview(baseConversation(baseMessage({
+    attachments: [{ id: "a1", name: "voice.ogg", mime: "audio/ogg", size: 1000, url: "/f/a1", duration_seconds: 75 }],
+  })));
+  assert.equal(voice75.label, "Vocal 1:15");
+  assert.equal(voice75.icon, "mic");
+
+  const voice9 = preview.getConversationPreview(baseConversation(baseMessage({
+    attachments: [{ id: "a2", name: "voice.webm", mime: "audio/webm", size: 800, url: "/f/a2", duration_seconds: 9 }],
+  })));
+  assert.equal(voice9.label, "Vocal 0:09");
+  assert.equal(voice9.icon, "mic");
+
+  const voiceUnknown = preview.getConversationPreview(baseConversation(baseMessage({
+    attachments: [{ id: "a3", name: "voice.m4a", mime: "audio/mp4", size: 800, url: "/f/a3" }],
+  })));
+  assert.equal(voiceUnknown.label, "Vocal");
+  assert.equal(voiceUnknown.icon, "mic");
+});
+
+test("Chat list shows Photo and camera icon for image messages instead of Pièce jointe", () => {
+  const photo = preview.getConversationPreview(baseConversation(baseMessage({
+    attachments: [{ id: "p1", name: "img.jpg", mime: "image/jpeg", size: 2048, url: "/f/p1" }],
+  })));
+  assert.equal(photo.label, "Photo");
+  assert.equal(photo.icon, "camera-outline");
+
+  const viewOncePhoto = preview.getConversationPreview(baseConversation(baseMessage({
+    attachments: [{ id: "p2", name: "img.png", mime: "image/png", size: 2048, url: "/f/p2", view_once: true }],
+  })));
+  assert.equal(viewOncePhoto.label, "Photo éphémère");
+  assert.equal(viewOncePhoto.icon, "camera-outline");
+});
+
+test("Offline cached attachment summaries preserve Vocal duration and Photo labels without URLs", () => {
+  const cachedVoice = preview.getConversationPreview(baseConversation(baseMessage({
+    offline_attachments: true,
+    offline_attachment_preview: { kind: "voice", duration_seconds: 42 },
+  })));
+  assert.equal(cachedVoice.label, "Vocal 0:42");
+  assert.equal(cachedVoice.icon, "mic");
+
+  const cachedPhoto = preview.getConversationPreview(baseConversation(baseMessage({
+    offline_attachments: true,
+    offline_attachment_preview: { kind: "photo" },
+  })));
+  assert.equal(cachedPhoto.label, "Photo");
+  assert.equal(cachedPhoto.icon, "camera-outline");
+});
+
+test("ConversationThread hydrates synchronously from memory cache or last_message and syncs on reconnect", () => {
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+  const hook = fs.readFileSync(path.join(frontendRoot, "src/messenger/useConversations.ts"), "utf8");
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+
+  assert.match(thread, /getMemoryCachedMessages\(userId, conversation\.id\)/);
+  assert.match(thread, /conversation\.last_message && !conversation\.last_message\.deleted/);
+  assert.match(thread, /useState\(\(\) => initialCachedMessages\.length === 0\)/);
+  assert.match(thread, /onOnline[\s\S]{0,120}loadMessages\(undefined, "merge"\)/);
+  assert.match(hook, /preloadConversations\(userId, visibleRows\)/);
+  assert.match(screen, /getConversationPreview\(item\)/);
+  assert.doesNotMatch(screen, /"Pièce jointe"/);
+});
+
+test("Chat list supports long-press multi-selection and top-bar deletion with confirmation", () => {
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+  const apiSource = fs.readFileSync(path.join(frontendRoot, "src/messenger/api.ts"), "utf8");
+  const offline = fs.readFileSync(path.join(frontendRoot, "src/messenger/offlineCache.ts"), "utf8");
+
+  assert.match(screen, /onLongPress=\{selectable \? \(\) => \{[\s\S]{0,120}toggleSelectConversation\(item\.id\)/);
+  assert.match(screen, /if \(selectable && selectionActive\) \{[\s\S]{0,80}toggleSelectConversation\(item\.id\)/);
+  assert.match(screen, /testID="messenger-selection-delete"/);
+  assert.match(screen, /name="trash-outline"/);
+  assert.match(screen, /testID="messenger-delete-confirm-modal"/);
+  assert.match(screen, /messengerApi\.deleteConversation\(target\.id\)/);
+  assert.match(screen, /removeCachedConversationMessages\(user\.id, target\.id\)/);
+  assert.match(apiSource, /deleteConversation:\s*\(id: string\)/);
+  assert.match(offline, /export async function removeCachedConversationMessages/);
+});
+
+test("Unread conversations stay on top and read conversations drop below immediately", () => {
+  const order = loadTs("src/messenger/conversationOrder.ts");
+  const list = [
+    baseConversation(undefined, { id: "read-newest", unread: 0, updated_at: "2026-12-09T12:00:00Z" }),
+    baseConversation(undefined, { id: "unread-older", unread: 1, updated_at: "2026-12-09T10:00:00Z" }),
+    baseConversation(undefined, { id: "unread-newer", unread: 3, updated_at: "2026-12-09T11:00:00Z" }),
+    baseConversation(undefined, { id: "read-older", unread: 0, updated_at: "2026-12-09T09:00:00Z" }),
+  ];
+
+  const sortedBefore = order.sortConversations(list);
+  assert.deepEqual(Array.from(sortedBefore, item => item.id), [
+    "unread-newer",
+    "unread-older",
+    "read-newest",
+    "read-older",
+  ]);
+
+  // After opening/reading the top conversation, it drops below all remaining unread discussions.
+  const afterOpeningFirst = Array.from(sortedBefore, item => item.id === "unread-newer" ? { ...item, unread: 0 } : item);
+  const sortedAfter = order.sortConversations(afterOpeningFirst);
+  assert.deepEqual(Array.from(sortedAfter, item => item.id), [
+    "unread-older",
+    "read-newest",
+    "unread-newer",
+    "read-older",
+  ]);
+});
+
+test("Pending messages show a spinning clock icon without En attente de connexion text or checkmarks", () => {
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+  assert.match(thread, /function PendingClockIcon/);
+  assert.match(thread, /name="time-outline"/);
+  assert.match(thread, /if \(isPending && !isFailed\)[\s\S]{0,160}<PendingClockIcon/);
+  assert.doesNotMatch(thread, /En attente de connexion/);
+});
+
+test("Marketplace locks mobile web viewport and applies CSS scroll-snap per listing", () => {
+  const marketplace = fs.readFileSync(path.join(frontendRoot, "app/(app)/marketplace.tsx"), "utf8");
+  assert.match(marketplace, /window\.visualViewport/);
+  assert.match(marketplace, /scrollSnapType:\s*"y mandatory"/);
+  assert.match(marketplace, /scrollSnapAlign:\s*"start"/);
+  assert.match(marketplace, /scrollSnapStop:\s*"always"/);
+  assert.match(marketplace, /feedAreaClip:\s*\{\s*minHeight:\s*0,\s*overflow:\s*"hidden"\s*\}/);
+});

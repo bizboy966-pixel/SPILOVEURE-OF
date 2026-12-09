@@ -70,7 +70,8 @@ function MarketplaceScreenInner() {
   const [doubleTapLikeId, setDoubleTapLikeId] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
-  const [bottomNavHeight, setBottomNavHeight] = useState(0);
+  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? 96 : 0));
+  const [webViewport, setWebViewport] = useState<{ top: number; height: number } | null>(null);
   const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
@@ -102,6 +103,54 @@ function MarketplaceScreenInner() {
 
   useEffect(() => () => {
     if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!mainUser) setBottomNavHeight(0);
+    else setBottomNavHeight(previous => previous > 0 ? previous : 96);
+  }, [mainUser]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || typeof document === "undefined") return;
+    const visualViewport = window.visualViewport;
+    const html = document.documentElement;
+    const body = document.body;
+    const originalHtmlOverflow = html.style.overflow;
+    const originalHtmlHeight = html.style.height;
+    const originalBodyOverflow = body.style.overflow;
+    const originalBodyHeight = body.style.height;
+    const originalScrollY = window.scrollY;
+
+    html.style.overflow = "hidden";
+    html.style.height = "100%";
+    body.style.overflow = "hidden";
+    body.style.height = "100%";
+
+    const measureViewport = () => {
+      const next = {
+        top: Math.max(0, Math.round(visualViewport?.offsetTop ?? 0)),
+        height: Math.max(1, Math.round(visualViewport?.height ?? window.innerHeight)),
+      };
+      setWebViewport(previous => previous?.top === next.top && previous.height === next.height ? previous : next);
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+    };
+    measureViewport();
+    visualViewport?.addEventListener("resize", measureViewport);
+    visualViewport?.addEventListener("scroll", measureViewport);
+    window.addEventListener("resize", measureViewport);
+    window.addEventListener("orientationchange", measureViewport);
+
+    return () => {
+      visualViewport?.removeEventListener("resize", measureViewport);
+      visualViewport?.removeEventListener("scroll", measureViewport);
+      window.removeEventListener("resize", measureViewport);
+      window.removeEventListener("orientationchange", measureViewport);
+      html.style.overflow = originalHtmlOverflow;
+      html.style.height = originalHtmlHeight;
+      body.style.overflow = originalBodyOverflow;
+      body.style.height = originalBodyHeight;
+      window.scrollTo(0, originalScrollY);
+    };
   }, []);
 
   const load = useCallback(async () => {
@@ -545,6 +594,15 @@ function MarketplaceScreenInner() {
       .toLocaleLowerCase().includes(searchText.trim().toLocaleLowerCase()))
     : items;
   filteredItemsRef.current = filteredItems;
+  useEffect(() => {
+    if (!filteredItems.length) {
+      if (activeListingId !== null) setActiveListingId(null);
+      return;
+    }
+    if (!activeListingId || !filteredItems.some(row => row.id === activeListingId)) {
+      setActiveListingId(filteredItems[0].id);
+    }
+  }, [activeListingId, filteredItems]);
   const activeListingIndex = filteredItems.findIndex(row => row.id === activeListingId);
   const activeListing = activeListingIndex >= 0 ? filteredItems[activeListingIndex] : null;
   const activeMedia = activeListing ? [
@@ -627,7 +685,14 @@ function MarketplaceScreenInner() {
     const compactActions = pageHeight < 500;
 
     return (
-      <View style={[styles.feedPage, { height: pageHeight }]} testID={`mk-card-${item.id}`}>
+      <View
+        style={[
+          styles.feedPage,
+          { height: pageHeight },
+          Platform.OS === "web" ? ({ scrollSnapAlign: "start", scrollSnapStop: "always" } as any) : null,
+        ]}
+        testID={`mk-card-${item.id}`}
+      >
         <View
           style={styles.mediaStage}
           onLayout={event => {
@@ -881,6 +946,20 @@ function MarketplaceScreenInner() {
   };
 
   return (
+    <View style={[
+      styles.viewportRoot,
+      Platform.OS === "web" && webViewport ? {
+        position: "fixed",
+        top: webViewport.top,
+        left: 0,
+        right: 0,
+        width: "100%",
+        height: webViewport.height,
+        minHeight: 0,
+        flex: 0,
+        overflow: "hidden",
+      } as any : null,
+    ]}>
     <ScreenContainer style={{ flex: 1, backgroundColor: "#fff" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
@@ -935,13 +1014,14 @@ function MarketplaceScreenInner() {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={[styles.feedArea, { marginBottom: bottomNavHeight }]} onLayout={event => {
+        <View style={[styles.feedArea, { marginBottom: bottomNavHeight }, styles.feedAreaClip]} onLayout={event => {
           const height = Math.round(event.nativeEvent.layout.height);
           if (height > 0 && height !== pageHeight) setPageHeight(height);
         }}>
           <FlatList
             ref={listRef}
             data={filteredItems}
+            style={Platform.OS === "web" ? ({ height: "100%", scrollSnapType: "y mandatory", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch" } as any) : undefined}
             contentContainerStyle={{ flexGrow: 1, backgroundColor: "#fff" }}
             keyExtractor={row => row.id}
             renderItem={renderItem}
@@ -950,6 +1030,19 @@ function MarketplaceScreenInner() {
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
             }}
+            onScroll={Platform.OS === "web" ? event => {
+              if (!pageHeight || !filteredItemsRef.current.length) return;
+              const nextIndex = Math.max(
+                0,
+                Math.min(filteredItemsRef.current.length - 1, Math.round(event.nativeEvent.contentOffset.y / pageHeight)),
+              );
+              const nextListing = filteredItemsRef.current[nextIndex];
+              if (nextListing && nextListing.id !== activeListingId) {
+                setActiveListingId(nextListing.id);
+                markListingSeen(nextListing.id);
+              }
+            } : undefined}
+            scrollEventThrottle={Platform.OS === "web" ? 120 : 16}
             pagingEnabled
             snapToInterval={pageHeight}
             snapToAlignment="start"
@@ -1189,9 +1282,11 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        setBottomNavHeight(previous => previous === height ? previous : height);
+        const clearance = height > 0 ? height + 14 : 0;
+        setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>
+    </View>
   );
 }
 
@@ -1220,7 +1315,9 @@ const styles = StyleSheet.create({
   notice: { zIndex: 3, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#10845f", paddingHorizontal: 14, paddingVertical: 9 },
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
+  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#fff" },
   feedArea: { flex: 1, backgroundColor: "#050914" },
+  feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#050914" },
   mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#050914" },

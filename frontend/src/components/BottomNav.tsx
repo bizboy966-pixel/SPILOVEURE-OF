@@ -8,6 +8,7 @@ import { useActivationGuard } from "./ActivationGuard";
 import { useAuth } from "../auth";
 import { useNavigationTransition } from "../messenger/NavigationTransition";
 import { messengerApi } from "../messenger/api";
+import { saveCachedConversations } from "../messenger/offlineCache";
 import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
@@ -112,6 +113,7 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
         ]);
         if (!stopped && sequence === refreshSequence) {
           setUnreadMessages(sumUnreadMessages([...active, ...archived]));
+          void saveCachedConversations(chatUser.id, active, false);
         }
       } catch {
         // Keep the last known total on temporary network failures.

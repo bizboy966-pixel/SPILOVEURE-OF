@@ -8,6 +8,10 @@ export const messengerApi = {
     api.post<Conversation>("/messenger/conversations", body),
   patchConversation: (id: string, body: Record<string, unknown>) =>
     api.patch<Conversation>(`/messenger/conversations/${encodeURIComponent(id)}`, body),
+  deleteConversation: (id: string) =>
+    api.delete<{ ok: boolean }>(`/messenger/conversations/${encodeURIComponent(id)}`),
+  leaveConversation: (id: string) =>
+    api.post<{ ok: boolean }>(`/messenger/conversations/${encodeURIComponent(id)}/leave`, {}),
   messages: (id: string, before?: string, q?: string) => {
     const params = new URLSearchParams({ limit: "50" });
     if (before) params.set("before", before);
