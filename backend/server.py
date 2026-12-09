@@ -73,8 +73,8 @@ from models import (  # noqa: E402
 from finance_tracking import (
     credit_profit_balance,
     debit_profit_balance,
-    initialize_all_user_tracking,
     restore_profit_balance,
+    TRACKING_VERSION,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -4067,14 +4067,21 @@ PAID_LEVEL1_ACTIVATION_PROFIT_XOF = 500
 async def admin_financial_statistics(request: Request):
     """Available source balances and paid first-level activation profit."""
     db = request.app.state.db
-    await initialize_all_user_tracking(db)
 
     active_user_totals = await db.users.aggregate([
         {"$match": {"role": "user", "status": "active"}},
         {"$group": {
             "_id": None,
+            "active_users_count": {"$sum": 1},
             "referral_available": {"$sum": {"$ifNull": ["$balance_tracking_referral", 0]}},
-            "unclassified_available": {"$sum": {"$ifNull": ["$balance_tracking_unclassified", 0]}},
+            # Treat accounts that have not gone through per-user tracking
+            # initialization as legacy funds, without migrating them during
+            # this read-only statistics request.
+            "unclassified_available": {"$sum": {"$cond": [
+                {"$eq": ["$balance_tracking_version", TRACKING_VERSION]},
+                {"$ifNull": ["$balance_tracking_unclassified", 0]},
+                {"$ifNull": ["$balance_profit", 0]},
+            ]}},
             "task_available": {"$sum": {"$add": [
                 {"$ifNull": ["$balance_tracking_tasks", 0]},
                 {"$ifNull": ["$balance_youtube", 0]},
@@ -4113,7 +4120,7 @@ async def admin_financial_statistics(request: Request):
         if row.get("_id") == current_month
     )
     return {
-        "active_users_count": await db.users.count_documents({"role": "user", "status": "active"}),
+        "active_users_count": int(totals.get("active_users_count") or 0),
         "referral_available_xof": float(totals.get("referral_available") or 0),
         "task_available_xof": float(totals.get("task_available") or 0),
         "unclassified_available_xof": float(totals.get("unclassified_available") or 0),

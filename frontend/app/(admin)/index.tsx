@@ -37,6 +37,7 @@ import { formatFCFA, formatDateTime } from "@/src/utils/format";
 import MoneyFusionSettings from "@/src/components/MoneyFusionSettings";
 import AdminTelegramBotSettings from "@/src/components/AdminTelegramBotSettings";
 import { AdminHeader, AdminMenuModal } from "@/src/components/admin/AdminChrome";
+import { loadAdminFinancialStatistics } from "@/src/utils/adminFinancialStatistics";
 
 type Tab = "dashboard" | "statistics" | "users" | "admins" | "activations" | "withdrawals" | "announcements" | "payment" | "providers" | "fees" | "rates" | "challenges" | "ads" | "special_tasks" | "marketplace" | "features" | "versions" | "activation_videos";
 
@@ -56,6 +57,7 @@ export default function AdminHome() {
   const [stats, setStats] = useState<any>(null);
   const [financeStats, setFinanceStats] = useState<any>(null);
   const [financeStatsError, setFinanceStatsError] = useState<string | null>(null);
+  const [financeStatsLoading, setFinanceStatsLoading] = useState(false);
   const [serverIp, setServerIp] = useState<string | null>(null);
   const [ipLoading, setIpLoading] = useState(false);
   const [ipError, setIpError] = useState<string | null>(null);
@@ -328,8 +330,14 @@ export default function AdminHome() {
         setStats(await api.get("/admin/stats"));
       }
       if (tab === "statistics") {
-        setFinanceStatsError(null);
-        setFinanceStats(await api.get("/admin/financial-statistics"));
+        await loadAdminFinancialStatistics(
+          (signal) => api.get("/admin/financial-statistics", { signal }),
+          ({ data, error, loading }) => {
+            setFinanceStats(data);
+            setFinanceStatsError(error);
+            setFinanceStatsLoading(loading);
+          },
+        );
       }
       if (tab === "users") setUsers(await api.get(`/admin/users${usersQ ? `?q=${encodeURIComponent(usersQ)}` : ""}`));
       if (tab === "activations") setActivations(await api.get(`/admin/activations?status=${actFilter}`));
@@ -788,7 +796,12 @@ export default function AdminHome() {
         )}
 
         {tab === "statistics" && (
-          financeStats ? (
+          financeStatsLoading ? (
+            <View style={styles.financeHistory} testID="admin-finance-statistics-loading">
+              <ActivityIndicator color={theme.colors.primary} />
+              <Text style={styles.empty}>Chargement des statistiques…</Text>
+            </View>
+          ) : financeStats ? (
             <>
               <View style={styles.statGrid}>
                 <StatCard
@@ -857,11 +870,18 @@ export default function AdminHome() {
               </View>
             </>
           ) : financeStatsError ? (
-            <View style={styles.financeHistory}>
-              <Text style={styles.empty}>{financeStatsError}</Text>
+            <View style={styles.financeHistory} testID="admin-finance-statistics-error">
+              <Text style={styles.financeStatsError}>{financeStatsError}</Text>
+              <Button
+                title="Réessayer"
+                variant="outline"
+                onPress={() => { void load(); }}
+                testID="admin-finance-statistics-retry"
+              />
             </View>
           ) : (
-            <View style={styles.financeHistory}>
+            <View style={styles.financeHistory} testID="admin-finance-statistics-loading">
+              <ActivityIndicator color={theme.colors.primary} />
               <Text style={styles.empty}>Chargement des statistiques…</Text>
             </View>
           )
@@ -3610,6 +3630,7 @@ const styles = StyleSheet.create({
   },
   financeHistoryHeader: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
   financeHistoryCaption: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: -6, marginBottom: 6 },
+  financeStatsError: { color: theme.colors.danger, fontSize: 13, lineHeight: 19, textAlign: "center", padding: 16 },
   financeMonthRow: {
     flexDirection: "row", alignItems: "center", gap: 12,
     paddingVertical: 11, borderTopWidth: 1, borderTopColor: theme.colors.border,
