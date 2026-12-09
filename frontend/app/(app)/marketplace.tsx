@@ -70,7 +70,7 @@ function MarketplaceScreenInner() {
   const [doubleTapLikeId, setDoubleTapLikeId] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
-  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? 96 : 0));
+  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? 120 : 0));
   const [webViewport, setWebViewport] = useState<{ top: number; height: number } | null>(null);
   const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -107,7 +107,7 @@ function MarketplaceScreenInner() {
 
   useEffect(() => {
     if (!mainUser) setBottomNavHeight(0);
-    else setBottomNavHeight(previous => previous > 0 ? previous : 96);
+    else setBottomNavHeight(previous => previous > 0 ? previous : 120);
   }, [mainUser]);
 
   useEffect(() => {
@@ -748,14 +748,14 @@ function MarketplaceScreenInner() {
                     loop
                     playsInline
                     preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
-                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#050914" }}
+                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", backgroundColor: "#050914" }}
                     data-testid={`mk-video-${item.id}`}
                   />
                 ) : entry.kind === "image" ? (
                   shouldPrepareListing && Math.abs(mediaIndex - index) <= 1 ? <>
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
-                      contentFit="contain"
+                      contentFit="cover"
                       cachePolicy="memory-disk"
                       transition={120}
                       recyclingKey={`${item.id}-${mediaIndex}`}
@@ -1282,7 +1282,7 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        const clearance = height > 0 ? height + 14 : 0;
+        const clearance = height > 0 ? height + 30 : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>
@@ -1318,7 +1318,7 @@ const styles = StyleSheet.create({
   viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#fff" },
   feedArea: { flex: 1, backgroundColor: "#050914" },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
-  feedPage: { width: "100%", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
+  feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#050914" },
   mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#050914" },
   doubleTapHeart: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", zIndex: 2 },

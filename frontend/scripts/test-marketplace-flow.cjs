@@ -86,9 +86,12 @@ test("Marketplace media swipes horizontally and details stay folded until reques
 
 test("Marketplace feed reserves the measured navigation and snaps one full listing at a time", () => {
   assert.match(marketplace, /onHeightChange=\{height => \{/);
+  assert.match(marketplace, /const clearance = height > 0 \? height \+ 30 : 0/);
   assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
   assert.match(marketplace, /snapToInterval=\{pageHeight\}/);
   assert.match(marketplace, /itemVisiblePercentThreshold: 80/);
+  assert.match(marketplace, /getItemLayout=\{\(_, index\) => \(\{ length: pageHeight, offset: pageHeight \* index, index \}\)\}/);
+  assert.match(marketplace, /feedPage: \{[^}]*maxWidth: 680[^}]*alignSelf: "center"/);
 });
 
 test("Marketplace plays only the active listing audio or video and exposes sound fallbacks", () => {
@@ -140,6 +143,8 @@ test("Marketplace product summary sits at the bottom without a separate backgrou
   assert.match(marketplace, /listingDetails: \{ position: "absolute", left: 0, right: 72, bottom: 10,/);
   assert.doesNotMatch(marketplace, /listingDetails: \{[^}]*backgroundColor/);
   assert.match(marketplace, /mediaStage: \{ flex: 1, minHeight: 220,/);
+  assert.match(marketplace, /contentFit="cover"/);
+  assert.match(marketplace, /objectFit: "cover"/);
   assert.doesNotMatch(marketplace, /mediaStageExpanded/);
   assert.match(marketplace, /detailsExpanded \? "Voir moins" : "Voir plus"/);
   assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
