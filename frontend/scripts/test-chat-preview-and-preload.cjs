@@ -172,6 +172,8 @@ test("Pending messages show a spinning clock icon without En attente de connexio
 test("Voice messages are compact and switch from green to blue once played", () => {
   const voice = fs.readFileSync(path.join(frontendRoot, "src/components/VoiceMessage.tsx"), "utf8");
   assert.match(voice, /width:\s*34,\s*height:\s*34/);
+  assert.match(voice, /avatarWrap:/);
+  assert.match(voice, /senderAvatar\}/);
   assert.match(voice, /height:\s*18/);
   assert.match(voice, /listened \? "#2f80ed" : "#75bd70"/);
   assert.match(voice, /setListened\(true\)/);

@@ -154,7 +154,7 @@ function mergeMessages(existing: Message[], incoming: Message[]) {
   return [...byKey.values()].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
 
-function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPlayed }: { file: Attachment; own: boolean; autoLoad?: boolean; played?: boolean; onPlayed?: () => void }) {
+function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPlayed, avatarUrl, senderName }: { file: Attachment; own: boolean; autoLoad?: boolean; played?: boolean; onPlayed?: () => void; avatarUrl?: string | null; senderName?: string }) {
   const viewOnce = Boolean(file.view_once && !own);
   const [src, setSrc] = useState(() => (!viewOnce ? getMemoryCachedMediaUrl(file.id) || "" : ""));
   const [progress, setProgress] = useState(() => (!viewOnce && getMemoryCachedMediaUrl(file.id) ? 100 : 0));
@@ -239,6 +239,8 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPl
     viewOnce={viewOnce}
     played={played}
     onPlayed={onPlayed}
+    avatarUrl={avatarUrl}
+    senderName={senderName}
   />;
 }
 
@@ -1672,6 +1674,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 </Text>}
                 {message.attachments?.filter(file => file.mime.startsWith("audio/")).map(file => {
                   const peers = conversation.members.filter(memberId => memberId !== userId);
+                  const senderProfile = conversation.member_profiles.find(person => person.id === message.sender_id);
+                  const voiceAvatar = senderProfile?.avatar || (!own ? otherPhoto : undefined);
+                  const voiceSenderName = senderProfile?.username || message.sender_name || conversation.title;
                   const voicePlayed = playedVoices.has(file.id)
                     || (own
                       ? peers.some(peerId => message.played_by?.includes(peerId))
@@ -1681,8 +1686,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                       <Text style={styles.onceSenderTagText}>① Vue unique</Text>
                     </View>}
                     {file.local_url
-                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} testID={`messenger-pending-voice-${message.client_id}`} />
-                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} autoLoad={visualSettings.auto_load_media !== false} />}
+                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} testID={`messenger-pending-voice-${message.client_id}`} />
+                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} autoLoad={visualSettings.auto_load_media !== false} />}
                     {file.uploading && <Text style={styles.uploadingText}>Envoi du vocal…</Text>}
                   </View>;
                 })}
