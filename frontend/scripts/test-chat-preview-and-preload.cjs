@@ -235,6 +235,19 @@ test("View-once toggle and clear badge work across media, voices, and files", ()
   assert.match(thread, /messenger-voice-once-badge-/);
 });
 
+test("Emoji-only messages render real Noto animated WebP emojis instead of scaling/blinking", () => {
+  const animated = loadTs("src/messenger/animatedEmoji.ts");
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+
+  assert.equal(animated.notoAnimatedEmojiUrl("🔥"), "https://fonts.gstatic.com/s/e/notoemoji/latest/1f525/512.webp");
+  assert.equal(animated.notoAnimatedEmojiUrl("😊"), "https://fonts.gstatic.com/s/e/notoemoji/latest/1f60a/512.webp");
+  assert.equal(animated.notoAnimatedEmojiUrl("❤️"), "https://fonts.gstatic.com/s/e/notoemoji/latest/2764/512.webp");
+  assert.equal(animated.notoAnimatedEmojiUrl("😂"), "https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/512.webp");
+  assert.match(thread, /function AnimatedEmojiGlyph/);
+  assert.match(thread, /notoAnimatedEmojiUrl\(emoji\)/);
+  assert.match(thread, /testID="messenger-animated-emoji"/);
+});
+
 test("Marketplace locks mobile web viewport and applies CSS scroll-snap per listing", () => {
   const marketplace = fs.readFileSync(path.join(frontendRoot, "app/(app)/marketplace.tsx"), "utf8");
   assert.match(marketplace, /window\.visualViewport/);

@@ -13,6 +13,7 @@ import {
   saveCachedMessages, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
 } from "./offlineCache";
 import { getMessagePreview } from "./messagePreview";
+import { notoAnimatedEmojiUrl, splitEmojiGraphemes } from "./animatedEmoji";
 import { formatLastSeen } from "./presenceFormat";
 import { storage } from "@/src/utils/storage";
 import ScheduledMessages from "./ScheduledMessages";
@@ -74,15 +75,33 @@ function AnimatedReactionChip({ emoji, ids, userId, onPress, testID }: {
     </Animated.View>
   );
 }
+function AnimatedEmojiGlyph({ emoji, size, style }: { emoji: string; size: number; style: any }) {
+  const [failed, setFailed] = useState(false);
+  const url = useMemo(() => notoAnimatedEmojiUrl(emoji), [emoji]);
+  if (!url || failed) {
+    return <Text style={[style, { fontSize: Math.round(size * 0.72), lineHeight: Math.round(size * 0.92) }]}>{emoji}</Text>;
+  }
+  return (
+    <Image
+      source={{ uri: url }}
+      style={{ width: size, height: size }}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
+      accessibilityLabel={emoji}
+    />
+  );
+}
+
 function AnimatedEmojiMessage({ text, style }: { text: string; style: any }) {
-  const scale = useRef(new Animated.Value(0.55)).current;
-  useEffect(() => {
-    Animated.sequence([
-      Animated.spring(scale, { toValue: 1.12, damping: 6, stiffness: 240, mass: 0.6, useNativeDriver: true }),
-      Animated.spring(scale, { toValue: 1, damping: 8, stiffness: 220, mass: 0.7, useNativeDriver: true }),
-    ]).start();
-  }, [scale]);
-  return <Animated.Text style={[style, { fontSize: text.trim().length <= 4 ? 38 : 30, lineHeight: 46, transform: [{ scale }] }]}>{text}</Animated.Text>;
+  const emojis = useMemo(() => splitEmojiGraphemes(text), [text]);
+  const size = emojis.length <= 1 ? 68 : emojis.length <= 3 ? 48 : 34;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }} testID="messenger-animated-emoji">
+      {emojis.map((emoji, index) => (
+        <AnimatedEmojiGlyph key={`${index}-${emoji}`} emoji={emoji} size={size} style={style} />
+      ))}
+    </View>
+  );
 }
 const isEmojiOnlyMessage = (value: string) => {
   const text = value.trim();
