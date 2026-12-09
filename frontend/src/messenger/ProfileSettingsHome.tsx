@@ -199,7 +199,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: 18,
     paddingTop: 20,
-    paddingBottom: 32,
+    paddingBottom: 120,
   },
   content: {
     width: "100%",

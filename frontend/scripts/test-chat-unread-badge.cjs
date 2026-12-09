@@ -40,7 +40,13 @@ test("badge is hidden at zero and stays compact for large totals", () => {
   assert.equal(unreadBadgeLabel(100), "99+");
 });
 
-test("navigation badge only loads for an existing Chat session and refreshes live", () => {
+test("navigation opens a verified Chat session so the unread badge works on web and PWA", () => {
+  assert.match(nav, /Open the verified Chat session while the main platform is active/);
+  assert.match(nav, /wasChatExplicitlyLoggedOut\(\)/);
+  assert.match(nav, /ensureChatSession\(userId\)/);
+  assert.match(nav, /api\.get<[\s\S]{0,250}>\("\/identity\/state"/);
+  assert.match(nav, /api\.post\("\/identity\/chat\/open"/);
+  assert.match(nav, /const opened = await refreshChat\(\)/);
   assert.match(nav, /if \(!chatUser\?\.id\) \{\s*setUnreadMessages\(0\)/);
   assert.match(nav, /messengerApi\.conversations\(false\)/);
   assert.match(nav, /messengerApi\.conversations\(true\)/);
@@ -50,4 +56,5 @@ test("navigation badge only loads for an existing Chat session and refreshes liv
   assert.match(nav, /\["message", "updated", "read", "delivered"\]\.includes\(data\.type\)/);
   assert.match(nav, /testID="bottom-nav-chat-badge"/);
   assert.match(nav, /setUnreadMessages\(sumUnreadMessages\(\[\.\.\.active, \.\.\.archived\]\)\)/);
+  assert.match(nav, /navTransition\.toChat\(\(\) => router\.push\("\/messenger"/);
 });

@@ -20,7 +20,7 @@ type ProfileSection =
   | "Notifications" | "Stockage et données";
 
 type Session = {
-  id: string; device: string; created_at: string; last_seen: string;
+  id: string; device: string; device_name?: string | null; created_at: string; last_seen: string;
   expires_at: string; current: boolean;
 };
 type Settings = {
@@ -40,6 +40,14 @@ type Props = {
 };
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
+const maskEmail = (email?: string) => {
+  const value = email?.trim() || "";
+  const separator = value.lastIndexOf("@");
+  if (separator <= 0 || separator === value.length - 1) return value ? "Adresse e-mail masquée" : "Non renseigné";
+  const local = value.slice(0, separator);
+  const domain = value.slice(separator + 1);
+  return `${local.slice(0, 3)}${"•".repeat(Math.max(3, local.length - 3))}@${domain}`;
+};
 const isProfileSection = (name: string): name is ProfileSection => [
   "Appareils connectés", "Compte", "Confidentialité", "Listes", "Discussions",
   "Apparence", "Diffusions", "Accessibilité", "Langue de l’application",
@@ -271,7 +279,7 @@ export default function ProfileSettingsPanel({ user, onOpenContacts, onOpenChats
           <TouchableOpacity onPress={() => void loadSessions()} style={styles.refresh}><Text style={styles.actionText}>Actualiser</Text><Ionicons name="refresh-outline" size={18} color={blue} /></TouchableOpacity>
           {sessionsLoading && !sessions.length ? <ActivityIndicator color={blue} /> : null}
           {sessions.map(session => <View key={session.id} style={styles.settingRow}>
-            <View style={styles.infoCopy}><Text style={styles.rowTitle}>{session.device || "Appareil inconnu · Navigateur inconnu"}{session.current ? " · Cet appareil" : ""}</Text><Text style={styles.secondary}>Dernière activité : {new Date(session.last_seen).toLocaleString()}</Text></View>
+            <View style={styles.infoCopy}><Text style={styles.rowTitle}>{session.device || "Appareil inconnu · Navigateur inconnu"}{session.current ? " · Cet appareil" : ""}{session.device_name ? ` (${session.device_name})` : ""}</Text><Text style={styles.secondary}>Dernière activité : {new Date(session.last_seen).toLocaleString()}</Text></View>
             {!session.current && <TouchableOpacity onPress={() => void revokeSession(session.id)} accessibilityRole="button" accessibilityLabel="Terminer cette session"><Text style={styles.dangerText}>Déconnecter</Text></TouchableOpacity>}
           </View>)}
           {!sessionsLoading && sessions.length === 0 ? <Text style={styles.secondary}>Aucune session disponible.</Text> : null}
@@ -292,7 +300,7 @@ export default function ProfileSettingsPanel({ user, onOpenContacts, onOpenChats
             </View>
             {usernameNotice ? <Text style={styles.usernameNotice}>{usernameNotice}</Text> : null}
           </View>
-          <View style={styles.settingRow}><View><Text style={styles.secondary}>E-mail</Text><Text style={styles.rowTitle}>{user.email || "Non renseigné"}</Text></View></View>
+          <View style={styles.settingRow}><View><Text style={styles.secondary}>E-mail</Text><Text style={styles.rowTitle} testID="profile-settings-masked-email">{maskEmail(user.email)}</Text></View></View>
           <View style={styles.settingRow}><View><Text style={styles.secondary}>Téléphone</Text><Text style={styles.rowTitle}>{user.phone || "Non renseigné"}</Text></View></View>
           {action("Réinitialiser le mot de passe", () => router.push("/forgot-password" as any), "lock-closed-outline")}
           <View style={styles.personalLink}>
@@ -405,7 +413,7 @@ export default function ProfileSettingsPanel({ user, onOpenContacts, onOpenChats
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, backgroundColor: "#f4f7fb" },
   detail: { flex: 1, minHeight: 0, backgroundColor: "#f4f7fb", paddingHorizontal: 18, paddingTop: 22 },
-  detailContent: { paddingBottom: 32 },
+  detailContent: { paddingBottom: 120 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 16 },
   back: { width: 42, height: 42, borderRadius: 13, backgroundColor: "#edf4ff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#dfe8f5" },
   title: { flex: 1, color: ink, fontSize: 20, fontWeight: "800", letterSpacing: -0.45 },

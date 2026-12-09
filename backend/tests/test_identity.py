@@ -10,7 +10,7 @@ from mongomock_motor import AsyncMongoMockClient
 
 from auth import JWT_SECRET, create_access_token, get_current_user, hash_password, verify_password
 from identity import register_account, router
-from identity_core import COOKIE, device_label, digest, initialize, now, touch_chat_session
+from identity_core import COOKIE, device_label, device_model_name, digest, initialize, now, touch_chat_session
 from messenger import api as messenger_router
 from messenger_core import initialize as initialize_chat
 from models import LoginIn, RegisterIn
@@ -499,6 +499,43 @@ def test_chat_device_list_excludes_inactive_revoked_and_expired_sessions(identit
 ])
 def test_device_label_recognizes_common_platforms_and_falls_back(user_agent, expected):
     assert device_label(user_agent) == expected
+
+
+def test_device_model_name_uses_client_model_and_android_user_agent():
+    android_ua = (
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+        "AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+    )
+    assert device_model_name(android_ua) == "Pixel 8"
+    assert device_model_name(android_ua, "InfiniCode66") == "InfiniCode66"
+    assert device_model_name("Mozilla/5.0 (Linux; Android 10; K) Chrome/131.0") is None
+    assert device_model_name(android_ua, "  Infinix\x00 NOTE 30  ") == "Infinix NOTE 30"
+
+
+def test_chat_sessions_return_real_device_model_name(identity_app):
+    android_ua = (
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+        "AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+    )
+    verify(
+        identity_app,
+        token=create_access_token("legacy", "user"),
+        email="legacy@example.com",
+        extra_headers={"User-Agent": android_ua},
+    )
+
+    response = identity_app[1].get(
+        "/api/identity/chat/sessions",
+        headers={"X-SPV-Device-Name": "InfiniCode66"},
+    )
+
+    assert response.status_code == 200
+    session = response.json()[0]
+    assert session["device"] == "Android · Chrome"
+    assert session["device_name"] == "InfiniCode66"
+    assert session["current"] is True
+    stored = run(identity_app[0].state.db.identity_chat_sessions.find_one({"id": session["id"]}))
+    assert stored["device_name"] == "InfiniCode66"
 
 
 def test_chat_sessions_format_legacy_user_agents_without_changing_revocation_target(identity_app):

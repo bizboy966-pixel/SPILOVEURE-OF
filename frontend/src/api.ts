@@ -33,6 +33,38 @@ function isAdminRequest(path: string): boolean {
   return path === "/admin" || path.startsWith("/admin/");
 }
 
+let clientDeviceNamePromise: Promise<string | null> | null = null;
+
+function normalizeClientDeviceName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
+  return name || null;
+}
+
+function getClientDeviceName(): Promise<string | null> {
+  if (!clientDeviceNamePromise) {
+    clientDeviceNamePromise = (async () => {
+      if (Platform.OS === "android") {
+        return normalizeClientDeviceName(Platform.constants.Model);
+      }
+      if (Platform.OS === "web" && typeof navigator !== "undefined") {
+        const userAgentData = (navigator as any).userAgentData;
+        if (typeof userAgentData?.getHighEntropyValues === "function") {
+          try {
+            const details = await userAgentData.getHighEntropyValues(["model"]);
+            return normalizeClientDeviceName(details?.model);
+          } catch {
+            return normalizeClientDeviceName(userAgentData.model);
+          }
+        }
+        return normalizeClientDeviceName(userAgentData?.model);
+      }
+      return null;
+    })();
+  }
+  return clientDeviceNamePromise;
+}
+
 export function setAuthToken(token: string | null) {
   _authToken = token;
   if (!token) setAdminStepUpToken(null);
@@ -127,6 +159,15 @@ async function request<T = any>(
   };
   if (Platform.OS === "android" || Platform.OS === "ios") {
     h["X-SPV-App-Platform"] = Platform.OS;
+  }
+  const identityPath = path.split("?")[0];
+  const sendsDeviceMetadata = identityPath === "/identity/email/verify" ||
+    identityPath === "/identity/chat/open" ||
+    identityPath === "/identity/preview/chat/open" ||
+    identityPath.startsWith("/identity/chat/");
+  if (sendsDeviceMetadata) {
+    const deviceName = await getClientDeviceName();
+    if (deviceName) h["X-SPV-Device-Name"] = deviceName;
   }
   if (auth) {
     // Prefer in-memory cache (set synchronously after login). Fall back to

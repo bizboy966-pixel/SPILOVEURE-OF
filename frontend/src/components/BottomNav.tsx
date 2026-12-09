@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Animated, AppState, Modal, StyleSheet, Text, TouchableOpacity, View, Platform, Linking } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, usePathname } from "expo-router";
@@ -12,7 +12,13 @@ import { saveCachedConversations } from "../messenger/offlineCache";
 import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
-import { clearChatLogoutMarker } from "../chat/chatLaunchState";
+import { clearChatLogoutMarker, wasChatExplicitlyLoggedOut } from "../chat/chatLaunchState";
+
+type ChatEntryResult =
+  | { status: "ready" }
+  | { status: "verification" }
+  | { status: "conflict" }
+  | { status: "unavailable" };
 
 /**
  * Floating bottom navigation (v14 — mockup-driven refresh).
@@ -70,9 +76,96 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
   const [unreadMessages, setUnreadMessages] = useState<number>(0);
   const { guardedNavigate, showModal } = useActivationGuard();
   const { user } = useAuth();
-  const { user: chatUser, refresh: refreshChat } = useChat();
+  const { user: chatUser, loading: chatLoading, refresh: refreshChat } = useChat();
   const navTransition = useNavigationTransition();
   const navY = React.useRef(new Animated.Value(0)).current;
+  const chatEntryRequest = useRef<{ userId: string; promise: Promise<ChatEntryResult> } | null>(null);
+  const chatBootstrapAttempted = useRef<string | null>(null);
+
+  const ensureChatSession = useCallback(async (expectedUserId: string): Promise<ChatEntryResult> => {
+    const pending = chatEntryRequest.current;
+    if (pending?.userId === expectedUserId) return pending.promise;
+
+    const promise = (async (): Promise<ChatEntryResult> => {
+      const main = await api.get<{
+        user?: { id: string };
+        email_verified: boolean;
+        chat_access_allowed?: boolean;
+        main_authenticated?: boolean;
+        chat_authenticated?: boolean;
+      }>("/identity/state", { credentials: "include" });
+      if (!main.user?.id || main.user.id !== expectedUserId) return { status: "conflict" };
+
+      let existing: { user?: { id: string } } | null = null;
+      try {
+        existing = await api.get("/identity/chat/session", { auth: false, credentials: "include" });
+      } catch (error: any) {
+        if (error?.status !== 401) throw error;
+      }
+      if (existing?.user?.id && existing.user.id !== expectedUserId) return { status: "conflict" };
+
+      if (!(main.chat_access_allowed ?? main.email_verified) ||
+          !(main.main_authenticated || main.chat_authenticated)) {
+        return { status: "verification" };
+      }
+      if (!existing) {
+        await api.post("/identity/chat/open", undefined, { credentials: "include" });
+      }
+      const opened = await refreshChat();
+      if (opened?.id !== expectedUserId) return { status: "unavailable" };
+      await clearChatLogoutMarker();
+      return { status: "ready" };
+    })();
+    const request = { userId: expectedUserId, promise };
+    chatEntryRequest.current = request;
+    try {
+      return await promise;
+    } finally {
+      if (chatEntryRequest.current === request) chatEntryRequest.current = null;
+    }
+  }, [refreshChat]);
+
+  // Open the verified Chat session while the main platform is active so the
+  // unread badge and web-push bootstrap work before the user taps Chat.
+  useEffect(() => {
+    if (!user?.id || chatLoading || chatUser?.id) {
+      if (!user?.id) chatBootstrapAttempted.current = null;
+      return;
+    }
+    const userId = user.id;
+    let stopped = false;
+    const attemptBootstrap = async () => {
+      if (stopped || chatBootstrapAttempted.current === userId) return;
+      chatBootstrapAttempted.current = userId;
+      try {
+        if (await wasChatExplicitlyLoggedOut()) return;
+        const result = await ensureChatSession(userId);
+        if (!stopped && (result.status === "verification" || result.status === "unavailable")) {
+          chatBootstrapAttempted.current = null;
+        }
+      } catch {
+        if (!stopped) chatBootstrapAttempted.current = null;
+      }
+    };
+    const retryOnResume = () => {
+      chatBootstrapAttempted.current = null;
+      void attemptBootstrap();
+    };
+    void attemptBootstrap();
+    const appStateSubscription = AppState.addEventListener("change", state => {
+      if (state === "active") retryOnResume();
+    });
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.addEventListener("focus", retryOnResume);
+    }
+    return () => {
+      stopped = true;
+      appStateSubscription.remove();
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.removeEventListener("focus", retryOnResume);
+      }
+    };
+  }, [chatLoading, chatUser?.id, ensureChatSession, user?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -223,20 +316,25 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
       }
       (async () => {
         try {
-          const main = await api.get<{ user: { id: string }; email_verified: boolean; chat_access_allowed?: boolean; main_authenticated?: boolean; chat_authenticated?: boolean }>("/identity/state", { credentials: "include" });
-          const existing = await api.get<{ user: { id: string } }>("/identity/chat/session", { auth: false, credentials: "include" }).catch(() => null);
-          if (existing && existing.user?.id !== main.user?.id) {
+          if (!user?.id) {
+            router.push("/verify-email?source=chat&returnTo=%2Fmessenger" as any);
+            return;
+          }
+          const result = await ensureChatSession(user.id);
+          if (result.status === "conflict") {
             if (typeof window !== "undefined") window.alert(t("chat.session_conflict"));
             return;
           }
-          if (!(main.chat_access_allowed ?? main.email_verified) || !(main.main_authenticated || main.chat_authenticated)) { router.push("/verify-email" as any); return; }
-          await api.post("/identity/chat/open", undefined, { credentials: "include" });
-          await refreshChat();
-          await clearChatLogoutMarker();
+          if (result.status === "verification") {
+            router.push("/verify-email?source=chat&returnTo=%2Fmessenger" as any);
+            return;
+          }
+          if (result.status !== "ready") throw new Error("Impossible d’ouvrir la session Chat.");
           navTransition.toChat(() => router.push("/messenger" as any));
         } catch (e: any) {
-          if (e?.status === 401) router.push("/verify-email" as any);
+          if (e?.status === 401) router.push("/verify-email?source=chat&returnTo=%2Fmessenger" as any);
           else if (e?.detail && typeof window !== "undefined") window.alert(e.detail);
+          else if (e?.message && typeof window !== "undefined") window.alert(e.message);
           else router.push("/verify-email" as any);
         }
       })();

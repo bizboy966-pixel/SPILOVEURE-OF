@@ -50,3 +50,15 @@ Les textes, conversations et métadonnées du Chat restent dans MongoDB sur le V
 **Why:** L’utilisateur veut éviter de surcharger le VPS avec les fichiers envoyés dans les conversations.
 
 **How to apply:** Ne pas déplacer les textes ni les métadonnées de MongoDB vers R2. Garder les clés R2 hors du code et des messages; préserver l’écoute unique via un accès protégé; conserver les fichiers locaux tant qu’une migration vers R2 n’a pas été vérifiée. La conversion vidéo des stickers peut utiliser un fichier temporaire sur le VPS, mais le sticker final est stocké dans R2.
+
+L’enregistrement vocal du composeur démarre seulement après un appui suivi d’un glissement vers le haut ; ce geste verrouille l’enregistrement. Un simple tap ne démarre pas de vocal. Garder le bouton micro visuellement séparé du champ et à sa place actuelle à droite.
+
+**Why:** l’utilisateur a choisi le démarrage au glissement vers le haut plutôt qu’au simple appui, et a demandé que le bouton ne soit plus collé à la saisie.
+
+**How to apply:** préserver ce geste et les commandes d’envoi/annulation lors des futures modifications de la barre de saisie.
+
+Les pages de paramètres du profil doivent laisser assez d’espace de défilement sous leur dernier élément pour qu’il puisse remonter entièrement au-dessus de la barre de navigation fixe.
+
+**Why:** l’utilisateur a signalé que la dernière explication de la section « Compte », comme « Changer de numéro », était masquée par la navigation inférieure.
+
+**How to apply:** conserver une marge basse suffisante sur la page d’accueil des paramètres et sur chaque section défilable ; ajuster cette marge si la hauteur ou la position de la navigation fixe change.

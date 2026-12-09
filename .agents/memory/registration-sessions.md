@@ -38,3 +38,9 @@ Les liens personnels SPILOVEURE Chat et le lien de support configuré doivent ou
 **Why:** L’utilisateur a demandé que les liens personnels et le bouton Support ouvrent directement la discussion, y compris après vérification e-mail.
 
 **How to apply:** Reconnaître seulement les liens de profil Chat SPILOVEURE comme routes internes. Préserver le nom d’utilisateur dans le retour de vérification et ne pas transformer les URL externes en destinations internes.
+
+Dans « Appareils connectés », afficher le modèle matériel réel entre parenthèses après l’indication de l’appareil courant, lorsque le navigateur ou l’application le transmet. Ne jamais inventer un modèle : certains navigateurs ne révèlent pas le nom personnalisé de l’appareil.
+
+**Why:** L’utilisateur a demandé que la ligne « Android · Chrome · Cet appareil » indique aussi le véritable nom du téléphone.
+
+**How to apply:** Préférer le modèle fourni par les informations de plateforme et compléter avec le modèle Android présent dans l’ancien User-Agent. Si aucun modèle n’est accessible, ne pas le présenter comme connu.

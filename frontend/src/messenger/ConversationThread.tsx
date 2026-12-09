@@ -406,10 +406,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     active: false,
     started: false,
     locked: false,
-    releasePending: false,
     startY: 0,
-    timer: null as ReturnType<typeof setTimeout> | null,
-    suppressPress: false,
   });
   const localVoiceUrls = useRef(new Set<string>());
   const discardRecording = useRef(false);
@@ -695,7 +692,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     return () => clearInterval(timer);
   }, [recording, recordingPaused]);
   useEffect(() => () => {
-    if (voiceHold.current.timer) clearTimeout(voiceHold.current.timer);
     voiceHold.current.active = false;
     discardRecording.current = true;
     sendRecordingAfterStop.current = false;
@@ -1296,11 +1292,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     if (context && context.state !== "closed") void context.close().catch(() => {});
   };
   const cancelVoiceRecording = () => {
-    if (voiceHold.current.timer) clearTimeout(voiceHold.current.timer);
     voiceHold.current.active = false;
     voiceHold.current.started = false;
     voiceHold.current.locked = false;
-    voiceHold.current.releasePending = false;
     setRecordingLocked(false);
     discardRecording.current = true;
     sendRecordingAfterStop.current = false;
@@ -1333,7 +1327,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     const rec = recorder.current;
     if (!rec || rec.state === "inactive") return;
     voiceHold.current.active = false;
-    voiceHold.current.releasePending = false;
     sendRecordingAfterStop.current = true;
     setVoiceSending(true);
     rec.stop();
@@ -1409,15 +1402,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       setRecordingLocked(voiceHold.current.locked);
       setRecording(true);
       rec.start(100);
-      if (voiceHold.current.releasePending && !voiceHold.current.locked) {
-        voiceHold.current.releasePending = false;
-        requestAnimationFrame(sendVoiceRecording);
-      }
     } catch {
       voiceHold.current.active = false;
       voiceHold.current.started = false;
       voiceHold.current.locked = false;
-      voiceHold.current.releasePending = false;
       setRecordingLocked(false);
       if (typeof window !== "undefined") window.alert("Autorisez le microphone pour enregistrer.");
     }
@@ -1425,51 +1413,26 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const startVoiceHold = (event: any) => {
     if (recording || voiceSending) return;
     const hold = voiceHold.current;
-    if (hold.timer) clearTimeout(hold.timer);
     hold.active = true;
     hold.started = false;
     hold.locked = false;
-    hold.releasePending = false;
-    hold.suppressPress = false;
     hold.startY = Number(event?.nativeEvent?.pageY) || 0;
-    hold.timer = setTimeout(() => {
-      hold.timer = null;
-      if (!hold.active) return;
-      hold.started = true;
-      void voice();
-    }, 280);
   };
   const moveVoiceHold = (event: any) => {
     const hold = voiceHold.current;
-    if (!hold.active || !hold.started || hold.locked) return;
+    if (!hold.active || hold.started || hold.locked) return;
     const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent?.changedTouches?.[0];
     const currentY = Number(touch?.pageY ?? event?.nativeEvent?.pageY);
     if (!Number.isFinite(currentY) || hold.startY <= 0 || hold.startY - currentY < 72) return;
+    hold.started = true;
     hold.locked = true;
     setRecordingLocked(true);
+    void voice();
   };
   const finishVoiceHold = () => {
     const hold = voiceHold.current;
-    if (hold.timer) {
-      clearTimeout(hold.timer);
-      hold.timer = null;
-    }
     if (!hold.active) return;
     hold.active = false;
-    if (!hold.started) return;
-    hold.suppressPress = true;
-    setTimeout(() => { hold.suppressPress = false; }, 500);
-    if (hold.locked) return;
-    const rec = recorder.current;
-    if (rec && rec.state !== "inactive") sendVoiceRecording();
-    else hold.releasePending = true;
-  };
-  const pressVoiceButton = () => {
-    if (voiceHold.current.suppressPress) {
-      voiceHold.current.suppressPress = false;
-      return;
-    }
-    if (!voiceHold.current.started) void voice();
   };
   const forward = async (target: Conversation) => {
     if (!forwarding) return;
@@ -1558,6 +1521,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       style={[styles.thread, { backgroundColor: darkMode ? "#111827" : "#b9e3d9" }]}
       onTouchMove={moveVoiceHold}
       onTouchEnd={finishVoiceHold}
+      onTouchCancel={finishVoiceHold}
+      onPointerMove={Platform.OS === "web" ? moveVoiceHold : undefined}
+      onPointerUp={Platform.OS === "web" ? finishVoiceHold : undefined}
+      onPointerCancel={Platform.OS === "web" ? finishVoiceHold : undefined}
     >
       {!darkMode && <ChatWallpaper />}
       <View style={[styles.threadHead, darkMode && styles.threadHeadDark]}>
@@ -1808,44 +1775,47 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         onTogglePause={toggleVoicePause}
         onToggleViewOnce={toggleRecordingViewOnce}
         onSend={sendVoiceRecording}
-      /> : <View style={[styles.composer, darkMode && { backgroundColor: "#1b2635", borderColor: "#344153" }]}>
-        <TouchableOpacity onPress={toggleEmojiPicker} style={styles.composerIcon} accessibilityLabel={emojiPickerOpen ? "Revenir au clavier pour écrire" : "Choisir un emoji"} testID="messenger-emoji-toggle"><Ionicons name={emojiPickerOpen ? "keypad-outline" : "happy-outline"} size={23} color={blue} /></TouchableOpacity>
-        <View
-          style={styles.inputShell}
-          onLayout={event => {
-            const width = Math.max(48, event.nativeEvent.layout.width - 58);
-            if (Math.abs(width - composerTextWidth.current) > 4) {
-              composerTextWidth.current = width;
-              setComposerInputHeight(composerHeightFor(draftValue.current, width));
-            }
-          }}
-        >
-          <TextInput
-            ref={composerInput}
-            value={text}
-            onChangeText={value => {
-              composerSelectionRef.current = { start: value.length, end: value.length };
-              updateComposer(value);
+      /> : <View style={styles.composer}>
+        <View style={[styles.composerInputBar, darkMode && styles.composerInputBarDark]}>
+          <TouchableOpacity onPress={toggleEmojiPicker} style={styles.composerIcon} accessibilityLabel={emojiPickerOpen ? "Revenir au clavier pour écrire" : "Choisir un emoji"} testID="messenger-emoji-toggle"><Ionicons name={emojiPickerOpen ? "keypad-outline" : "happy-outline"} size={23} color={blue} /></TouchableOpacity>
+          <View
+            style={styles.inputShell}
+            onLayout={event => {
+              const width = Math.max(48, event.nativeEvent.layout.width - 58);
+              if (Math.abs(width - composerTextWidth.current) > 4) {
+                composerTextWidth.current = width;
+                setComposerInputHeight(composerHeightFor(draftValue.current, width));
+              }
             }}
-            onFocus={() => setEmojiPickerOpen(false)}
-            onSelectionChange={event => { composerSelectionRef.current = event.nativeEvent.selection; }}
-            editable={canSend}
-            placeholder={canSend ? "Message" : "Lecture seule"}
-            multiline
-            blurOnSubmit={false}
-            scrollEnabled={composerInputHeight >= 176}
-            style={[styles.input, { height: composerInputHeight }, !canSend && styles.readOnlyInput]}
-          />
-          {canSend && <TouchableOpacity onPress={() => setComposerActionsOpen(true)} style={styles.inputAttach} accessibilityLabel="Pièce jointe et options" testID="messenger-composer-actions"><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
+          >
+            <TextInput
+              ref={composerInput}
+              value={text}
+              onChangeText={value => {
+                composerSelectionRef.current = { start: value.length, end: value.length };
+                updateComposer(value);
+              }}
+              onFocus={() => setEmojiPickerOpen(false)}
+              onSelectionChange={event => { composerSelectionRef.current = event.nativeEvent.selection; }}
+              editable={canSend}
+              placeholder={canSend ? "Message" : "Lecture seule"}
+              multiline
+              blurOnSubmit={false}
+              scrollEnabled={composerInputHeight >= 176}
+              style={[styles.input, { height: composerInputHeight }, !canSend && styles.readOnlyInput]}
+            />
+            {canSend && <TouchableOpacity onPress={() => setComposerActionsOpen(true)} style={styles.inputAttach} accessibilityLabel="Pièce jointe et options" testID="messenger-composer-actions"><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
+          </View>
         </View>
         {canSend && (text.trim() || editing
             ? <TouchableOpacity style={styles.sendButton} onPress={() => editing ? action(editing, "edit", { text }).then(ok => { if (ok) { setEditing(null); changeDraft(""); } }) : send()} accessibilityLabel="Envoyer le message" testID="messenger-send"><Image source={logo} style={styles.sendLogo} resizeMode="contain" testID="messenger-send-brand" /></TouchableOpacity>
             : <TouchableOpacity
-              onPress={pressVoiceButton}
               onPressIn={startVoiceHold}
               onPressOut={finishVoiceHold}
               style={styles.recordButton}
-              accessibilityLabel="Maintenir puis glisser vers le haut pour verrouiller l’enregistrement vocal"
+              accessibilityRole="button"
+              accessibilityLabel="Glisser vers le haut pour démarrer et verrouiller l’enregistrement vocal"
+              accessibilityHint="Appuyez sur le micro et faites glisser votre doigt vers le haut."
               testID="messenger-record-voice"
             ><Ionicons name="mic" size={22} color="#fff" /></TouchableOpacity>)}
       </View>}
@@ -2109,9 +2079,11 @@ const styles = StyleSheet.create({
    pickerTabTextDark: { color: "#aab5c4" },
    pickerTabTextActive: { color: blue },
    pickerContent: { flex: 1, minHeight: 0, overflow: "hidden" },
-  composer: { alignSelf: "stretch", minHeight: 58, minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "flex-end", backgroundColor: "#fffefa", marginHorizontal: 10, marginBottom: 8, paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4, flexShrink: 0 },
+  composer: { alignSelf: "stretch", minHeight: 58, minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "flex-end", marginHorizontal: 10, marginBottom: 8, gap: 10, flexShrink: 0 },
+  composerInputBar: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: "row", alignItems: "flex-end", backgroundColor: "#fffefa", paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
+  composerInputBarDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
   composerIcon: { width: 37, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 21, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0 }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
+  sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
   composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end", paddingHorizontal: 12, paddingBottom: 16 }, composerActionsDismiss: { flex: 1 }, composerActionsSheet: { backgroundColor: "#fff", borderRadius: 22, padding: 12 }, actionsTitle: { color: ink, fontSize: 16, fontWeight: "800", paddingHorizontal: 9, paddingBottom: 8 }, composerActionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 10, borderTopWidth: 1, borderColor: "#edf0f5" }, composerActionText: { color: ink, fontSize: 14, fontWeight: "600" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "center", alignItems: "center", padding: 20 }, forwardModal: { backgroundColor: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 380 }, modalTitle: { fontSize: 18, fontWeight: "800", color: ink, marginBottom: 12 }, targetRow: { minHeight: 48, borderBottomWidth: 1, borderColor: "#edf0f4", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, targetName: { color: ink, fontWeight: "700" }, deleteOption: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderColor: "#edf0f4" }, deleteCancel: { alignItems: "flex-end", paddingTop: 10 },
 });

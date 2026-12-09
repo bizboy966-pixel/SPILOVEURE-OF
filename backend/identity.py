@@ -17,7 +17,7 @@ from auth import create_access_token, hash_password, verify_password
 from email_delivery import MailUnavailable, VerificationEmailSender
 from identity_core import (
     CHAT_SESSION_ACTIVE_WINDOW, COOKIE, bearer_identity, check_origin, cookie_identity,
-    cookie_secure, device_label, digest, establish_chat, identity, now, rate_limit, remote_key,
+    cookie_secure, device_label, device_model_name, digest, establish_chat, identity, now, rate_limit, remote_key,
     renew_chat, require_chat, safe_user, state,
 )
 from identity_policy import (
@@ -241,15 +241,32 @@ async def chat_session(request: Request, response: Response, user=Depends(requir
 
 @router.get("/chat/sessions")
 async def chat_sessions(request: Request, user=Depends(require_chat)):
+    db = request.app.state.db
+    current_session_id = request.state.chat_session_id
+    model_name = device_model_name(
+        request.headers.get("user-agent"),
+        request.headers.get("x-spv-device-name"),
+    )
+    if model_name:
+        await db.identity_chat_sessions.update_one(
+            {"id": current_session_id, "user_id": user["id"], "revoked": False},
+            {"$set": {"device_name": model_name}},
+        )
     rows = await request.app.state.db.identity_chat_sessions.find({
         "user_id": user["id"], "email_digest": digest(user["email"].lower()),
         "revoked": False, "last_seen": {"$gt": now() - CHAT_SESSION_ACTIVE_WINDOW},
         "expires_at": {"$gt": now()},
         "absolute_expires_at": {"$gt": now()},
     }).sort("created_at", -1).limit(50).to_list(50)
-    return [{k: row[k] for k in ("id", "created_at", "last_seen", "expires_at")} |
-            {"device": device_label(row.get("device"), row.get("app_platform"))} |
-            {"current": row["id"] == request.state.chat_session_id} for row in rows]
+    return [
+        {k: row[k] for k in ("id", "created_at", "last_seen", "expires_at")} |
+        {
+            "device": device_label(row.get("device"), row.get("app_platform")),
+            "device_name": device_model_name(row.get("device"), row.get("device_name")),
+            "current": row["id"] == current_session_id,
+        }
+        for row in rows
+    ]
 
 
 @router.delete("/chat/sessions/{session_id}")

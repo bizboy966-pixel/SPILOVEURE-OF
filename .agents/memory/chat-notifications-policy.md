@@ -9,6 +9,12 @@ L’utilisateur a choisi de réaliser d’abord les notifications web, avec des 
 
 **How to apply:** Ne pas présenter le choix des sonneries système du téléphone ou la réponse intégrée à une notification Android comme une capacité du navigateur. Ne pas annoncer une livraison site fermé sans vérifier la configuration push, les autorisations et un envoi réel.
 
+Quand le compte principal est connecté et que le Chat est autorisé, créer sa session Chat de façon à charger le compteur de messages non lus dans la navigation principale, sur le site et dans la PWA. Respecter une déconnexion explicite du Chat.
+
+**Why:** L’utilisateur a demandé que les messages non lus apparaissent sur l’entrée Chat dès le tableau de bord et que cette entrée ouvre le Chat.
+
+**How to apply:** N’ouvrir la session automatiquement qu’après contrôle serveur de l’identité et de la vérification e-mail. Ne pas contourner la vérification ni réactiver une session explicitement déconnectée.
+
 « Marquer comme non lu » est un rappel personnel, pas une annulation des reçus de lecture déjà transmis.
 
 **Why:** Les coches bleues représentent une lecture réelle ; les révoquer ferait croire à l’expéditeur que le message n’a jamais été vu.

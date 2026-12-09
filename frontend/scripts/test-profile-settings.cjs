@@ -26,6 +26,16 @@ test("sessions, personal data, privacy and existing notification controls remain
   assert.match(panel, /SPV@\{user\.username\}/);
 });
 
+test("profile settings content clears the fixed navigation and masks the email", () => {
+  const home = read("ProfileSettingsHome.tsx");
+  const panel = read("ProfileSettingsPanel.tsx");
+  assert.match(home, /paddingBottom:\s*120/);
+  assert.match(panel, /detailContent:\s*\{\s*paddingBottom:\s*120\s*\}/);
+  assert.match(panel, /local\.slice\(0,\s*3\)/);
+  assert.match(panel, /@\$\{domain\}/);
+  assert.match(panel, /maskEmail\(user\.email\)/);
+});
+
 test("lists, private broadcasts, appearance and accessibility have real persisted controls", () => {
   const panel = read("ProfileSettingsPanel.tsx");
   const lists = read("ChatListsManager.tsx");
