@@ -215,11 +215,30 @@ test("Chat filter bar, floating bottom bar, and message context menu use compact
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const menu = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessageContextMenu.tsx"), "utf8");
   assert.match(screen, /filters:\s*\{[^}]*minHeight:\s*42/);
-  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*60[^}]*shadowOpacity:\s*0/);
+  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*60/);
+  assert.match(screen, /bottomBar:\s*\{[^\n]*shadowOpacity:\s*0\.16/);
   assert.match(screen, /fab:\s*\{[^}]*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /workspace:\s*\{[^}]*paddingBottom:\s*0/);
   assert.match(menu, /isSticker \? 168 : 196/);
   assert.match(menu, /minHeight:\s*38/);
+});
+
+test("Emoji picker has backspace button, media viewer is fullscreen, and system Back steps back one layer", () => {
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+  const viewer = fs.readFileSync(path.join(frontendRoot, "src/messenger/ProtectedAttachmentViewer.tsx"), "utf8");
+  const profileViewer = fs.readFileSync(path.join(frontendRoot, "src/messenger/ProfilePhotoViewer.tsx"), "utf8");
+  const backHook = fs.readFileSync(path.join(frontendRoot, "src/messenger/useBackNavigation.ts"), "utf8");
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+
+  assert.match(thread, /testID="messenger-picker-backspace"/);
+  assert.match(thread, /deleteBackwardInComposer/);
+  assert.match(viewer, /testID="messenger-media-fullscreen-viewer"/);
+  assert.match(viewer, /testID="messenger-media-viewer-back"/);
+  assert.match(viewer, /fullMedia:\s*\{\s*width:\s*"100%",\s*height:\s*"100%"\s*\}/);
+  assert.match(profileViewer, /useBackLayer\(!!photo,\s*onClose\)/);
+  assert.match(backHook, /window\.addEventListener\("popstate"/);
+  assert.match(backHook, /BackHandler\.addEventListener\("hardwareBackPress"/);
+  assert.match(screen, /useBackLayer\(!!selected/);
 });
 
 test("View-once toggle and clear badge work across media, voices, and files", () => {

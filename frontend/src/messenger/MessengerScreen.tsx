@@ -16,6 +16,7 @@ import PublicChannelsModal from "./PublicChannelsModal";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import { ContactsPanel, FeedPanel, ProfilePanel } from "./CommunityPanels";
 import { useNavigationTransition } from "./NavigationTransition";
+import { useBackLayer } from "./useBackNavigation";
 import { normalizeSpvUsername } from "./userLinks";
 import { setActiveNotificationConversation } from "./notificationRuntime";
 import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
@@ -248,6 +249,15 @@ export default function MessengerScreen() {
       setDeleteConfirmOpen(false);
     }
   }, [tab, selectedIds.length]);
+  useBackLayer(!!selected, () => {
+    setSelected(null);
+    setSelectedMessageId(null);
+    setSelectedMessageConversationId(null);
+    setNotificationReplyTarget(null);
+  });
+  useBackLayer(searchOpen, () => { setSearchOpen(false); setQuery(""); });
+  useBackLayer(deleteConfirmOpen, () => { if (!deletingSelected) setDeleteConfirmOpen(false); });
+  useBackLayer(selectedIds.length > 0, () => { setSelectedIds([]); setDeleteConfirmOpen(false); });
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -335,6 +345,9 @@ export default function MessengerScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [publicChannelsOpen, setPublicChannelsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  useBackLayer(detailsOpen, () => setDetailsOpen(false));
+  useBackLayer(creationOpen, () => setCreationOpen(false));
+  useBackLayer(menuOpen, () => setMenuOpen(false));
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [statusAuthorIds, setStatusAuthorIds] = useState<Set<string>>(new Set());
@@ -956,10 +969,10 @@ const styles = StyleSheet.create({
   rowOpenTitle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowControls: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 10 }, rowOpenPreview: { flex: 1, minWidth: 0 },
    rowMain: { flex: 1, minWidth: 0 }, rowTop: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowTitle: { flex: 1, flexShrink: 1, minWidth: 0, color: "#17263f", fontSize: 14, fontWeight: "800" }, rowTime: { flexShrink: 0, color: "#8994a5", fontSize: 10 }, rowBottom: { flexDirection: "row", alignItems: "center", marginTop: 5, gap: 8 }, previewRow: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }, previewIcon: { flexShrink: 0 }, preview: { flex: 1, minWidth: 0, color: "#748198", fontSize: 12 }, draftText: { color: "#4f78b8" }, rowMarkers: { flexDirection: "row", alignItems: "center", gap: 5 }, unread: { minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: blue }, unreadText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   rowQuickActions: { flexDirection: "row", gap: 12, paddingTop: 5, opacity: .82 }, quickText: { color: blue, fontSize: 10, fontWeight: "700" },
-  fab: { position: "absolute", right: 16, bottom: 78, width: 42, height: 42, borderRadius: 13, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 3, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 2 }, shadowOpacity: .15, shadowRadius: 5 },
+  fab: { position: "absolute", right: 16, bottom: 84, width: 42, height: 42, borderRadius: 13, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 5, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .22, shadowRadius: 8 },
   loading: { padding: 18, gap: 14 }, skeleton: { height: 68, borderRadius: 18, backgroundColor: "#edf2f8" }, emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28 }, featureSoon: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, backgroundColor: chatVisual.paper }, emptyCircle: { width: 62, height: 62, borderRadius: 32, backgroundColor: "#eaf1ff", alignItems: "center", justifyContent: "center" }, emptyTitle: { color: ink, fontSize: 16, fontWeight: "800", textAlign: "center", marginTop: 13 }, emptyCopy: { color: muted, fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 7, maxWidth: 300 }, emptyLink: { color: blue, fontSize: 13, fontWeight: "800", marginTop: 10 }, emptyButton: { marginTop: 17, backgroundColor: blue, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 17 }, emptyButtonText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  bottomDock: { position: "absolute", left: 12, right: 12, bottom: 8, zIndex: 5, backgroundColor: "transparent" }, bottomBar: { height: 60, borderRadius: 18, backgroundColor: chatVisual.paper, borderWidth: 1, borderColor: "rgba(16,32,66,.12)", shadowOpacity: 0, elevation: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 5 },
-  navItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, navIconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center", position: "relative" }, newsBadge: { position: "absolute", right: -9, top: -6, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 9, backgroundColor: "#e3444b", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#fff" }, newsBadgeText: { color: "#fff", fontSize: 9, fontWeight: "900" }, navLabel: { color: "#9ca8b8", fontSize: 10.5, fontWeight: "700" }, navActive: { color: blue }, centerLogoWrap: { width: 58, alignItems: "center", marginTop: -14 }, centerLogo: { width: 52, height: 52, borderRadius: 26, backgroundColor: "#fff", borderWidth: 3, borderColor: "#fff", elevation: 0, shadowOpacity: 0, alignItems: "center", justifyContent: "center" }, centerLogoImage: { width: 46, height: 46, borderRadius: 23 },
+  bottomDock: { position: "absolute", left: 14, right: 14, bottom: 12, zIndex: 10, backgroundColor: "transparent" }, bottomBar: { height: 60, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.97)", borderWidth: 1, borderColor: "rgba(16,32,66,.12)", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.16, shadowRadius: 18, elevation: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 6 },
+  navItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, navIconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center", position: "relative" }, newsBadge: { position: "absolute", right: -9, top: -6, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 9, backgroundColor: "#e3444b", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#fff" }, newsBadgeText: { color: "#fff", fontSize: 9, fontWeight: "900" }, navLabel: { color: "#9ca8b8", fontSize: 10.5, fontWeight: "700" }, navActive: { color: blue }, centerLogoWrap: { width: 58, alignItems: "center", marginTop: -16 }, centerLogo: { width: 52, height: 52, borderRadius: 26, backgroundColor: "#fff", borderWidth: 3, borderColor: "#fff", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.14, shadowRadius: 10, elevation: 6, alignItems: "center", justifyContent: "center" }, centerLogoImage: { width: 46, height: 46, borderRadius: 23 },
   welcome: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#f3f6fa" }, welcomeLogo: { height: 75, width: 75, borderRadius: 40 }, welcomeTitle: { color: ink, fontSize: 20, fontWeight: "900", marginTop: 12 }, welcomeText: { color: muted, fontSize: 13, marginTop: 6 },
   menuBackdrop: { flex: 1, backgroundColor: "rgba(5,15,34,.16)" }, menu: { position: "absolute", right: 11, top: 74, width: 242, backgroundColor: chatVisual.paper, borderRadius: 16, padding: 7, borderWidth: 1, borderColor: chatVisual.border, shadowColor: "#11243e", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .16, shadowRadius: 16, elevation: 8 }, menuRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 10, borderRadius: 10 }, menuText: { color: ink, fontWeight: "700", fontSize: 13 }, menuSoon: { color: muted, fontSize: 11 },
   publicToggle: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 8 }, publicTitle: { color: ink, fontSize: 13, fontWeight: "800" }, publicHelp: { color: muted, fontSize: 11, marginTop: 2 },
