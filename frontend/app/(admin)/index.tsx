@@ -794,7 +794,7 @@ export default function AdminHome() {
                 <StatCard
                   width={viewportWidth >= 1100 ? "23%" : viewportWidth >= 700 ? "31%" : "47%"}
                   icon="people" color={theme.colors.primary}
-                  label="Commissions de parrainage disponibles"
+                  label="Ventes du réseau disponibles"
                   value={formatFCFA(financeStats.referral_available_xof)} small
                 />
                 <StatCard
@@ -820,7 +820,7 @@ export default function AdminHome() {
               <View style={styles.financeNote}>
                 <Text style={styles.financeNoteTitle}>Périmètre des montants disponibles</Text>
                 <Text style={styles.financeNoteText}>
-                  Comptes actifs uniquement. Les anciens soldes non séparables restent disponibles, mais ne sont pas attribués aux commissions de parrainage ou aux tâches.
+                  Comptes actifs uniquement. Les anciens soldes non séparables restent disponibles, mais ne sont attribués ni aux ventes du réseau ni aux tâches.
                 </Text>
                 <Text style={styles.financeNoteText}>
                   Solde ancien ou non réparti : {formatFCFA(financeStats.unclassified_available_xof)}. Les retraits et conversions le déduisent d’abord, puis répartissent le reste au prorata.
@@ -1333,7 +1333,7 @@ export default function AdminHome() {
                   ) : (
                     <KvRow k="Mode" v="Manuel (validation admin)" />
                   )}
-                  <KvRow k="Type de retrait" v={isMission ? `🎥 Retrait Mission (${w.wallet || "—"})` : "🤝 Retrait Commissions"} />
+                  <KvRow k="Type de retrait" v={isMission ? `🎥 Retrait Mission (${w.wallet || "—"})` : "🤝 Retrait des gains"} />
                   <KvRow k="Montant demandé" v={formatFCFA(w.amount)} />
                   {w.fee != null ? <KvRow k="Frais de retrait" v={`${formatFCFA(w.fee)}${w.fee_percent != null ? ` (${w.fee_percent}%)` : ""}`} /> : null}
                   {w.net_payout != null ? <KvRow k="Montant net" v={formatFCFA(w.net_payout)} /> : null}

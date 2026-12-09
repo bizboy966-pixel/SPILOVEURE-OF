@@ -254,18 +254,17 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
             from push_helper import push_to_user
             from levels import LEVELS_BY_NUM as _LVL
             src_name = _LVL.get(level, {}).get("name", f"Niveau {level}")
-            # v27 (2026-02-14) — also persist to `db.notifications` so the
-            # in-app bell / notifications center picks up every commission
-            # credit (previously only Firebase push, which meant the bell
-            # never showed commissions).
-            kind_label = {
-                "direct": "Commission directe",
-                "spillover_sponsor": "Commission spillover (sponsor)",
-                "spillover_beneficiary": "Commission spillover",
-            }.get(kind, "Commission")
-            notif_title = f"💰 {kind_label} — Niveau {level}"
+            source_user = await db.users.find_one(
+                {"id": new_user_id}, {"_id": 0, "username": 1}
+            )
+            source_username = (source_user or {}).get("username")
+            source_label = f"@{source_username}" if source_username else "un membre du réseau"
+            is_direct_sale = level == 1 and kind in ("direct", "spillover_sponsor")
+            sale_label = "Vente directe" if is_direct_sale else f"Vente niveau {level}"
+            notif_title = f"💰 {sale_label}"
             notif_body = (
-                f"Vous venez de recevoir {int(amount):,} FCFA — source : {src_name}."
+                f"Vous venez de recevoir {int(amount):,} FCFA grâce à la vente de "
+                f"{source_label} — {src_name}."
                 .replace(",", " ")
             )
             try:
@@ -282,6 +281,7 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
                         "commission_kind": kind,
                         "from_user_id": new_user_id,
                         "source_name": src_name,
+                        "source_username": source_username,
                     },
                     "read": False,
                     "created_at": datetime.now(timezone.utc),

@@ -87,7 +87,7 @@ export default function Matrices() {
               </View>
               <View style={styles.stats}>
                 <Stat label="Invités" value={String(item.invites_required)} icon="people" />
-                <Stat label="Commission" value={formatFCFA(item.commission_per_invite)} icon="cash" />
+                <Stat label="Vente" value={formatFCFA(item.commission_per_invite)} icon="cash" />
                 <Stat label="Profit" value={formatFCFA(item.profit)} icon="trending-up" />
               </View>
               {isActive ? (

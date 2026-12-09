@@ -359,7 +359,7 @@ export default function ManageUser() {
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
               {(["all", "commission", "activation", "withdrawal", "mission"] as const).map((f) => {
-                const lbl = f === "all" ? "Tout" : f === "commission" ? "💰 Commissions" : f === "activation" ? "Activations" : f === "withdrawal" ? "Retraits" : "Missions";
+                const lbl = f === "all" ? "Tout" : f === "commission" ? "💰 Ventes" : f === "activation" ? "Activations" : f === "withdrawal" ? "Retraits" : "Missions";
                 const on = historyFilter === f;
                 return (
                   <TouchableOpacity

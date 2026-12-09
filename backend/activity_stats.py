@@ -10,7 +10,7 @@ section :
 
   • GET /api/stats/activity/day?date=YYYY-MM-DD
       Per-category breakdown of EVERY individual gain credited to the
-      caller that day, so the UI can list "Commission directe — User345
+      caller that day, so the UI can list "Vente directe — User345
       1 000 FCFA" style rows.
 
 Design rules :
@@ -342,11 +342,11 @@ async def activity_day(
         kind = (doc.get("kind") or "").strip()
         level = doc.get("level")
         if kind in _PARRAINAGE_KINDS and (level is None or level == 1):
-            label = "Commission directe"
+            label = "Vente directe"
         elif kind == "lottery_win":
             label = "Gain Loterie"
         elif cat == "equipe":
-            label = f"Commission niveau {level}" if level else "Commission équipe"
+            label = f"Vente niveau {level}" if level else "Ventes d'équipe"
         else:
             label = {
                 "paid_task": "Tâche rémunérée",

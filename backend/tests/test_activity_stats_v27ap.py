@@ -105,7 +105,7 @@ async def test_two_parrainage_commissions_sum_correctly(db):
     assert day["totals"]["parrainage"] == 2000
     assert len(day["transactions"]["parrainage"]) == 2
     for tx in day["transactions"]["parrainage"]:
-        assert tx["label"] == "Commission directe"
+        assert tx["label"] == "Vente directe"
 
 
 @pytest.mark.asyncio
@@ -149,6 +149,9 @@ async def test_multiple_categories_split(db):
     day = await activity_stats.activity_day(_Req(db), date=today_key, user=u)
     assert day["totals"]["parrainage"] == 2000
     assert day["totals"]["equipe"] == 1000
+    assert [tx["label"] for tx in day["transactions"]["equipe"]] == [
+        "Vente niveau 2", "Vente niveau 3",
+    ]
     assert day["totals"]["ads"] == 1200
     assert day["totals"]["missions"] == 850
     assert day["grand_total"] == 5050
