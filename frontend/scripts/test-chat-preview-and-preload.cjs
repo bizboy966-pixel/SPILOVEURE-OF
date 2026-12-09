@@ -172,11 +172,12 @@ test("Pending messages show a spinning clock icon without En attente de connexio
 test("Voice messages show the sender photo and compact playback controls", () => {
   const voice = fs.readFileSync(path.join(frontendRoot, "src/components/VoiceMessage.tsx"), "utf8");
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
-  assert.match(voice, /width:\s*34,\s*height:\s*42/);
+  assert.match(voice, /width:\s*34,\s*height:\s*46/);
   assert.match(voice, /avatarWrap:/);
-  assert.match(voice, /const leadingControl = tint === "own" \? senderAvatar : playControl/);
-  assert.match(voice, /const trailingControl = tint === "own" \? playControl : senderAvatar/);
-  assert.match(voice, /height:\s*24/);
+  assert.match(voice, /const isDownloading = !src && loading/);
+  assert.match(voice, /tint === "own" && senderAvatar\}\s*\{playControl\}\s*<View style=\{styles\.middle\}>/);
+  assert.match(voice, /tint !== "own" && senderAvatar/);
+  assert.match(voice, /height:\s*22/);
   assert.match(voice, /styles\.progressDot/);
   assert.match(voice, /setListened\(true\)/);
   assert.match(thread, /message\.sender_id === userId \? ownPhoto : otherPhoto/);

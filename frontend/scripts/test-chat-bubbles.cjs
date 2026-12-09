@@ -66,10 +66,11 @@ test("voice player keeps real playback and seeking with responsive controls", ()
 test("voice message layout mirrors the WhatsApp sender and receiver structure", () => {
   const voice = read("components/VoiceMessage.tsx");
   const thread = read("messenger/ConversationThread.tsx");
-  assert.match(voice, /const leadingControl = tint === "own" \? senderAvatar : playControl/);
-  assert.match(voice, /const trailingControl = tint === "own" \? playControl : senderAvatar/);
-  assert.match(voice, /alignItems: "center",[\s\S]{0,80}minHeight: 56/);
-  assert.match(voice, /width: 52,[\s\S]{0,30}height: 52/);
+  assert.match(voice, /tint === "own" && senderAvatar\}\s*\{playControl\}\s*<View style=\{styles\.middle\}>/);
+  assert.match(voice, /tint !== "own" && senderAvatar/);
+  assert.match(voice, /middle: \{ flex: 1, height: 46,[\s\S]{0,100}paddingTop: 12/);
+  assert.match(voice, /minHeight: 46/);
+  assert.match(voice, /width: 46,[\s\S]{0,30}height: 46/);
   assert.match(voice, /styles\.progressDot/);
-  assert.match(thread, /voiceCard: \{ width: 320, maxWidth: "100%"/);
+  assert.match(thread, /voiceCard: \{ width: 250, maxWidth: "100%"/);
 });
