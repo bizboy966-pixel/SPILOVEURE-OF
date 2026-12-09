@@ -14,7 +14,7 @@
  *     an error hint below the bar so the user knows why nothing plays.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "@/src/theme";
 import { voiceWaveform } from "./voiceWaveform";
@@ -31,9 +31,11 @@ type Props = {
   viewOnce?: boolean;
   played?: boolean;
   onPlayed?: () => void;
+  avatarUrl?: string | null;
+  senderName?: string;
 };
 
-export default function VoiceMessage({ src, testID, durationSeconds, loading = false, downloadProgress = 0, viewOnce = false, played = false, onPlayed }: Props) {
+export default function VoiceMessage({ src, testID, durationSeconds, loading = false, downloadProgress = 0, viewOnce = false, played = false, onPlayed, avatarUrl, senderName }: Props) {
   const { t } = useI18n();
   const [playing, setPlaying] = useState(false);
   const [listened, setListened] = useState(Boolean(played));
@@ -200,6 +202,22 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
   const errCol = theme.colors.danger;
   const scaledBarHeight = (value: number) => Math.max(4, Math.min(15, Math.round(value * 0.65)));
 
+  const avatarInitial = (senderName || "?").trim().slice(0, 1).toUpperCase() || "?";
+  const senderAvatar = (
+    <View style={styles.avatarWrap} testID={testID ? `${testID}-avatar` : "voice-sender-avatar"}>
+      {avatarUrl ? (
+        <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+      ) : (
+        <View style={styles.avatarFallback}>
+          <Text style={styles.avatarInitial}>{avatarInitial}</Text>
+        </View>
+      )}
+      <View style={[styles.avatarMicBadge, { backgroundColor: btnBg }]}>
+        <Ionicons name="mic" size={9} color="#fff" />
+      </View>
+    </View>
+  );
+
   if (viewOnce && consumed) {
     return <View style={styles.consumed} testID={testID ? `${testID}-consumed` : undefined}>
       <Ionicons name="checkmark-circle" size={18} color="#6d9271" />
@@ -210,10 +228,8 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
 
   if (!src && loading) {
     return <View style={styles.wrap} testID={testID}>
-      <Pressable disabled style={[styles.playBtn, { backgroundColor: btnBg, opacity: 0.75 }]} accessibilityLabel="Chargement du message vocal">
-        <Ionicons name="play" size={14} color={iconColor} />
-      </Pressable>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      {senderAvatar}
+      <View style={styles.middle}>
         <View style={[styles.track, { backgroundColor: trackBg }]}>
           <View style={styles.waveform} pointerEvents="none">
             {waveform.map((height, index) => <View key={index} style={[styles.waveBar, { height: scaledBarHeight(height), backgroundColor: waveIdleBg }]} />)}
@@ -223,27 +239,21 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
           <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
             {durationSeconds ? formatVoiceDuration(durationSeconds) : "…"}
           </Text>
-          <Text style={styles.loadingText}>
+          <Text style={styles.loadingText} numberOfLines={1}>
             {downloadProgress > 0 ? `Téléchargement ${downloadProgress}%` : "Téléchargement…"}
           </Text>
-          <ActivityIndicator size="small" color={btnBg} />
         </View>
+      </View>
+      <View style={[styles.playBtn, { backgroundColor: btnBg, opacity: 0.82 }]} accessibilityLabel="Chargement du message vocal">
+        <ActivityIndicator size="small" color={iconColor} />
       </View>
     </View>;
   }
 
   return (
     <View style={styles.wrap} testID={testID} accessibilityState={{ checked: listened }}>
-      <Pressable
-        onPress={toggle}
-        style={[styles.playBtn, { backgroundColor: btnBg }]}
-        testID={testID ? `${testID}-toggle` : undefined}
-        accessibilityRole="button"
-        accessibilityLabel={playing ? "Mettre le message vocal en pause" : "Lire le message vocal"}
-      >
-        <Ionicons name={playing ? "pause" : "play"} size={14} color={iconColor} />
-      </Pressable>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      {senderAvatar}
+      <View style={styles.middle}>
         <Pressable
           ref={trackRef}
           onPress={Platform.OS === "web" && !viewOnce ? (seek as any) : undefined}
@@ -274,7 +284,7 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
             ))}
           </View>
         </Pressable>
-        <View style={{ flexDirection: "row" }}>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text style={{ color: textCol, fontSize: 11, fontVariant: ["tabular-nums"] }}>
             {formatVoiceDuration(playing || current > 0 ? current : duration)}
           </Text>
@@ -285,6 +295,15 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
           </Text>
         ) : null}
       </View>
+      <Pressable
+        onPress={toggle}
+        style={[styles.playBtn, { backgroundColor: btnBg }]}
+        testID={testID ? `${testID}-toggle` : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={playing ? "Mettre le message vocal en pause" : "Lire le message vocal"}
+      >
+        <Ionicons name={playing ? "pause" : "play"} size={14} color={iconColor} />
+      </Pressable>
     </View>
   );
 }
@@ -293,11 +312,43 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingVertical: 1,
+    gap: 9,
+    paddingVertical: 4,
     width: "100%",
     minWidth: 0,
   },
+  avatarWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    position: "relative",
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarImage: { width: 38, height: 38, borderRadius: 19 },
+  avatarFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#dce9ff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarInitial: { color: "#1769e8", fontSize: 15, fontWeight: "900" },
+  avatarMicBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  middle: { flex: 1, minWidth: 0, justifyContent: "center", gap: 3 },
   playBtn: {
     width: 34, height: 34, borderRadius: 17, flexShrink: 0,
     alignItems: "center", justifyContent: "center",
