@@ -171,12 +171,16 @@ test("Pending messages show a spinning clock icon without En attente de connexio
 
 test("Voice messages are compact and switch from green to blue once played", () => {
   const voice = fs.readFileSync(path.join(frontendRoot, "src/components/VoiceMessage.tsx"), "utf8");
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
   assert.match(voice, /width:\s*34,\s*height:\s*34/);
   assert.match(voice, /avatarWrap:/);
   assert.match(voice, /senderAvatar\}/);
   assert.match(voice, /height:\s*18/);
   assert.match(voice, /listened \? "#2f80ed" : "#75bd70"/);
   assert.match(voice, /setListened\(true\)/);
+  assert.match(thread, /message\.sender_id === userId \? ownPhoto : otherPhoto/);
+  assert.match(thread, /avatarUrl=\{voiceAvatar\}/);
+  assert.match(thread, /avatarUrl=\{avatarUrl\}/);
 });
 
 test("Conversation header pills share equal height and format last_seen in French", () => {
