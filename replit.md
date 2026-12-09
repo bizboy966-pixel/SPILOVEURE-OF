@@ -22,6 +22,9 @@ son port interne `SPV_METRO_PORT`. Les chemins API et WebSocket gardent leur URL
 
 - Le site en production et la base restent sur le VPS. Ne jamais déployer,
   lancer des tâches métier, ni modifier sa base sans demande explicite.
+- Lorsqu'un push de correctifs est demandé, pousser la branche Agent et intégrer
+  les mêmes commits à `main`, branche récupérée par le VPS. Vérifier les deux
+  références distantes ; pousser sur GitHub ne reconstruit pas les conteneurs VPS.
 - Le preview passe par la passerelle vers le VPS ; les tests automatiques
   utilisent des services simulés ou des GET publics uniquement.
 - La cible officielle Android est maintenant Capacitor, avec le front-end
