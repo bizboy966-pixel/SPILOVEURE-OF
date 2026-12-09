@@ -97,6 +97,25 @@ def device_label(user_agent, app_platform=None):
     return f"{platform} · {browser}"
 
 
+def device_model_name(user_agent=None, provided_name=None):
+    """Return a sanitized hardware model name supplied by the client or UA."""
+    value = provided_name if isinstance(provided_name, str) else ""
+    value = re.sub(r"[\x00-\x1f\x7f]", "", value)
+    value = " ".join(value.split()).strip()[:80]
+    if value and value.lower() not in {"k", "wv", "android", "mobile", "unknown", "unknown device"}:
+        return value
+
+    ua = user_agent if isinstance(user_agent, str) else ""
+    match = re.search(r"\bAndroid\s+[^;()]+;\s*([^;()]+)", ua, re.IGNORECASE)
+    if not match:
+        return None
+    model = re.split(r"\s+Build/", match.group(1), maxsplit=1, flags=re.IGNORECASE)[0]
+    model = " ".join(model.split()).strip()[:80]
+    if not model or model.lower() in {"k", "wv", "android", "mobile", "unknown", "unknown device"}:
+        return None
+    return model
+
+
 def available(user):
     return user and user.get("status") not in ("banned", "blocked", "deleted")
 
@@ -245,6 +264,11 @@ async def establish_chat(request, response: Response, user):
         "expires_at": timestamp + 30 * DAY, "absolute_expires_at": timestamp + 90 * DAY,
         "revoked": False,
     }
+    model_name = device_model_name(
+        session["device"], request.headers.get("x-spv-device-name"),
+    )
+    if model_name:
+        session["device_name"] = model_name
     app_platform = request.headers.get("x-spv-app-platform", "").strip().lower()
     if app_platform in ("android", "ios"):
         session["app_platform"] = app_platform

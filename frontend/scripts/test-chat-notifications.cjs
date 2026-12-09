@@ -87,12 +87,18 @@ test("tapping a reply quote jumps to and highlights its original message", () =>
   assert.match(thread, /setFocusedMessageId\(messageId\)/);
 });
 
-test("voice recording can be locked by holding and swiping upward", () => {
+test("voice recording starts only after an upward swipe and stays separate from the input", () => {
   const thread = fs.readFileSync(path.join(root, "src/messenger/ConversationThread.tsx"), "utf8");
   const controls = fs.readFileSync(path.join(root, "src/components/VoiceRecorderControls.tsx"), "utf8");
   assert.match(thread, /onPressIn=\{startVoiceHold\}/);
   assert.match(thread, /onTouchMove=\{moveVoiceHold\}/);
   assert.match(thread, /hold\.startY - currentY < 72/);
+  assert.match(thread, /hold\.started = true;\s*hold\.locked = true;\s*setRecordingLocked\(true\);\s*void voice\(\);/);
+  assert.doesNotMatch(thread, /onPress=\{pressVoiceButton\}/);
+  assert.match(thread, /onPointerMove=\{Platform\.OS === "web" \? moveVoiceHold : undefined\}/);
+  assert.match(thread, /style=\{\[styles\.composerInputBar, darkMode && styles\.composerInputBarDark\]\}/);
+  assert.match(thread, /gap: 10/);
+  assert.match(thread, /width: 48, height: 48, borderRadius: 24/);
   assert.match(thread, /locked=\{recordingLocked\}/);
   assert.match(controls, /testID="messenger-voice-locked"/);
   assert.match(controls, /Enregistrement verrouillé/);
