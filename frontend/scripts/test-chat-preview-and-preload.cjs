@@ -179,9 +179,11 @@ test("Voice messages are compact and switch from green to blue once played", () 
 
 test("Conversation header pills share equal height and format last_seen in French", () => {
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
-  assert.match(thread, /backButton:\s*\{[^}]*height:\s*44/);
-  assert.match(thread, /identityPill:\s*\{[^}]*height:\s*44/);
-  assert.match(thread, /headerActionPill:\s*\{[^}]*height:\s*44/);
+  assert.match(thread, /threadHead:\s*\{[^}]*height:\s*58[^}]*borderRadius:\s*18/);
+  assert.match(thread, /composer:\s*\{[^}]*minHeight:\s*58[^}]*borderRadius:\s*18/);
+  assert.match(thread, /backButton:\s*\{[^}]*height:\s*42/);
+  assert.match(thread, /identityPill:\s*\{[^}]*height:\s*42/);
+  assert.match(thread, /headerActionPill:\s*\{[^}]*height:\s*42/);
   const presence = loadTs("src/messenger/presenceFormat.ts");
   const now = new Date(2026, 11, 9, 10, 0, 0);
   const todayAt730 = new Date(2026, 11, 9, 7, 30, 0).toISOString();
