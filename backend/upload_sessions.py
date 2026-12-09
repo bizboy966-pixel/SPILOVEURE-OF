@@ -1,4 +1,4 @@
-"""Resumable, disk-backed upload sessions for large admin media files."""
+"""Resumable, disk-backed upload sessions for large media files."""
 from __future__ import annotations
 
 import hashlib
@@ -111,23 +111,27 @@ def _response(meta: dict) -> dict:
         "chunk_count": math.ceil(meta["size"] / CHUNK_SIZE_BYTES),
         "uploaded_chunks": uploaded,
         "completed": bool(meta.get("completed")),
+        "result": meta.get("completed"),
     }
 
 
 def begin_upload(
     *,
     root: Path,
-    admin_id: str,
+    admin_id: str = "",
+    owner_id: str | None = None,
     filename: str,
     size: int,
     last_modified: int = 0,
     fingerprint: str = "",
     kind: str,
     protected_video: bool = False,
+    max_size_bytes: int | None = None,
 ) -> dict:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    if not admin_id or kind not in {"image", "video"}:
+    owner_id = str(owner_id or admin_id or "")
+    if not owner_id or kind not in {"image", "video"}:
         raise ValueError("Paramètres d’envoi invalides.")
     filename = _safe_filename(filename)
     extension = Path(filename).suffix.lower()
@@ -149,8 +153,8 @@ def begin_upload(
     now = time.time()
     _clean_expired_sessions(root, now)
 
-    # Reuse the same administrator's unfinished upload when the same local file
-    # is selected again after a connection drop or page refresh.
+    # Reuse the same owner's unfinished upload when the same local file is
+    # selected again after a connection drop or page refresh.
     for directory in sessions_root.iterdir():
         if not directory.is_dir():
             continue
@@ -159,7 +163,7 @@ def begin_upload(
         except FileNotFoundError:
             continue
         if (
-            meta.get("admin_id") == admin_id
+            meta.get("owner_id", meta.get("admin_id")) == owner_id
             and meta.get("filename") == filename
             and meta.get("size") == size
             and meta.get("last_modified") == last_modified
@@ -170,6 +174,8 @@ def begin_upload(
             return _response(meta)
 
     max_bytes = max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
+    if max_size_bytes is not None:
+        max_bytes = min(max_bytes, max_size_bytes) if max_bytes else max_size_bytes
     if max_bytes and size > max_bytes:
         raise UploadCapacityError(
             f"Le fichier dépasse la limite configurée de {max_bytes // (1024 * 1024)} Mo."
@@ -199,6 +205,7 @@ def begin_upload(
         "version": 1,
         "id": session_id,
         "admin_id": admin_id,
+        "owner_id": owner_id,
         "filename": filename,
         "extension": extension,
         "content_type": mimetypes.guess_type(filename)[0] or "application/octet-stream",
@@ -214,18 +221,27 @@ def begin_upload(
     return _response(meta)
 
 
+def verify_upload_owner(*, root: Path, session_id: str, owner_id: str) -> None:
+    """Reject access to a session before the request body is read."""
+    directory = _session_dir(Path(root), session_id)
+    meta = _read_meta(directory)
+    if meta.get("owner_id", meta.get("admin_id")) != str(owner_id or ""):
+        raise PermissionError("Cette session d’envoi ne vous appartient pas.")
+
+
 def write_upload_chunk(
     *,
     root: Path,
     session_id: str,
-    admin_id: str,
+    admin_id: str = "",
+    owner_id: str | None = None,
     index: int,
     data: bytes,
 ) -> dict:
     directory = _session_dir(Path(root), session_id)
     with _session_lock(session_id):
         meta = _read_meta(directory)
-        if meta.get("admin_id") != admin_id:
+        if meta.get("owner_id", meta.get("admin_id")) != str(owner_id or admin_id or ""):
             raise PermissionError("Cette session d’envoi ne vous appartient pas.")
         if meta.get("completed"):
             return _response(meta)
@@ -257,13 +273,15 @@ def complete_upload(
     *,
     root: Path,
     session_id: str,
-    admin_id: str,
+    admin_id: str = "",
+    owner_id: str | None = None,
+    require_video_signature: bool = False,
 ) -> dict:
     root = Path(root)
     directory = _session_dir(root, session_id)
     with _session_lock(session_id):
         meta = _read_meta(directory)
-        if meta.get("admin_id") != admin_id:
+        if meta.get("owner_id", meta.get("admin_id")) != str(owner_id or admin_id or ""):
             raise PermissionError("Cette session d’envoi ne vous appartient pas.")
         if meta.get("completed"):
             return dict(meta["completed"])
@@ -274,6 +292,13 @@ def complete_upload(
         part = directory / "upload.part"
         if not part.is_file() or part.stat().st_size != meta["size"]:
             raise ValueError("Le fichier reçu est incomplet.")
+        if require_video_signature:
+            with part.open("rb") as stream:
+                signature = stream.read(12)
+            is_mp4_family = len(signature) >= 8 and signature[4:8] == b"ftyp"
+            is_webm = signature.startswith(b"\x1a\x45\xdf\xa3")
+            if meta.get("kind") != "video" or not (is_mp4_family or is_webm):
+                raise ValueError("Le contenu reçu n’est pas une vidéo MP4, MOV, M4V ou WebM valide.")
 
         stored_name = f"media-{meta['id']}{meta['extension']}"
         if meta["protected_video"]:
@@ -282,8 +307,13 @@ def complete_upload(
         else:
             destination_dir = root
         destination = destination_dir / stored_name
-        os.link(part, destination)
-        part.unlink()
+        try:
+            os.link(part, destination)
+        except FileExistsError:
+            # A previous request may have linked the file before its session
+            # metadata was durably saved. Continue only for that same inode.
+            if not os.path.samefile(part, destination):
+                raise
 
         result = {
             "id": meta["id"],
@@ -297,6 +327,7 @@ def complete_upload(
         }
         meta["completed"] = result
         _save_meta(directory, meta)
+        part.unlink(missing_ok=True)
         os.utime(directory, None)
         return result
 

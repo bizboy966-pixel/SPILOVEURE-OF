@@ -7,6 +7,8 @@ Rules (2026-07-24):
     - Buyers can leave a rating + review after contact.
 """
 from __future__ import annotations
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -18,12 +20,23 @@ from pymongo.errors import DuplicateKeyError
 from auth import get_current_user, require_active_user, require_admin
 from feature_flags import is_enabled as feature_enabled
 from identity_policy import email_verified
+from upload_paths import UPLOADS_DIR
+from upload_sessions import (
+    CHUNK_SIZE_BYTES,
+    UploadCapacityError,
+    begin_upload,
+    complete_upload,
+    verify_upload_owner,
+    write_upload_chunk,
+)
 
 
 public = APIRouter(prefix="/api", tags=["marketplace"])
 admin = APIRouter(prefix="/api/admin", tags=["marketplace_admin"], dependencies=[Depends(require_admin)])
 
 DEFAULT_DURATION_DAYS = 14
+MAX_MARKETPLACE_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
+log = logging.getLogger("marketplace")
 
 
 async def initialize(db):
@@ -65,6 +78,14 @@ class ListingComment(BaseModel):
 
 class ListingCommentsSettings(BaseModel):
     comments_enabled: bool
+
+
+class MarketplaceVideoUploadStart(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    size: int = Field(..., gt=0)
+    last_modified: int = Field(default=0, ge=0)
+    fingerprint: str = Field(default="", max_length=64, pattern="^[a-f0-9]*$")
+    mime_type: str = Field(default="", max_length=100)
 
 
 class ConfigUpdate(BaseModel):
@@ -192,6 +213,120 @@ async def create_listing(data: ListingCreate, request: Request, user=Depends(req
     }
     await db.marketplace_listings.insert_one(doc)
     return _serialize(doc)
+
+
+@public.post("/marketplace/uploads/sessions")
+async def begin_marketplace_video_upload(
+    data: MarketplaceVideoUploadStart,
+    user=Depends(require_active_user),
+):
+    """Prepare a resumable Marketplace video upload on the persistent VPS volume."""
+    if data.size > MAX_MARKETPLACE_VIDEO_BYTES:
+        raise HTTPException(413, "La vidéo dépasse la taille maximale de 2 Go.")
+    declared_type = data.mime_type.lower()
+    if declared_type and not declared_type.startswith("video/") and declared_type != "application/octet-stream":
+        raise HTTPException(415, "Sélectionnez un fichier vidéo au format accepté.")
+    owner_id = str(user.get("id") or user.get("_id") or "")
+    if not owner_id:
+        raise HTTPException(401, "Identité du compte introuvable.")
+    try:
+        return await asyncio.to_thread(
+            begin_upload,
+            root=UPLOADS_DIR,
+            owner_id=owner_id,
+            filename=data.filename,
+            size=data.size,
+            last_modified=data.last_modified,
+            fingerprint=data.fingerprint,
+            kind="video",
+            max_size_bytes=MAX_MARKETPLACE_VIDEO_BYTES,
+        )
+    except UploadCapacityError as error:
+        raise HTTPException(507, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(415, str(error)) from None
+    except OSError:
+        log.exception("could not prepare Marketplace video upload")
+        raise HTTPException(503, "Le stockage vidéo est inaccessible. Réessayez plus tard.") from None
+
+
+@public.put("/marketplace/uploads/sessions/{session_id}/chunks/{index}")
+async def upload_marketplace_video_chunk(
+    session_id: str,
+    index: int,
+    request: Request,
+    user=Depends(require_active_user),
+):
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > CHUNK_SIZE_BYTES:
+                raise HTTPException(413, "Bloc trop volumineux.")
+        except ValueError:
+            raise HTTPException(400, "Taille de bloc invalide.") from None
+    owner_id = str(user.get("id") or user.get("_id") or "")
+    try:
+        await asyncio.to_thread(
+            verify_upload_owner,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=owner_id,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    chunk_data = bytearray()
+    async for body_part in request.stream():
+        if len(chunk_data) + len(body_part) > CHUNK_SIZE_BYTES:
+            raise HTTPException(413, "Bloc trop volumineux.")
+        chunk_data.extend(body_part)
+    data = bytes(chunk_data)
+    try:
+        return await asyncio.to_thread(
+            write_upload_chunk,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=owner_id,
+            index=index,
+            data=data,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError:
+        log.exception("could not write Marketplace video chunk")
+        raise HTTPException(507, "Le stockage manque d’espace ou ne peut pas écrire ce bloc.") from None
+
+
+@public.post("/marketplace/uploads/sessions/{session_id}/complete")
+async def complete_marketplace_video_upload(
+    session_id: str,
+    user=Depends(require_active_user),
+):
+    owner_id = str(user.get("id") or user.get("_id") or "")
+    try:
+        result = await asyncio.to_thread(
+            complete_upload,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=owner_id,
+            require_video_signature=True,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        status = 415 if "contenu reçu" in str(error).lower() else 400
+        raise HTTPException(status, str(error)) from None
+    except OSError:
+        log.exception("could not finalize Marketplace video upload")
+        raise HTTPException(507, "La vidéo n’a pas pu être finalisée sur le stockage. Réessayez.") from None
+    return result
 
 
 @public.get("/marketplace")
