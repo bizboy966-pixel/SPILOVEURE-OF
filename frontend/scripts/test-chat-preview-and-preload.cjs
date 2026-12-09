@@ -169,14 +169,15 @@ test("Pending messages show a spinning clock icon without En attente de connexio
   assert.doesNotMatch(thread, /En attente de connexion/);
 });
 
-test("Voice messages are compact and switch from green to blue once played", () => {
+test("Voice messages show the sender photo and compact playback controls", () => {
   const voice = fs.readFileSync(path.join(frontendRoot, "src/components/VoiceMessage.tsx"), "utf8");
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
-  assert.match(voice, /width:\s*34,\s*height:\s*34/);
+  assert.match(voice, /width:\s*34,\s*height:\s*42/);
   assert.match(voice, /avatarWrap:/);
-  assert.match(voice, /senderAvatar\}/);
-  assert.match(voice, /height:\s*18/);
-  assert.match(voice, /listened \? "#2f80ed" : "#75bd70"/);
+  assert.match(voice, /const leadingControl = tint === "own" \? senderAvatar : playControl/);
+  assert.match(voice, /const trailingControl = tint === "own" \? playControl : senderAvatar/);
+  assert.match(voice, /height:\s*24/);
+  assert.match(voice, /styles\.progressDot/);
   assert.match(voice, /setListened\(true\)/);
   assert.match(thread, /message\.sender_id === userId \? ownPhoto : otherPhoto/);
   assert.match(thread, /avatarUrl=\{voiceAvatar\}/);

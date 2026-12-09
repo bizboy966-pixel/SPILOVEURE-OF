@@ -35,7 +35,7 @@ type Props = {
   senderName?: string;
 };
 
-export default function VoiceMessage({ src, testID, durationSeconds, loading = false, downloadProgress = 0, viewOnce = false, played = false, onPlayed, avatarUrl, senderName }: Props) {
+export default function VoiceMessage({ src, tint = "other", testID, durationSeconds, loading = false, downloadProgress = 0, viewOnce = false, played = false, onPlayed, avatarUrl, senderName }: Props) {
   const { t } = useI18n();
   const [playing, setPlaying] = useState(false);
   const [listened, setListened] = useState(Boolean(played));
@@ -193,14 +193,14 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
   };
 
   const pct = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
-  const btnBg = listened ? "#2f80ed" : "#75bd70";
-  const iconColor = "#fff";
+  const btnBg = listened ? "#2f80ed" : "#45b5e5";
+  const iconColor = "#89979b";
   const trackBg = "transparent";
-  const fillBg = listened ? "#2f80ed" : "#75bd70";
-  const waveIdleBg = listened ? "#8dbaf6" : "#a8c89e";
-  const textCol = listened ? "#2f80ed" : "#66865e";
+  const fillBg = "#45b5e5";
+  const waveIdleBg = "#89979b";
+  const textCol = "#66777d";
   const errCol = theme.colors.danger;
-  const scaledBarHeight = (value: number) => Math.max(4, Math.min(15, Math.round(value * 0.65)));
+  const scaledBarHeight = (value: number) => Math.max(3, Math.min(22, Math.round(value * 0.9)));
 
   const avatarInitial = (senderName || "?").trim().slice(0, 1).toUpperCase() || "?";
   const senderAvatar = (
@@ -217,6 +217,21 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
       </View>
     </View>
   );
+  const playControl = !src && loading
+    ? <View style={styles.playBtn} accessibilityLabel="Chargement du message vocal">
+        <ActivityIndicator size="small" color={iconColor} />
+      </View>
+    : <Pressable
+        onPress={toggle}
+        style={styles.playBtn}
+        testID={testID ? `${testID}-toggle` : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={playing ? "Mettre le message vocal en pause" : "Lire le message vocal"}
+      >
+        <Ionicons name={playing ? "pause" : "play"} size={27} color={iconColor} />
+      </Pressable>;
+  const leadingControl = tint === "own" ? senderAvatar : playControl;
+  const trailingControl = tint === "own" ? playControl : senderAvatar;
 
   if (viewOnce && consumed) {
     return <View style={styles.consumed} testID={testID ? `${testID}-consumed` : undefined}>
@@ -228,11 +243,12 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
 
   if (!src && loading) {
     return <View style={styles.wrap} testID={testID}>
-      {senderAvatar}
+      {leadingControl}
       <View style={styles.middle}>
         <View style={[styles.track, { backgroundColor: trackBg }]}>
           <View style={styles.waveform} pointerEvents="none">
             {waveform.map((height, index) => <View key={index} style={[styles.waveBar, { height: scaledBarHeight(height), backgroundColor: waveIdleBg }]} />)}
+            <View style={[styles.progressDot, { left: `${Math.max(0, Math.min(100, pct))}%` }]} />
           </View>
         </View>
         <View style={styles.loadingRow}>
@@ -244,15 +260,13 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
           </Text>
         </View>
       </View>
-      <View style={[styles.playBtn, { backgroundColor: btnBg, opacity: 0.82 }]} accessibilityLabel="Chargement du message vocal">
-        <ActivityIndicator size="small" color={iconColor} />
-      </View>
+      {trailingControl}
     </View>;
   }
 
   return (
     <View style={styles.wrap} testID={testID} accessibilityState={{ checked: listened }}>
-      {senderAvatar}
+      {leadingControl}
       <View style={styles.middle}>
         <Pressable
           ref={trackRef}
@@ -282,6 +296,7 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
                 ]}
               />
             ))}
+            <View style={[styles.progressDot, { left: `${Math.max(0, Math.min(100, pct))}%` }]} />
           </View>
         </Pressable>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -295,15 +310,7 @@ export default function VoiceMessage({ src, testID, durationSeconds, loading = f
           </Text>
         ) : null}
       </View>
-      <Pressable
-        onPress={toggle}
-        style={[styles.playBtn, { backgroundColor: btnBg }]}
-        testID={testID ? `${testID}-toggle` : undefined}
-        accessibilityRole="button"
-        accessibilityLabel={playing ? "Mettre le message vocal en pause" : "Lire le message vocal"}
-      >
-        <Ionicons name={playing ? "pause" : "play"} size={14} color={iconColor} />
-      </Pressable>
+      {trailingControl}
     </View>
   );
 }
@@ -312,25 +319,26 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    paddingVertical: 4,
+    gap: 7,
+    paddingVertical: 2,
+    minHeight: 56,
     width: "100%",
     minWidth: 0,
   },
   avatarWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     position: "relative",
     flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarImage: { width: 38, height: 38, borderRadius: 19 },
+  avatarImage: { width: 52, height: 52, borderRadius: 26 },
   avatarFallback: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: "#dce9ff",
     alignItems: "center",
     justifyContent: "center",
@@ -338,29 +346,42 @@ const styles = StyleSheet.create({
   avatarInitial: { color: "#1769e8", fontSize: 15, fontWeight: "900" },
   avatarMicBadge: {
     position: "absolute",
-    right: -2,
+    left: -3,
     bottom: -2,
-    width: 16,
-    height: 16,
+    width: 15,
+    height: 15,
     borderRadius: 8,
     borderWidth: 1.5,
     borderColor: "#fff",
     alignItems: "center",
     justifyContent: "center",
   },
-  middle: { flex: 1, minWidth: 0, justifyContent: "center", gap: 3 },
+  middle: { flex: 1, minWidth: 0, justifyContent: "center", gap: 2 },
   playBtn: {
-    width: 34, height: 34, borderRadius: 17, flexShrink: 0,
+    width: 34, height: 42, flexShrink: 0,
     alignItems: "center", justifyContent: "center",
   },
   track: {
-    height: 18, borderRadius: 4,
-    overflow: "hidden", justifyContent: "center", paddingHorizontal: 2,
+    height: 24, borderRadius: 4,
+    overflow: "visible", justifyContent: "center", paddingHorizontal: 1,
     minWidth: 0,
     ...(Platform.OS === "web" ? { cursor: "pointer" as any } : {}),
   },
-  waveform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", height: "100%", gap: 2 },
-  loadingRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  waveform: { position: "relative", flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", height: "100%", gap: 2 },
+  progressDot: {
+    position: "absolute",
+    top: "50%",
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#45b5e5",
+    borderWidth: 1,
+    borderColor: "#fff",
+    marginTop: -6,
+    marginLeft: -6,
+    zIndex: 2,
+  },
+  loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 14 },
   consumed: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 34, paddingHorizontal: 10 },
   consumedText: { color: "#66865e", fontSize: 12, fontWeight: "700", flex: 1 },
   loadingText: { color: "#66865e", fontSize: 11, flex: 1 },

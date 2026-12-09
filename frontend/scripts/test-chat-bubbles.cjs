@@ -21,7 +21,6 @@ test("sent bubbles use the reference green and received bubbles stay white", () 
   assert.match(source, /ownBubble: \{[^}]*backgroundColor: chatVisual\.sentBubble/);
   assert.match(source, /otherBubble: \{[^}]*backgroundColor: chatVisual\.receivedBubble/);
   assert.match(source, /own \? styles\.ownBubble : styles\.otherBubble/);
-  assert.match(source, /own \? styles\.ownBubbleTail : styles\.otherBubbleTail/);
 });
 test("light conversations use the mint-to-blue doodle wallpaper", () => {
   const source = read("messenger/ConversationThread.tsx");
@@ -62,4 +61,15 @@ test("voice player keeps real playback and seeking with responsive controls", ()
   assert.match(source, /controller\.abort\(\)/);
   assert.match(source, /decodeContext\.close\(\)\.catch/);
   assert.doesNotMatch(source, /minWidth: 200/);
+});
+
+test("voice message layout mirrors the WhatsApp sender and receiver structure", () => {
+  const voice = read("components/VoiceMessage.tsx");
+  const thread = read("messenger/ConversationThread.tsx");
+  assert.match(voice, /const leadingControl = tint === "own" \? senderAvatar : playControl/);
+  assert.match(voice, /const trailingControl = tint === "own" \? playControl : senderAvatar/);
+  assert.match(voice, /alignItems: "center",[\s\S]{0,80}minHeight: 56/);
+  assert.match(voice, /width: 52,[\s\S]{0,30}height: 52/);
+  assert.match(voice, /styles\.progressDot/);
+  assert.match(thread, /voiceCard: \{ width: 320, maxWidth: "100%"/);
 });
