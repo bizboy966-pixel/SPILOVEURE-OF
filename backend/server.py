@@ -1814,7 +1814,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
         kind = c.get("kind") or "direct"
         level = c.get("level")
         # User-facing label — strip all MLM jargon (Spillover / Parrain / Bénéficiaire).
-        # "Commission directe" = commission earned from a user who registered with
+        # "Vente directe" = revenue earned from a user who registered with
         # the recipient's OWN referral link, regardless of the activation level or
         # the matrix spillover placement. The sponsor relationship is defined by
         # `users.sponsor_id` (immutable).
@@ -1822,7 +1822,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
         #   Fallback (from_user deleted from DB): matrix.py guarantees that
         #     kind ∈ {direct, spillover_sponsor} with level == 1 means the
         #     recipient IS the direct sponsor of the new user.
-        #   Otherwise a level (2..12) is used → "Commission niveau X".
+        #   Otherwise a level (2..12) is used → "Vente niveau X".
         #   Lottery-related kinds keep their own dedicated labels.
         is_direct_sponsor = (
             (from_user_exists and from_sponsor_id == user_id)
@@ -1835,11 +1835,11 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
         elif kind == "lottery_loss":
             label = "Perte Loterie"
         elif is_direct_sponsor:
-            label = "Commission directe"
+            label = "Vente directe"
         elif level:
-            label = f"Commission niveau {level}"
+            label = f"Vente niveau {level}"
         else:
-            label = "Commission"
+            label = "Vente"
         out.append({
             "type": f"commission_{kind}",
             "status": "completed",
@@ -1915,7 +1915,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
             "fee": float(w.get("fee", 0) or 0) if w.get("fee") is not None else None,
             "net": float(w.get("net_payout", 0) or 0) if w.get("net_payout") is not None else None,
             "currency": withdrawal_asset,
-            "label": "Retrait crypto" if is_crypto_withdrawal else "Retrait Commissions",
+            "label": "Retrait crypto" if is_crypto_withdrawal else "Retrait des gains",
             "ref": w.get("id"),
             "date": w.get("created_at"),
             "meta": {

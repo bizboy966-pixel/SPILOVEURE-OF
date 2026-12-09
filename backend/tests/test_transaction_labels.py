@@ -1,10 +1,10 @@
 """Regression tests for the user-facing labels of transaction history commissions.
 
 Rule (2026-07-07):
-    - "Commission directe" = commission where the from_user was sponsored (via
+    - "Vente directe" = earnings where the from_user was sponsored (via
       `users.sponsor_id`) by the recipient, regardless of activation level or
       matrix spillover placement.
-    - "Commission niveau X" = MLM commission where the recipient is NOT the
+    - "Vente niveau X" = earnings where the recipient is NOT the
       direct sponsor of the from_user (matrix ancestor or higher hop up sponsor
       chain).
     - Lottery kinds keep dedicated labels.
@@ -65,7 +65,7 @@ async def run_tests():
         await db[coll].delete_many({})
 
     print("=" * 70)
-    print("TEST 1: direct referral (any kind at L1) → 'Commission directe'")
+    print("TEST 1: direct referral (any kind at L1) → 'Vente directe'")
     print("=" * 70)
     sponsor_id = await _seed_user(db, "sponsor1")
     new_uid = await _seed_user(db, "new1", sponsor_id=sponsor_id)
@@ -73,26 +73,26 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, new_uid, level=1, kind="spillover_sponsor")
     history = await _build_transaction_history(db, sponsor_id)
     labels = _mlm_labels(history)
-    assert labels == ["Commission directe", "Commission directe"], labels
+    assert labels == ["Vente directe", "Vente directe"], labels
     assert not any(j in l for l in labels for j in ("Spillover", "Parrain", "Bénéficiaire"))
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)
-    print("TEST 2: matrix ancestor (not direct sponsor) → 'Commission niveau X'")
+    print("TEST 2: matrix ancestor (not direct sponsor) → 'Vente niveau X'")
     print("=" * 70)
     root = await _seed_user(db, "root2")
     mid = await _seed_user(db, "mid2", sponsor_id=root)
     child = await _seed_user(db, "child2", sponsor_id=mid)
     # root receives a spillover_beneficiary commission at level 2 from `child`
-    # (child's sponsor is `mid`, not `root`) → "Commission niveau 2"
+    # (child's sponsor is `mid`, not `root`) → "Vente niveau 2"
     await _seed_commission(db, root, child, level=2, kind="spillover_beneficiary")
     history = await _build_transaction_history(db, root)
     labels = _mlm_labels(history)
-    assert labels == ["Commission niveau 2"], labels
+    assert labels == ["Vente niveau 2"], labels
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)
-    print("TEST 3: deleted from_user, level=1 fallback → 'Commission directe'")
+    print("TEST 3: deleted from_user, level=1 fallback → 'Vente directe'")
     print("=" * 70)
     sponsor_id = await _seed_user(db, "sponsor3")
     ghost_uid = str(uuid.uuid4())  # not in db.users
@@ -101,7 +101,7 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, ghost_uid, level=3, kind="spillover_beneficiary")
     history = await _build_transaction_history(db, sponsor_id)
     labels = sorted(_mlm_labels(history))
-    assert labels == ["Commission directe", "Commission directe", "Commission niveau 3"], labels
+    assert labels == ["Vente directe", "Vente directe", "Vente niveau 3"], labels
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)

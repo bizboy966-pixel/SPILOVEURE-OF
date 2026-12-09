@@ -64,8 +64,8 @@ const PERIOD_LABELS: { key: Period; label: string }[] = [
 const CATEGORY_META: {
   key: keyof DayDetail["totals"]; label: string; icon: any; color: string; bg: string;
 }[] = [
-  { key: "parrainage", label: "Parrainage - Commission directe", icon: "person-add",  color: "#10B981", bg: "#D1FAE5" },
-  { key: "equipe",     label: "Équipe / Spillover",              icon: "git-network", color: "#3B82F6", bg: "#DBEAFE" },
+  { key: "parrainage", label: "Ventes directes",                 icon: "person-add",  color: "#10B981", bg: "#D1FAE5" },
+  { key: "equipe",     label: "Ventes d'équipe",                 icon: "git-network", color: "#3B82F6", bg: "#DBEAFE" },
   { key: "ads",        label: "Publicités",                      icon: "megaphone",   color: "#F59E0B", bg: "#FEF3C7" },
   { key: "missions",   label: "Missions",                        icon: "trophy",      color: "#EC4899", bg: "#FCE7F3" },
   { key: "taches",     label: "Tâches",                          icon: "checkbox",    color: "#8B5CF6", bg: "#F3E8FF" },
@@ -363,8 +363,8 @@ export function ActivityStatsSection({ stats }: Props = {}) {
                     {txs.slice(0, 4).map((tx, i) => {
                       const name = tx.from_username || tx.platform || tx.label;
                       const sub =
-                        c.key === "parrainage" ? "Commission directe" :
-                        c.key === "equipe" ? (tx.level ? `Commission niveau ${tx.level}` : "Commission équipe") :
+                        c.key === "parrainage" ? "Vente directe" :
+                        c.key === "equipe" ? (tx.level ? `Vente niveau ${tx.level}` : "Ventes d'équipe") :
                         c.key === "ads" ? "Gain publicité" :
                         c.key === "missions" ? "Mission validée" :
                         "Récompense";
@@ -506,7 +506,7 @@ export function ActivityStatsSection({ stats }: Props = {}) {
         <View style={styles.summaryGrid}>
           <SummaryCard
             icon="wallet" iconColor="#059669" iconBg="#D1FAE5"
-            label="Total reçu (commissions)"
+            label="Total reçu (ventes)"
             value={formatFCFA(stats?.total_profit || 0)}
             valueColor="#059669"
             testID="summary-received"
@@ -542,8 +542,8 @@ function TxnRow({ txn, category, color }: { txn: Txn; category: string; color: s
     txn.platform ? txn.platform.charAt(0).toUpperCase() + txn.platform.slice(1) :
     txn.label;
   const subLabel =
-    category === "parrainage" ? "Commission directe" :
-    category === "equipe" ? (txn.level ? `Commission niveau ${txn.level}` : "Commission équipe") :
+    category === "parrainage" ? "Vente directe" :
+    category === "equipe" ? (txn.level ? `Vente niveau ${txn.level}` : "Ventes d'équipe") :
     category === "ads" ? "Gain publicité" :
     category === "missions" ? "Mission validée" :
     "Récompense";
