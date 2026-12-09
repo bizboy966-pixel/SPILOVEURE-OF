@@ -148,6 +148,16 @@ def begin_upload(
     if size < 1:
         raise ValueError("Le fichier est vide.")
 
+    max_bytes = max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
+    if max_size_bytes is not None:
+        max_bytes = min(max_bytes, max_size_bytes) if max_bytes else max_size_bytes
+    if max_bytes and size > max_bytes:
+        limit_mib = max_bytes / (1024 * 1024)
+        limit_label = f"{limit_mib:g} Mo" if max_bytes >= 1024 * 1024 else f"{max_bytes} octets"
+        raise UploadCapacityError(
+            f"Le fichier dépasse la limite configurée de {limit_label}."
+        )
+
     sessions_root = root / SESSION_DIR_NAME
     sessions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     now = time.time()
@@ -173,13 +183,6 @@ def begin_upload(
         ):
             return _response(meta)
 
-    max_bytes = max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
-    if max_size_bytes is not None:
-        max_bytes = min(max_bytes, max_size_bytes) if max_bytes else max_size_bytes
-    if max_bytes and size > max_bytes:
-        raise UploadCapacityError(
-            f"Le fichier dépasse la limite configurée de {max_bytes // (1024 * 1024)} Mo."
-        )
     try:
         free_bytes = shutil.disk_usage(root).free
     except OSError as error:

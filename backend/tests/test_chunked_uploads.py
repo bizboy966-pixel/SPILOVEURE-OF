@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import errno
 import sys
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -84,6 +85,78 @@ def test_upload_session_resumes_and_finalizes_private_video(tmp_path, monkeypatc
     assert upload_sessions.complete_upload(
         root=root, session_id=started["id"], admin_id="admin-1"
     ) == completed
+
+
+def test_training_upload_accepts_over_two_gib_without_allocating_full_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(upload_sessions, "CHUNK_SIZE_BYTES", 4)
+    monkeypatch.delenv("MAX_CONTENT_UPLOAD_BYTES", raising=False)
+    monkeypatch.setenv("UPLOADS_MIN_FREE_BYTES", "0")
+    monkeypatch.setattr(
+        upload_sessions.shutil,
+        "disk_usage",
+        lambda _root: SimpleNamespace(free=4 * 1024 * 1024 * 1024),
+    )
+    root = tmp_path / "training-uploads"
+    size = 2 * 1024 * 1024 * 1024 + 9
+    args = {
+        "root": root,
+        "admin_id": "admin-1",
+        "filename": "large-training.mp4",
+        "size": size,
+        "last_modified": 1234,
+        "fingerprint": "ab" * 32,
+        "kind": "video",
+        "protected_video": True,
+    }
+
+    started = upload_sessions.begin_upload(**args)
+    assert started["chunk_count"] == (size + 3) // 4
+    part = root / upload_sessions.SESSION_DIR_NAME / started["id"] / "upload.part"
+    assert part.stat().st_size == size
+    upload_sessions.write_upload_chunk(
+        root=root,
+        session_id=started["id"],
+        admin_id="admin-1",
+        index=0,
+        data=b"abcd",
+    )
+
+    resumed = upload_sessions.begin_upload(**args)
+    assert resumed["id"] == started["id"]
+    assert resumed["uploaded_chunks"] == [0]
+    assert part.stat().st_blocks * 512 < 1024 * 1024
+
+
+def test_training_upload_capacity_limit_and_disk_space_are_explicit(tmp_path, monkeypatch):
+    monkeypatch.setenv("UPLOADS_MIN_FREE_BYTES", "0")
+    monkeypatch.setattr(
+        upload_sessions.shutil,
+        "disk_usage",
+        lambda _root: SimpleNamespace(free=16 * 1024),
+    )
+    args = {
+        "root": tmp_path / "uploads",
+        "admin_id": "admin-1",
+        "filename": "training.mp4",
+        "size": 2 * 1024,
+        "kind": "video",
+        "protected_video": True,
+    }
+    monkeypatch.delenv("MAX_CONTENT_UPLOAD_BYTES", raising=False)
+    upload_sessions.begin_upload(**args)
+    monkeypatch.setenv("MAX_CONTENT_UPLOAD_BYTES", "1024")
+    with pytest.raises(upload_sessions.UploadCapacityError, match="limite configurée"):
+        upload_sessions.begin_upload(**args)
+
+    monkeypatch.delenv("MAX_CONTENT_UPLOAD_BYTES")
+    monkeypatch.setattr(
+        upload_sessions.shutil,
+        "disk_usage",
+        lambda _root: SimpleNamespace(free=1024),
+    )
+    args["filename"] = "another-training.mp4"
+    with pytest.raises(upload_sessions.UploadCapacityError, match="espace libre"):
+        upload_sessions.begin_upload(**args)
 
 
 def test_upload_session_rejects_missing_chunks_and_wrong_owner(tmp_path, monkeypatch):
@@ -171,6 +244,60 @@ def test_chunked_upload_routes_ticket_and_range_stream(tmp_path, monkeypatch):
     assert response.headers["content-range"] == f"bytes 2-5/{len(payload)}"
     assert response.headers["accept-ranges"] == "bytes"
     assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_training_chunk_disk_full_is_reported_as_capacity_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(digital_content, "UPLOADS_DIR", tmp_path)
+    monkeypatch.setenv("UPLOADS_MIN_FREE_BYTES", "0")
+    monkeypatch.setattr(upload_sessions, "CHUNK_SIZE_BYTES", 4)
+    session = upload_sessions.begin_upload(
+        root=tmp_path,
+        admin_id="admin-1",
+        filename="training.mp4",
+        size=4,
+        kind="video",
+        protected_video=True,
+    )
+    monkeypatch.setattr(
+        digital_content,
+        "write_upload_chunk",
+        lambda **_kwargs: (_ for _ in ()).throw(OSError(errno.ENOSPC, "disk full")),
+    )
+    app = FastAPI()
+    app.include_router(digital_content.admin_router)
+    app.dependency_overrides[require_admin] = lambda: {"id": "admin-1", "username": "admin"}
+    response = TestClient(app).put(
+        f"/api/admin/uploads/sessions/{session['id']}/chunks/0",
+        content=b"data",
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert response.status_code == 507
+    assert "espace disque" in response.json()["detail"]
+
+
+def test_training_chunked_request_without_content_length_stays_within_chunk_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(digital_content, "UPLOADS_DIR", tmp_path)
+    monkeypatch.setattr(digital_content, "CHUNK_SIZE_BYTES", 4)
+    monkeypatch.setattr(upload_sessions, "CHUNK_SIZE_BYTES", 4)
+    monkeypatch.setenv("UPLOADS_MIN_FREE_BYTES", "0")
+    session = upload_sessions.begin_upload(
+        root=tmp_path,
+        admin_id="admin-1",
+        filename="training.mp4",
+        size=4,
+        kind="video",
+        protected_video=True,
+    )
+    app = FastAPI()
+    app.include_router(digital_content.admin_router)
+    app.dependency_overrides[require_admin] = lambda: {"id": "admin-1", "username": "admin"}
+    response = TestClient(app).put(
+        f"/api/admin/uploads/sessions/{session['id']}/chunks/0",
+        content=iter((b"1234", b"5")),
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Bloc trop volumineux."
 
 
 def test_range_stream_rejects_invalid_range(tmp_path):
