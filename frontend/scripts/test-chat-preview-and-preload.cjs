@@ -232,6 +232,9 @@ test("Emoji picker has backspace button, media viewer is fullscreen, and system 
 
   assert.match(thread, /testID="messenger-picker-backspace"/);
   assert.match(thread, /deleteBackwardInComposer/);
+  assert.match(thread, /const MemoEmojiKeyboard = React\.memo\(EmojiKeyboard\)/);
+  assert.doesNotMatch(thread, /selection=\{composerSelection\}/);
+  assert.match(screen, /filters:\s*\{[^\n]*borderRadius:\s*16[^\n]*shadowOpacity:\s*0\.08/);
   assert.match(viewer, /testID="messenger-media-fullscreen-viewer"/);
   assert.match(viewer, /testID="messenger-media-viewer-back"/);
   assert.match(viewer, /fullMedia:\s*\{\s*width:\s*"100%",\s*height:\s*"100%"\s*\}/);
