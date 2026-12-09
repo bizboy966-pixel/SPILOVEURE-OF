@@ -134,7 +134,11 @@ async def people_views(db, users):
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=70)).isoformat()
     result = []
     for user in users:
-        seen = presence.get(user["id"], {}).get("last_seen")
+        seen = (
+            presence.get(user["id"], {}).get("last_seen")
+            or user.get("last_login_at")
+            or user.get("updated_at")
+        )
         visible = settings.get(user["id"], {}).get("show_presence", True)
         connections = presence.get(user["id"], {}).get("online_count", 1)
         result.append({
@@ -150,7 +154,7 @@ async def conversation_view(db, conv, uid):
     pref = await db.spv_preferences.find_one({"user_id": uid, "conversation_id": conv["id"]}) or {}
     users = await db.users.find(
         {"id": {"$in": conv["members"]}},
-        {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1},
+        {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1, "last_login_at": 1, "updated_at": 1},
     ).to_list(200)
     profiles = await people_views(db, users)
     expiry_filter = {"$or": [
