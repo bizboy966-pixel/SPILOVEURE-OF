@@ -526,16 +526,42 @@ def _btp_error_detail(resp) -> tuple[str, dict]:
     try:
         jd = resp.json()
     except Exception:
-        return _redact((resp.text or "")[:300]), {}
+        return _safe_btp_text((resp.text or "")[:300]), {}
     d = jd.get("detail") if isinstance(jd, dict) else None
     if isinstance(d, str):
-        return _redact(d[:300]), jd
+        return _safe_btp_text(d[:300]), jd
     if isinstance(d, dict):
-        return _redact(str(d.get("message") or d.get("code") or d)[:300]), jd
+        message = d.get("message") or d.get("msg") or d.get("code")
+        return _safe_btp_text(str(message or "Requête refusée par le prestataire.")[:300]), jd
     if isinstance(d, list) and d:
         first = d[0] if isinstance(d[0], dict) else {}
-        return _redact(str(first.get("msg") or d)[:300]), jd
-    return _redact(str(jd)[:300]), jd
+        return _safe_btp_text(str(first.get("msg") or "Requête refusée par le prestataire.")[:300]), jd
+    return _safe_btp_text(str(jd.get("message") or "Requête refusée par le prestataire.")[:300]), jd
+
+
+def _safe_btp_text(value) -> str:
+    """Sanitize provider text before it reaches logs, errors, or payment records."""
+    text = _redact(value)
+    text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[email masqué]", text)
+    # Provider validation messages sometimes echo the submitted MSISDN.
+    text = re.sub(r"(?<!\w)\+?\d[\d\s().-]{5,}\d(?!\w)", "[numéro masqué]", text)
+    return text[:300]
+
+
+def _btp_error_diagnostic(payload) -> tuple[str, str]:
+    """Return only a provider error code and a redacted human-readable message."""
+    code = _btp_error_code(payload)
+    message = ""
+    if isinstance(payload, dict):
+        candidates = [payload.get("message"), payload.get("error_description")]
+        for key in ("detail", "error", "data", "response"):
+            value = payload.get(key)
+            if isinstance(value, dict):
+                candidates.extend((value.get("message"), value.get("msg"), value.get("error_description")))
+            elif isinstance(value, str):
+                candidates.append(value)
+        message = next((value for value in candidates if isinstance(value, str) and value.strip()), "")
+    return code[:80], _safe_btp_text(message) if message else ""
 
 
 def _toggle_on(cfg: dict, cc: str, entry: dict, *, direction: str = "deposit") -> bool:
@@ -558,7 +584,7 @@ async def biztranspay_activation(
     """Level-1 activation via Biz-transPay (new doc): catalog → quote → (OTP) → deposit.
     fee_bearer=receiver : the user pays exactly the activation price."""
     from ashtec_activation import ACTIVATION_LEVEL
-    from btp_catalog import (amount_for_xof, currency_label, e164, find_entry, flow_steps,
+    from btp_catalog import (amount_for_xof, currency_label, e164, fetch_catalog, flow_steps,
                              idem, render_ussd)
     db = request.app.state.db
     kind = (data.kind or "activation").strip().lower()
@@ -588,7 +614,11 @@ async def biztranspay_activation(
         {"$unset": {"btp_active_key": ""}},
     )
 
-    entry = await find_entry(db, "deposit", cc, data.operator)
+    # Always refresh the merchant's deposit catalog before a financial request.
+    # A stale cached alias must never be used to guess an operator code.
+    catalog = await fetch_catalog(db, "deposit", strict=True)
+    entry = next((row for row in catalog
+                  if row["country"] == cc and row["code"] == data.operator), None)
     if entry and (
         await db.payment_provider_countries.find_one(
             {"provider_id": "biztranspay", "country_code": cc, "status": {"$ne": "active"}})
@@ -596,7 +626,13 @@ async def biztranspay_activation(
             {"provider_id": "biztranspay", "country_code": cc, "operator_code": entry["code"], "status": {"$ne": "active"}})
     ):
         entry = None
-    if not entry or not _toggle_on(await _load_cfg(db), cc, entry):
+    if not entry:
+        raise HTTPException(
+            400,
+            "Cet opérateur est absent du catalogue dépôt Biz-transPay actualisé "
+            "(code CATALOG_OPERATOR_NOT_FOUND). Actualisez la liste des opérateurs.",
+        )
+    if not _toggle_on(await _load_cfg(db), cc, entry):
         raise HTTPException(400, "Cet opérateur n'est pas disponible pour ce pays.")
     from payment_exclusivity import assert_assignment
     await assert_assignment(db, "biztranspay", cc, entry["code"], entry["label"])
@@ -617,15 +653,44 @@ async def biztranspay_activation(
         q = await _post("/deposits/quote", base_body, secret_key, public_key, idempotency_key=idem())
         if q.status_code < 400:
             qj = q.json()
-            flow.update({k: v for k, v in (qj.get("payment_flow") or {}).items() if v is not None})
-            code_to_enter = qj.get("code_to_enter") or (qj.get("payment_flow") or {}).get("ussd_code") or ""
-            charged = int(qj.get("charged_amount") or amount)
+            quote_data = qj if isinstance(qj, dict) else {}
+            nested_data = quote_data.get("data") if isinstance(quote_data.get("data"), dict) else {}
+            quote = next((part for part in (
+                quote_data.get("quote"), nested_data.get("quote"), nested_data,
+            ) if isinstance(part, dict)), quote_data)
+            quote_flow = next((part.get("payment_flow") for part in (
+                quote, nested_data, quote_data,
+            ) if isinstance(part.get("payment_flow"), dict)), {})
+            flow.update({k: v for k, v in quote_flow.items() if v is not None})
+            code_to_enter = (
+                quote.get("code_to_enter") or nested_data.get("code_to_enter")
+                or quote_data.get("code_to_enter") or quote_flow.get("ussd_code") or ""
+            )
+            charged = int(
+                quote.get("charged_amount") or nested_data.get("charged_amount")
+                or quote_data.get("charged_amount") or amount
+            )
         else:
-            raise HTTPException(503, "Le devis Biz-transPay est indisponible. Aucun paiement n’a été lancé.")
+            try:
+                error_payload = q.json()
+            except Exception:
+                error_payload = {}
+            code, message = _btp_error_diagnostic(error_payload)
+            log.warning(
+                "biztranspay stage=quote country=%s operator=%s http=%s provider_code=%s",
+                cc, entry["code"], q.status_code, code or "-",
+            )
+            diagnostic = f" (HTTP {q.status_code}" + (f", code {code}" if code else "") + ")"
+            if message:
+                diagnostic += f" — {message}"
+            raise HTTPException(
+                503,
+                f"Le devis Biz-transPay a échoué{diagnostic}. Aucun paiement n’a été lancé.",
+            )
     except HTTPException:
         raise
     except Exception as e:
-        log.warning("btp quote error: %s", _redact(e))
+        log.warning("biztranspay stage=quote error_type=%s", type(e).__name__)
         raise HTTPException(503, "Impossible de vérifier le montant auprès de Biz-transPay. Aucun paiement n’a été lancé.")
     ussd = code_to_enter or render_ussd(flow, charged)
     amount_label = f"{charged:,}".replace(",", " ") + " " + currency_label(currency)
@@ -648,7 +713,14 @@ async def biztranspay_activation(
         r = await _post("/deposits", {**base_body, **payer, "request_otp": True},
                         secret_key, public_key, idempotency_key=f"otp-{user['id']}-{idem()[:12]}")
         if r.status_code >= 400:
-            raise HTTPException(400, f"Biz-transPay : {_btp_error_detail(r)[0]}")
+            detail, jd = _btp_error_detail(r)
+            code, _ = _btp_error_diagnostic(jd)
+            log.warning(
+                "biztranspay stage=otp_request country=%s operator=%s http=%s provider_code=%s",
+                cc, entry["code"], r.status_code, code or "-",
+            )
+            suffix = f" (HTTP {r.status_code}" + (f", code {code}" if code else "") + ")"
+            raise HTTPException(400, f"Biz-transPay a refusé la demande de code{suffix} : {detail}")
         raise HTTPException(400, {
             "code": "OTP_SENT",
             "message": (r.json() or {}).get("message") or "Un code vous a été envoyé par SMS. Saisissez-le pour continuer.",
@@ -691,16 +763,36 @@ async def biztranspay_activation(
     try:
         resp = await _post("/deposits", body, secret_key, public_key, idempotency_key=ref)
     except Exception as e:
-        log.exception("biztranspay /deposits call failed ref=%s: %s", ref, _redact(e))
+        log.warning(
+            "biztranspay stage=deposit reference=%s result=uncertain error_type=%s",
+            ref, type(e).__name__,
+        )
         await db.payments.update_one({"reference": ref}, {"$set": {
-            "status": "unknown", "activation_error": "network_error", "updated_at": datetime.now(timezone.utc)}})
-        raise HTTPException(502, "Impossible de contacter Biz-transPay. Vérifiez votre téléphone avant de réessayer.")
+            "status": "unknown", "activation_error_stage": "deposit",
+            "activation_error": "network_error", "updated_at": datetime.now(timezone.utc)}})
+        raise HTTPException(
+            502,
+            {
+                "code": "PAYMENT_RESULT_UNKNOWN",
+                "reference": ref,
+                "message": (
+                    "Le résultat Biz-transPay est incertain. Ne relancez pas le paiement; "
+                    f"contactez le support pour vérifier cette demande. Référence : {ref}."
+                ),
+            },
+        )
 
     if resp.status_code >= 400:
         detail, jd = _btp_error_detail(resp)
+        provider_code, _ = _btp_error_diagnostic(jd)
         uncertain = resp.status_code >= 500 or resp.status_code in (408, 409, 429)
+        log.warning(
+            "biztranspay stage=deposit reference=%s http=%s provider_code=%s result=%s",
+            ref, resp.status_code, provider_code or "-", "uncertain" if uncertain else "refused",
+        )
         await db.payments.update_one({"reference": ref}, {"$set": {
             "status": "unknown" if uncertain else "failed", "biztranspay_status_code": resp.status_code,
+            "activation_error_stage": "deposit", "activation_error_code": provider_code or None,
             "activation_error": detail, "updated_at": datetime.now(timezone.utc)},
             **({} if uncertain else {"$unset": {"btp_active_key": ""}})})
         d = jd.get("detail") if isinstance(jd, dict) else None
@@ -710,10 +802,24 @@ async def biztranspay_activation(
             raise HTTPException(400, {"code": "OTP_REQUIRED", "ussd": u, "payment_flow": pf,
                                       "message": f"Composez {u or 'le code USSD'} puis saisissez le code obtenu.",
                                       "steps": flow_steps(pf, amount_label, u)})
-        if resp.status_code == 502:
-            raise HTTPException(502, "Biz-transPay n'a pas confirmé le démarrage. Vérifiez votre téléphone avant de réessayer.")
-        raise HTTPException(400, f"Biz-transPay a refusé le paiement : {detail}" if detail
-                            else "Biz-transPay a refusé le paiement.")
+        if uncertain:
+            raise HTTPException(
+                502,
+                {
+                    "code": "PAYMENT_RESULT_UNKNOWN",
+                    "reference": ref,
+                    "provider_code": provider_code or None,
+                    "http_status": resp.status_code,
+                    "message": (
+                        f"Biz-transPay n’a pas confirmé le démarrage (HTTP {resp.status_code}"
+                        + (f", code {provider_code}" if provider_code else "")
+                        + "). Le résultat est incertain. Ne relancez pas le paiement; "
+                        f"contactez le support avec la référence {ref}."
+                    ),
+                },
+            )
+        suffix = f" (HTTP {resp.status_code}" + (f", code {provider_code}" if provider_code else "") + ")"
+        raise HTTPException(400, f"Biz-transPay a refusé le paiement{suffix} : {detail}")
 
     jd = {}
     try:
@@ -730,11 +836,30 @@ async def biztranspay_activation(
     if pf:
         flow.update({k: v for k, v in pf.items() if v is not None})
         ussd = render_ussd(flow, dep.get("charged_amount") or charged) or ussd
+    terminal_failure = provider_status in {
+        "failed", "declined", "rejected", "canceled", "cancelled", "expired",
+    }
+    terminal_error_code, terminal_error_message = (
+        _btp_error_diagnostic(jd) if terminal_failure else ("", "")
+    )
+    if terminal_failure:
+        log.warning(
+            "biztranspay stage=deposit reference=%s http=%s provider_code=%s result=refused status=%s",
+            ref, resp.status_code, terminal_error_code or "-", provider_status,
+        )
     await db.payments.update_one({"reference": ref}, {"$set": {
         "provider_intent_id": provider_id, "biztranspay_status": provider_status,
         "redirect_url": redirect_url,
         "charged_amount": dep.get("charged_amount") or charged, "payment_flow": flow,
+        **({
+            "status": "failed", "biztranspay_status_code": resp.status_code,
+            "activation_error_stage": "deposit",
+            "activation_error_code": terminal_error_code or None,
+            "activation_error": terminal_error_message or provider_status,
+        } if terminal_failure else {}),
         "updated_at": datetime.now(timezone.utc)}})
+    if terminal_failure:
+        await db.payments.update_one({"reference": ref}, {"$unset": {"btp_active_key": ""}})
     if provider_status in ("completed", "paid", "success", "approved"):
         from ashtec_activation import _apply_payment_success
         p = await db.payments.find_one({"reference": ref}, {"_id": 0})
@@ -744,7 +869,7 @@ async def biztranspay_activation(
         message = "La page de paiement est prête. Ouvrez-la pour confirmer la transaction."
     elif show_ussd:
         message = f"Composez {show_ussd} pour confirmer le paiement."
-    elif cc == "CI" and _resolve_operator_code(cc, entry["code"]) == "wave_ci":
+    elif cc == "CI" and "wave" in f"{entry['code']} {entry['label']}".lower():
         message = (
             "Si une demande s’affiche dans Wave sur le téléphone associé à ce numéro, "
             "validez-la. Gardez cette page ouverte : le statut sera vérifié automatiquement."
@@ -756,7 +881,13 @@ async def biztranspay_activation(
         "operator": entry["code"], "country_code": cc, "provider": "biztranspay",
         "redirect_url": redirect_url, "payment_flow": flow,
         "ussd": show_ussd,
-        "message": message,
+        "message": (
+            f"Biz-transPay a indiqué un refus définitif (HTTP {resp.status_code}, "
+            f"statut : {provider_status}"
+            + (f", code {terminal_error_code}" if terminal_error_code else "")
+            + f"). {terminal_error_message}"
+            if terminal_failure else message
+        ),
     }
 
 
@@ -826,7 +957,11 @@ async def biztranspay_status(reference: str, request: Request, user=Depends(get_
             r = await _get(f"/deposits/{intent_id}", secret_key, public_key)
             if r.status_code < 400:
                 jd = r.json()
-                remote = str(jd.get("status") or (jd.get("deposit") or {}).get("status") or "").lower()
+                dep, _ = _deposit_response_parts(jd)
+                remote = str(
+                    jd.get("status") or (jd.get("data") or {}).get("status")
+                    or dep.get("status") or ""
+                ).lower()
                 # v1 completed states: completed / approved / paid / success
                 if remote in ("paid", "completed", "approved", "success") and not p.get("activation_done"):
                     from ashtec_activation import _apply_payment_success  # reuse dispatch
@@ -2084,7 +2219,9 @@ async def _poll_once(db) -> dict:
         except Exception as e:
             log.debug("btp poll error ref=%s: %s", p.get("reference"), _redact(e))
             continue
-        remote = str(jd.get("status") or (jd.get("deposit") or {}).get("status") or "").lower()
+        dep, _ = _deposit_response_parts(jd)
+        response_data = jd.get("data") if isinstance(jd.get("data"), dict) else {}
+        remote = str(jd.get("status") or response_data.get("status") or dep.get("status") or "").lower()
         # v1: only completed/approved/paid/success/confirmed are terminal success.
         if remote in ("paid", "completed", "approved", "success", "confirmed"):
             try:
@@ -2097,7 +2234,7 @@ async def _poll_once(db) -> dict:
                 activated += 1
             except Exception as e:
                 log.exception("btp poll activation failed ref=%s: %s", p.get("reference"), _redact(e))
-        elif remote in ("failed", "declined", "canceled", "expired"):
+        elif remote in ("failed", "declined", "rejected", "canceled", "cancelled", "expired"):
             await db.payments.update_one(
                 {"reference": p["reference"]},
                 {"$set": {"status": "failed", "biztranspay_status": remote,

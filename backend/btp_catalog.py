@@ -128,11 +128,36 @@ async def fetch_catalog(db, direction: str, force: bool = False, strict: bool = 
                     from payment_providers import sync_btp_catalog_rows
                     await sync_btp_catalog_rows(db, items, direction=direction)
                 except Exception as e:
-                    log.warning("btp catalog admin sync failed: %s", e)
+                    log.warning("btp catalog admin sync failed (%s)", type(e).__name__)
                 return items
-            log.warning("btp catalog %s HTTP %s", direction, r.status_code)
+            from biztranspay import _btp_error_diagnostic
+            try:
+                error_payload = r.json()
+            except Exception:
+                error_payload = {}
+            code, _ = _btp_error_diagnostic(error_payload)
+            log.warning(
+                "biztranspay stage=catalog direction=%s http=%s provider_code=%s",
+                direction, r.status_code, code or "-",
+            )
+            if strict:
+                from fastapi import HTTPException
+                suffix = f", code {code}" if code else ""
+                raise HTTPException(
+                    503,
+                    f"Catalogue dépôt Biz-transPay indisponible (HTTP {r.status_code}{suffix}). "
+                    "Aucun paiement n’a été lancé.",
+                )
         except Exception as e:
-            log.warning("btp catalog %s error: %s", direction, e)
+            # HTTPException above is intentional and must not be hidden by the
+            # cached-catalog fallback when strict=True.
+            from fastapi import HTTPException
+            if isinstance(e, HTTPException):
+                raise
+            log.warning(
+                "biztranspay stage=catalog direction=%s error_type=%s",
+                direction, type(e).__name__,
+            )
     if strict:
         from fastapi import HTTPException
         raise HTTPException(503, "Catalogue Biz-transPay indisponible : vérifiez les deux clés et les autorisations. L’ancien catalogue n’a pas été remplacé.")
