@@ -224,7 +224,7 @@ export default function WalletExchangeScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.assetName}>
-                {direction === "xof_to_crypto" ? "Solde disponible (gains)" : "Solde crypto dédié aux retraits"}
+                {direction === "xof_to_crypto" ? "Solde disponible (ventes)" : "Solde crypto dédié aux retraits"}
               </Text>
               <Text style={styles.assetMeta}>
                 {direction === "xof_to_crypto" ? "Le portefeuille de dépôt est exclu." : "Solde USDT.BEP20, distinct du portefeuille de dépôt."}

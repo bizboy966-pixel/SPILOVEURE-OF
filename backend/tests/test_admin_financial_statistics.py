@@ -64,3 +64,34 @@ async def test_admin_statistics_separates_active_balances_and_paid_level_one_pro
     assert result["current_month_profit_xof"] == 500
     assert result["lifetime_profit_xof"] == 1000
     assert [row["activations"] for row in result["monthly_history"]] == [1, 1]
+    # Opening the statistics page must not trigger the one-time wallet cutover.
+    legacy_after_read = await db.users.find_one({"id": "legacy"})
+    assert "balance_tracking_version" not in legacy_after_read
+
+
+@pytest.mark.asyncio
+async def test_admin_statistics_groups_large_activation_history_without_losing_totals():
+    db = AsyncMongoMockClient(tz_aware=True).admin_financial_statistics_large_history_test
+    await db.users.insert_many([
+        {"id": f"legacy-{index}", "role": "user", "status": "active", "balance_profit": 25}
+        for index in range(120)
+    ])
+    now = datetime.now(ZoneInfo("Africa/Lome"))
+    current = datetime(now.year, now.month, 8, 12, tzinfo=timezone.utc)
+    await db.activation_events.insert_many([
+        {"level": 1, "requires_payment": True, "created_at": current}
+        for _ in range(1200)
+    ] + [
+        {"level": 1, "requires_payment": True, "created_at": datetime(2018, 2, 8, 12, tzinfo=timezone.utc)},
+    ])
+
+    result = await server.admin_financial_statistics(_request(db))
+
+    assert result["active_users_count"] == 120
+    assert result["unclassified_available_xof"] == 3000
+    assert result["current_month_activations"] == 1200
+    assert result["current_month_profit_xof"] == 600000
+    assert result["lifetime_paid_level1_activations"] == 1201
+    assert result["lifetime_profit_xof"] == 600500
+    assert len(result["monthly_history"]) == 2
+    assert all("balance_tracking_version" not in user for user in await db.users.find({}).to_list(None))

@@ -7,6 +7,7 @@ relative URL like /api/uploads/<uuid>.<ext> served by FastAPI StaticFiles.
 """
 from __future__ import annotations
 import asyncio
+import errno
 import logging
 import uuid
 import os
@@ -28,10 +29,12 @@ from formation_video import (
 )
 from upload_paths import UPLOADS_DIR, write_upload
 from upload_sessions import (
+    CHUNK_SIZE_BYTES,
     PROTECTED_VIDEO_DIR_NAME,
     UploadCapacityError,
     begin_upload,
     complete_upload,
+    verify_upload_owner,
     write_upload_chunk,
 )
 
@@ -182,8 +185,13 @@ async def admin_begin_upload_session(
         raise HTTPException(507, str(error)) from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
-    except OSError:
+    except OSError as error:
         log.exception("could not create admin media upload session")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(
+                507,
+                "L’espace disque disponible ne permet pas de préparer la vidéo.",
+            ) from None
         raise HTTPException(503, "Impossible de préparer le stockage du fichier.") from None
 
 
@@ -197,14 +205,30 @@ async def admin_upload_session_chunk(
     declared_size = request.headers.get("content-length")
     if declared_size:
         try:
-            if int(declared_size) > 8 * 1024 * 1024:
+            if int(declared_size) > CHUNK_SIZE_BYTES:
                 raise HTTPException(413, "Bloc trop volumineux.")
         except ValueError:
             raise HTTPException(400, "Taille de bloc invalide.") from None
-    data = await request.body()
-    if len(data) > 8 * 1024 * 1024:
-        raise HTTPException(413, "Bloc trop volumineux.")
     admin_id = str(admin.get("id") or admin.get("_id") or admin.get("username") or "")
+    try:
+        await asyncio.to_thread(
+            verify_upload_owner,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=admin_id,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+
+    # Keep memory bounded even when the proxy/client omits Content-Length and
+    # uses a streamed request body. Only one 8 MiB chunk may be buffered.
+    chunk_data = bytearray()
+    async for body_part in request.stream():
+        if len(chunk_data) + len(body_part) > CHUNK_SIZE_BYTES:
+            raise HTTPException(413, "Bloc trop volumineux.")
+        chunk_data.extend(body_part)
     try:
         return await asyncio.to_thread(
             write_upload_chunk,
@@ -212,7 +236,7 @@ async def admin_upload_session_chunk(
             session_id=session_id,
             admin_id=admin_id,
             index=index,
-            data=data,
+            data=bytes(chunk_data),
         )
     except FileNotFoundError:
         raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
@@ -220,8 +244,13 @@ async def admin_upload_session_chunk(
         raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
-    except OSError:
+    except OSError as error:
         log.exception("could not write admin media upload chunk")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(
+                507,
+                "L’espace disque disponible ne permet plus de recevoir la vidéo. Libérez de l’espace, puis sélectionnez le même fichier pour reprendre.",
+            ) from None
         raise HTTPException(503, "Échec de l’écriture du bloc sur le serveur.") from None
 
 
@@ -245,8 +274,13 @@ async def admin_complete_upload_session(
         raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
-    except OSError:
+    except OSError as error:
         log.exception("could not finalize admin media upload")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(
+                507,
+                "L’espace disque disponible ne permet pas de finaliser la vidéo. Libérez de l’espace, puis réessayez.",
+            ) from None
         raise HTTPException(503, "Le fichier n’a pas pu être finalisé sur le serveur.") from None
 
     record = {

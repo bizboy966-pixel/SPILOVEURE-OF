@@ -924,6 +924,7 @@ def test_user_withdrawal_history_does_not_expose_provider_names():
     history = run(server.my_withdrawals(request, {"id": "member"}))
     transactions = run(server._build_transaction_history(db, "member"))
     crypto_transaction = next(item for item in transactions if item.get("ref") == "crypto-wd")
+    mobile_transaction = next(item for item in transactions if item.get("ref") == "mobile-wd")
 
     assert len(history) == 2
     mobile_history = next(item for item in history if item["id"] == "mobile-wd")
@@ -931,6 +932,7 @@ def test_user_withdrawal_history_does_not_expose_provider_names():
     assert "provider_name" not in mobile_history
     assert "MoneyFusion" not in repr(history)
     assert "IziChange" not in repr(history)
+    assert mobile_transaction["label"] == "Retrait des ventes"
     assert crypto_transaction["currency"] == "USDT.BEP20"
     assert crypto_transaction["label"] == "Retrait crypto"
     assert crypto_transaction["amount"] == 1.25

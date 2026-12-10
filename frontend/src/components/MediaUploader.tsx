@@ -194,6 +194,12 @@ export function MediaUploader({
             }
             if (lastError) throw lastError;
             completedBytes += chunk.size;
+            const confirmedPercent = Math.min(
+              99,
+              Math.floor((completedBytes / prepared.size) * 100),
+            );
+            setProgress(confirmedPercent);
+            setStatus(`Envoi ${confirmedPercent} %`);
           }
         }
         setStatus("Finalisation sur le serveur…");
@@ -256,7 +262,7 @@ export function MediaUploader({
       {busy ? (
         <View style={styles.progressWrap} accessibilityRole="progressbar" accessibilityValue={{ now: progress }}>
           <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${Math.max(3, progress)}%` }]} />
+            <View style={[styles.progressFill, { width: `${progress}%` }]} />
           </View>
           <Text style={styles.progressTxt}>{status} {progress}%</Text>
         </View>
