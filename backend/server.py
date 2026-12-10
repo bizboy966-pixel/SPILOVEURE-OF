@@ -1915,7 +1915,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
             "fee": float(w.get("fee", 0) or 0) if w.get("fee") is not None else None,
             "net": float(w.get("net_payout", 0) or 0) if w.get("net_payout") is not None else None,
             "currency": withdrawal_asset,
-            "label": "Retrait crypto" if is_crypto_withdrawal else "Retrait des gains",
+            "label": "Retrait crypto" if is_crypto_withdrawal else "Retrait des ventes",
             "ref": w.get("id"),
             "date": w.get("created_at"),
             "meta": {

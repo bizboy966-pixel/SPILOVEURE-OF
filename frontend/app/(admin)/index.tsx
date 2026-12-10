@@ -1353,7 +1353,7 @@ export default function AdminHome() {
                   ) : (
                     <KvRow k="Mode" v="Manuel (validation admin)" />
                   )}
-                  <KvRow k="Type de retrait" v={isMission ? `🎥 Retrait Mission (${w.wallet || "—"})` : "🤝 Retrait des gains"} />
+                  <KvRow k="Type de retrait" v={isMission ? `🎥 Retrait Mission (${w.wallet || "—"})` : "🤝 Retrait des ventes"} />
                   <KvRow k="Montant demandé" v={formatFCFA(w.amount)} />
                   {w.fee != null ? <KvRow k="Frais de retrait" v={`${formatFCFA(w.fee)}${w.fee_percent != null ? ` (${w.fee_percent}%)` : ""}`} /> : null}
                   {w.net_payout != null ? <KvRow k="Montant net" v={formatFCFA(w.net_payout)} /> : null}
