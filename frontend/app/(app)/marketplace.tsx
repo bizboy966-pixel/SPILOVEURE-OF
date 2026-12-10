@@ -960,7 +960,7 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: "#fff" }}>
+    <ScreenContainer style={{ flex: 1, backgroundColor: "#050914" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1022,7 +1022,7 @@ function MarketplaceScreenInner() {
             ref={listRef}
             data={filteredItems}
             style={Platform.OS === "web" ? ({ height: "100%", scrollSnapType: "y mandatory", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch" } as any) : undefined}
-            contentContainerStyle={{ flexGrow: 1, backgroundColor: "#fff" }}
+            contentContainerStyle={{ flexGrow: 1, backgroundColor: "#050914" }}
             keyExtractor={row => row.id}
             renderItem={renderItem}
             scrollEnabled={filteredItems.length > 0}

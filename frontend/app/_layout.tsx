@@ -18,14 +18,58 @@ import AndroidApkUpdateManager from "@/src/components/AndroidApkUpdateManager";
 import { OfflineStatus } from "@/src/components/OfflineStatus";
 import { OfflinePublicContentSync } from "@/src/components/OfflinePublicContentSync";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
+import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 
 SplashScreen.preventAutoHideAsync();
+const CLIENT_BUILD_ID = process.env.EXPO_PUBLIC_BUILD_ID || "";
 
 export default function RootLayout() {
   const [loaded, error] = useIconFonts();
   const router = useRouter();
   const segments = useSegments() as string[];
   const isMessengerRoute = segments[segments.length - 1] === "messenger";
+
+  useEffect(() => {
+    if (
+      Platform.OS !== "web"
+      || !CLIENT_BUILD_ID
+      || typeof window === "undefined"
+      || typeof document === "undefined"
+    ) return;
+
+    let stopped = false;
+    let checking = false;
+    let reloadRequested = false;
+    const checkForPublishedBuild = async () => {
+      if (stopped || checking || document.visibilityState === "hidden") return;
+      checking = true;
+      try {
+        const publishedBuildId = await fetchPublishedBuildId();
+        if (
+          !stopped
+          && !reloadRequested
+          && isNewBuildAvailable(CLIENT_BUILD_ID, publishedBuildId)
+        ) {
+          reloadRequested = true;
+          window.location.reload();
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const checkWhenVisible = () => {
+      if (document.visibilityState === "visible") void checkForPublishedBuild();
+    };
+
+    void checkForPublishedBuild();
+    window.addEventListener("pageshow", checkWhenVisible);
+    document.addEventListener("visibilitychange", checkWhenVisible);
+    return () => {
+      stopped = true;
+      window.removeEventListener("pageshow", checkWhenVisible);
+      document.removeEventListener("visibilitychange", checkWhenVisible);
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== "web" || process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1") return;
@@ -111,7 +155,10 @@ export default function RootLayout() {
           existing?.update().catch(() => {});
           return existing;
         }
-        return navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        return navigator.serviceWorker.register("/sw.js", {
+          scope: "/",
+          updateViaCache: "none",
+        });
       }).catch(() => {
         /* installabilité facultative — ne jamais bloquer l'app */
       });

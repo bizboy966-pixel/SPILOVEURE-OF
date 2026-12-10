@@ -9,6 +9,7 @@ const cacheStores = new Map();
 let online = true;
 let shellVersion = "shell-v1";
 let fetchCount = 0;
+const fetchRequests = [];
 
 class MemoryCache {
   constructor() { this.entries = new Map(); }
@@ -49,10 +50,11 @@ const self = {
   },
 };
 
-async function networkFetch(input) {
+async function networkFetch(input, init = {}) {
   fetchCount += 1;
   if (!online) throw new Error("offline");
   const url = new URL(typeof input === "string" ? input : input.url, origin);
+  fetchRequests.push({ pathname: url.pathname, cache: init.cache });
   const text = url.pathname === "/" ? shellVersion : `asset:${url.pathname}`;
   return new Response(text, {
     status: 200,
@@ -131,6 +133,15 @@ function navigationRequest(url) {
   online = true;
   shellVersion = "shell-v2";
   await dispatch("fetch", serviceEvent(navigationRequest(`${origin}/`)));
+  assert(
+    fetchRequests.some((request) => request.pathname === "/" && request.cache === "no-store"),
+    "online app navigation should bypass the browser HTTP cache",
+  );
+  await dispatch("fetch", serviceEvent(new Request(`${origin}/_expo/static/js/web/app.js`)));
+  assert(
+    fetchRequests.some((request) => request.pathname === "/_expo/static/js/web/app.js" && request.cache === "no-store"),
+    "online app bundles should bypass the browser HTTP cache",
+  );
   online = false;
   response = await dispatch("fetch", serviceEvent(navigationRequest(`${origin}/another-route`)));
   assert.equal(await response.text(), "shell-v2", "a network visit should replace the old shell");
