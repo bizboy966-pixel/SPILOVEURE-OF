@@ -1318,7 +1318,7 @@ async def _verify_payout(token: str, private_key: str) -> dict:
 
 
 def _verified_payout_data(verified: dict) -> Optional[dict]:
-    """Accept MoneyFusion's French `statut` envelope and legacy `success`."""
+    """Accept the documented `success` envelope and legacy `statut` wrapper."""
     if not isinstance(verified, dict):
         return None
     if verified.get("statut") is not True and verified.get("success") is not True:
@@ -1328,7 +1328,7 @@ def _verified_payout_data(verified: dict) -> Optional[dict]:
 
 
 def _payout_status_value(data: dict) -> str:
-    """MoneyFusion uses `statut` in its native API; keep legacy `status` support."""
+    """Read documented `status` and retain compatibility with `statut`."""
     for key in ("statut", "status"):
         value = data.get(key)
         if isinstance(value, str) and value.strip():
@@ -1344,13 +1344,20 @@ def _payout_field(data: dict, *keys: str):
     return None
 
 
-def _payout_details_match(payout: dict, data: dict) -> bool:
+def _payout_details_mismatch(payout: dict, data: dict) -> Optional[str]:
+    """Return a safe field category for a mismatch with verified Pay-out data."""
     try:
-        amount = float(_payout_field(data, "amount", "Montant"))
-        if not math.isfinite(amount) or abs(amount - float(payout["amount"])) > 0.01:
-            return False
-    except (KeyError, ValueError, TypeError):
-        return False
+        amount = Decimal(str(_payout_field(data, "amount", "Montant")))
+        expected_amount = Decimal(str(payout["amount"]))
+        if (
+            not amount.is_finite()
+            or not expected_amount.is_finite()
+            or abs(amount - expected_amount) > Decimal("0.01")
+        ):
+            return "verified_amount_mismatch"
+    except (KeyError, ArithmeticError, TypeError, ValueError):
+        return "verified_amount_mismatch"
+
     method = re.sub(
         r"[^a-z0-9]", "",
         str(_payout_field(data, "method", "withdraw_mode", "operator") or "").casefold(),
@@ -1358,12 +1365,42 @@ def _payout_details_match(payout: dict, data: dict) -> bool:
     expected_method = re.sub(
         r"[^a-z0-9]", "", str(payout.get("operator_code") or "").casefold(),
     )
-    return (
-        method == expected_method
-        and _local_phone(
+    if not method or not expected_method or method != expected_method:
+        return "verified_operator_mismatch"
+
+    try:
+        received_phone = _local_phone(
             str(_payout_field(data, "phone", "numero", "numeroSend") or ""),
             payout["country_code"],
-        ) == payout["phone"]
+        )
+        expected_phone = _local_phone(str(payout["phone"]), payout["country_code"])
+    except (KeyError, TypeError, ValueError):
+        return "verified_phone_mismatch"
+    if (
+        not re.fullmatch(r"\d{6,15}", received_phone)
+        or not re.fullmatch(r"\d{6,15}", expected_phone)
+        or received_phone != expected_phone
+    ):
+        return "verified_phone_mismatch"
+    return None
+
+
+def _payout_details_match(payout: dict, data: dict) -> bool:
+    return _payout_details_mismatch(payout, data) is None
+
+
+def _payout_mismatch_message(code: str) -> str:
+    messages = {
+        "verified_amount_mismatch":
+            "Le montant vérifié par MoneyFusion ne correspond pas au montant du retrait.",
+        "verified_operator_mismatch":
+            "L’opérateur vérifié par MoneyFusion ne correspond pas à celui du retrait.",
+        "verified_phone_mismatch":
+            "Le numéro bénéficiaire vérifié par MoneyFusion ne correspond pas au retrait.",
+    }
+    return messages.get(
+        code,
+        "Les détails vérifiés par MoneyFusion ne correspondent pas au retrait.",
     )
 
 
@@ -1588,8 +1625,14 @@ async def payout_webhook(request: Request):
     data = _verified_payout_data(verified)
     if data is None or str(data.get("tokenPay") or "") != token:
         return {"received": True, "verified": False}
-    if not _payout_details_match(payout, data):
-        return {"received": True, "verified": False}
+    mismatch = _payout_details_mismatch(payout, data)
+    if mismatch:
+        await _record_reconcile_issue(
+            db, str(payout.get("wd_id") or ""), mismatch,
+            _payout_mismatch_message(mismatch),
+            provider_status=_payout_status_value(data),
+        )
+        return {"received": True, "verified": False, "reason": mismatch}
     withdrawal = await db.withdrawals.find_one({"id": payout.get("wd_id")}, {"_id": 1})
     outcome = await _apply_payout_status(
         db, payout, _payout_status_value(data), data,
@@ -1714,13 +1757,13 @@ async def reconcile_withdrawal(
             provider_status=_payout_status_value(data),
         )
         raise HTTPException(400, "Le token vérifié ne correspond pas au retrait enregistré.")
-    if not _payout_details_match(payout, data):
+    mismatch = _payout_details_mismatch(payout, data)
+    if mismatch:
         await _record_reconcile_issue(
-            db, wd_id, "verified_details_mismatch",
-            "MoneyFusion a répondu, mais le montant, l’opérateur ou le numéro ne correspond pas au retrait.",
+            db, wd_id, mismatch, _payout_mismatch_message(mismatch),
             provider_status=_payout_status_value(data),
         )
-        raise HTTPException(400, "La réponse MoneyFusion ne correspond pas au montant, à l’opérateur et au numéro du retrait.")
+        raise HTTPException(400, _payout_mismatch_message(mismatch))
     withdrawal = await db.withdrawals.find_one({"id": wd_id}, {"_id": 1})
     outcome = await _apply_payout_status(
         db, payout, _payout_status_value(data), data,

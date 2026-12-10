@@ -87,7 +87,7 @@ self.addEventListener("fetch", (event) => {
   if (isAppNavigation(request, url)) {
     event.respondWith((async () => {
       try {
-        const response = await fetch(request);
+        const response = await fetch(request, { cache: "no-store" });
         if (response.ok && url.pathname === "/") await storeShellResponse("/", response);
         return response;
       } catch {
@@ -107,7 +107,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(STATIC_CACHE);
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, { cache: "no-store" });
       await storeShellResponse(request, response);
       return response;
     } catch {

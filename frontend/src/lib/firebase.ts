@@ -116,7 +116,7 @@ export async function setupWebPush(
     // Register (or reuse) the service worker at root scope.
     const registration = await navigator.serviceWorker.register(
       "/firebase-messaging-sw.js",
-      { scope: "/" }
+      { scope: "/", updateViaCache: "none" }
     );
     // Ensure it's active before requesting a token.
     await navigator.serviceWorker.ready;

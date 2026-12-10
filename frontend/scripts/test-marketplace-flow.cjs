@@ -62,7 +62,8 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
 });
 
 test("Marketplace empty states are white while the media feed remains dark", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#fff" \}\}>/);
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#050914" \}\}>/);
+  assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#050914" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#050914" \}/);

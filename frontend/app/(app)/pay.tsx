@@ -206,10 +206,11 @@ export default function Pay() {
     const operatorKey = selectedOperator.code.toLowerCase().replace(/[^a-z]/g, "");
     const isWaveCi = selectedCountry.code === "CI" &&
       (operatorKey === "waveci" || selectedOperator.label.toLowerCase().includes("wave"));
+    const mayUseHostedCheckout = selectedOperator.gateway === "biztranspay" || isWaveCi;
     let checkoutTab: Window | null = null;
-    if (isWaveCi && Platform.OS === "web" && typeof window !== "undefined") {
+    if (mayUseHostedCheckout && Platform.OS === "web" && typeof window !== "undefined") {
       // Open a tab during the user gesture. Opening only after the API await
-      // is blocked by browsers, which leaves Wave payments spinning in-place.
+      // is blocked by browsers, which leaves hosted Mobile Money checkouts stuck.
       try {
         checkoutTab = window.open("about:blank", "_blank");
         if (checkoutTab) checkoutTab.opener = null;
@@ -243,6 +244,13 @@ export default function Pay() {
       setOtpFlow(null);
       setOtp("");
       setPendingMsg(String(r.message || ""));
+      const providerStatus = String(r.status || "").toLowerCase();
+      if (["failed", "rejected", "declined", "cancelled", "canceled", "expired"].includes(providerStatus)) {
+        setErr(String(r.message || "Biz-transPay a refusé le paiement. Vérifiez le statut avant toute nouvelle demande."));
+        setPhase("failed");
+        if (checkoutTab && !checkoutTab.closed) checkoutTab.close();
+        return;
+      }
       setPhase("pending");
       if (r.redirect_url) {
         const url = String(r.redirect_url);
@@ -271,6 +279,14 @@ export default function Pay() {
       // v27az — detect OTP_REQUIRED backend contract and render a proper
       // UI instead of dumping the raw JSON object as the error message.
       const detail = e?.detail;
+      if (detail && typeof detail === "object" && detail.code === "PAYMENT_RESULT_UNKNOWN" && detail.reference) {
+        setRef(String(detail.reference));
+        setCurrentGateway("biztranspay");
+        setPendingMsg(String(detail.message || "Le paiement reste incertain. Ne le relancez pas."));
+        setErr(null);
+        setPhase("pending");
+        return;
+      }
       if (detail && typeof detail === "object" && detail.code === "USSD_AUTHORIZATION_REQUIRED") {
         setUssdAuthorization({ code: String(detail.ussd || ""), message: String(detail.message || ""), accepted: false });
         return;
@@ -712,6 +728,7 @@ export default function Pay() {
           <View style={styles.pendingCard}>
             <Ionicons name="close-circle" size={48} color={theme.colors.danger} />
             <Text style={styles.pendingTitle}>Paiement échoué</Text>
+            {err ? <Text style={styles.err}>❌ {err}</Text> : null}
             <TouchableOpacity
               onPress={() => { setPhase("idle"); setRef(null); setErr(null); }}
               style={[styles.cta, { marginTop: 12 }]}

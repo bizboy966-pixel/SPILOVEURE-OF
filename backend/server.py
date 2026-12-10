@@ -3170,9 +3170,9 @@ async def payments_activate(
             raise HTTPException(503, f"Passerelle Ashtec indisponible : {e}")
 
     if gw == "biztranspay":
-        # v27h — Biz-transPay SoftPay (Togo). The frontend passes the
-        # operator CODE directly (`tmoney_tg` or `flooz_tg`) because the
-        # activation-catalog exposes those codes.
+        # Pass the exact operator code from the activation catalog through to
+        # Biz-transPay; the provider refreshes and verifies it against its
+        # current deposit catalog before quoting or creating a deposit.
         # v27az — forward optional `otp` so Orange BF users can confirm.
         try:
             from biztranspay import biztranspay_activation, BtpActivationIn  # type: ignore

@@ -27,6 +27,8 @@ DEPOSIT_CAT = {"operators": [
      "payment_flow": {"kind": "ussd", "otp_required": True, "ussd_template": "*144*4*6*{amount}#"}},
     {"code": "orange-ci", "name": "Orange Money CI", "country": "CI", "currency": "XOF",
      "payment_flow": {"kind": "push", "otp_required": True, "otp_request_before_submit": True}},
+    {"code": "mtn-momo-ci-live", "name": "MTN Mobile Money", "country": "CI", "currency": "XOF",
+     "payment_flow": {"kind": "push"}},
     {"code": "wave_ci", "name": "Wave CI", "country": "CI", "currency": "XOF",
      "payment_flow": {"kind": "push"}},
     {"code": "vodacom-cd", "name": "M-Pesa", "country": "CD", "currency": "CDF",
@@ -481,7 +483,7 @@ def test_admin_catalog_directions_and_preserved_toggles(env):
     db, loop = env
     from payment_router import toggle_country
     result = loop.run_until_complete(b.admin_btp_catalog(_req(db), "deposit", USER))
-    assert result["count"] == 5
+    assert result["count"] == 6
     assert all("enabled" in item and "country_enabled" in item for item in result["items"])
     loop.run_until_complete(toggle_country(db, "biztranspay", "CD", False))
     result = loop.run_until_complete(b.admin_btp_catalog(_req(db), "deposit", USER))
@@ -537,6 +539,219 @@ def test_deposit_retry_never_creates_second_operation(env):
     second = loop.run_until_complete(b.biztranspay_activation(data, _req(db), USER))
     assert first["reference"] == second["reference"]
     assert len([call for call in CALLS if call[1] == "/deposits"]) == 1
+
+
+def test_ci_deposit_uses_exact_code_from_fresh_merchant_catalog(env):
+    db, loop = env
+    result = loop.run_until_complete(b.biztranspay_activation(
+        b.BtpActivationIn(
+            country_code="CI", operator="mtn-momo-ci-live", phone="0700000000",
+        ),
+        _req(db), USER,
+    ))
+    quote = next(call for call in CALLS if call[1] == "/deposits/quote")
+    deposit = next(call for call in CALLS if call[1] == "/deposits")
+    assert quote[2]["operator"] == deposit[2]["operator"] == "mtn-momo-ci-live"
+    assert result["operator"] == "mtn-momo-ci-live"
+    assert ("GET", "/mobile-money/operators?direction=deposit", None) in CALLS
+
+
+def test_catalog_http_error_is_diagnostic_and_never_uses_stale_cache(env, monkeypatch, caplog):
+    db, loop = env
+    loop.run_until_complete(bc.fetch_catalog(db, "deposit"))
+
+    async def catalog_error(path, secret_key, public_key):
+        assert path == "/mobile-money/operators?direction=deposit"
+        return R(403, {"detail": {"code": "CATALOG_SCOPE_MISSING", "message": "deposit catalog disabled"}})
+
+    monkeypatch.setattr(b, "_get", catalog_error)
+    with pytest.raises(HTTPException) as exc:
+        loop.run_until_complete(b.biztranspay_activation(
+            b.BtpActivationIn(country_code="CI", operator="mtn-momo-ci-live", phone="0700000000"),
+            _req(db), USER,
+        ))
+    assert exc.value.status_code == 503
+    assert "HTTP 403" in exc.value.detail and "CATALOG_SCOPE_MISSING" in exc.value.detail
+    assert "stage=catalog" in caplog.text and "403" in caplog.text
+    assert loop.run_until_complete(db.payments.count_documents({})) == 0
+    assert not any(call[0] == "POST" for call in CALLS)
+
+
+def test_ci_internal_alias_is_not_submitted_when_absent_from_live_catalog(env):
+    db, loop = env
+    with pytest.raises(HTTPException) as exc:
+        loop.run_until_complete(b.biztranspay_activation(
+            b.BtpActivationIn(country_code="CI", operator="mtn_ci", phone="0700000000"),
+            _req(db), USER,
+        ))
+    assert exc.value.status_code == 400
+    assert "CATALOG_OPERATOR_NOT_FOUND" in exc.value.detail
+    assert not any(call[0] == "POST" for call in CALLS)
+
+
+def test_quote_error_reports_http_and_provider_code_without_creating_payment(env, monkeypatch, caplog):
+    db, loop = env
+
+    async def quote_error(path, body, secret_key, public_key, *, idempotency_key):
+        CALLS.append(("POST", path, body, idempotency_key))
+        return R(422, {"detail": {"code": "OPERATOR_NOT_ENABLED", "message": "route not enabled"}})
+
+    monkeypatch.setattr(b, "_post", quote_error)
+    with pytest.raises(HTTPException) as exc:
+        loop.run_until_complete(b.biztranspay_activation(
+            b.BtpActivationIn(country_code="CI", operator="mtn-momo-ci-live", phone="0700000000"),
+            _req(db), USER,
+        ))
+    assert exc.value.status_code == 503
+    assert "HTTP 422" in exc.value.detail and "OPERATOR_NOT_ENABLED" in exc.value.detail
+    assert "stage=quote" in caplog.text and "OPERATOR_NOT_ENABLED" in caplog.text
+    assert loop.run_until_complete(db.payments.count_documents({})) == 0
+    assert [call[1] for call in CALLS if call[0] == "POST"] == ["/deposits/quote"]
+
+
+def test_definitive_deposit_refusal_exposes_safe_provider_diagnostic(env, monkeypatch, caplog):
+    db, loop = env
+    full_phone = "+225 07 12 34 56 78"
+
+    async def refused(path, body, secret_key, public_key, *, idempotency_key):
+        CALLS.append(("POST", path, body, idempotency_key))
+        if path == "/deposits/quote":
+            flow = {"kind": "push"}
+            return R(200, {"charged_amount": body["amount"], "payment_flow": flow})
+        return R(400, {"detail": {
+            "code": "PAYIN_ROUTE_REJECTED",
+            "message": f"Route refused for {full_phone}",
+        }})
+
+    monkeypatch.setattr(b, "_post", refused)
+    with pytest.raises(HTTPException) as exc:
+        loop.run_until_complete(b.biztranspay_activation(
+            b.BtpActivationIn(country_code="CI", operator="mtn-momo-ci-live", phone="0700000000"),
+            _req(db), USER,
+        ))
+    message = exc.value.detail
+    assert exc.value.status_code == 400
+    assert "HTTP 400" in message and "PAYIN_ROUTE_REJECTED" in message
+    assert "[numéro masqué]" in message and full_phone not in message
+    assert "stage=deposit" in caplog.text and "PAYIN_ROUTE_REJECTED" in caplog.text
+    assert full_phone not in caplog.text
+    payment = loop.run_until_complete(db.payments.find_one({"user_id": "u1"}))
+    assert payment["status"] == "failed"
+    assert payment["biztranspay_status_code"] == 400
+    assert payment["activation_error_stage"] == "deposit"
+    assert payment["activation_error_code"] == "PAYIN_ROUTE_REJECTED"
+    assert full_phone not in payment["activation_error"]
+
+
+def test_uncertain_deposit_result_is_not_resubmitted(env, monkeypatch):
+    db, loop = env
+    submitted = []
+
+    async def timeout_after_submit(path, body, secret_key, public_key, *, idempotency_key):
+        if path == "/deposits/quote":
+            return R(200, {"charged_amount": body["amount"], "payment_flow": {"kind": "push"}})
+        submitted.append(idempotency_key)
+        raise TimeoutError("network timed out after submission")
+
+    monkeypatch.setattr(b, "_post", timeout_after_submit)
+    data = b.BtpActivationIn(
+        country_code="CI", operator="mtn-momo-ci-live", phone="0700000000",
+    )
+    with pytest.raises(HTTPException) as exc:
+        loop.run_until_complete(b.biztranspay_activation(data, _req(db), USER))
+    assert exc.value.status_code == 502
+    first = loop.run_until_complete(db.payments.find_one({"user_id": "u1"}))
+    assert first["status"] == "unknown"
+    assert exc.value.detail["code"] == "PAYMENT_RESULT_UNKNOWN"
+    assert exc.value.detail["reference"] == first["reference"]
+    assert "incertain" in exc.value.detail["message"].lower()
+    assert "ne relancez pas" in exc.value.detail["message"].lower()
+    replay = loop.run_until_complete(b.biztranspay_activation(data, _req(db), USER))
+    assert replay["reference"] == first["reference"]
+    assert len(submitted) == 1
+
+
+def test_accepted_http_with_terminal_provider_refusal_is_visible(env, monkeypatch):
+    db, loop = env
+    phone = "+225 07 12 34 56 78"
+
+    async def terminal_refusal(path, body, secret_key, public_key, *, idempotency_key):
+        if path == "/deposits/quote":
+            return R(200, {"charged_amount": body["amount"], "payment_flow": {"kind": "push"}})
+        return R(201, {"data": {"deposit": {
+            "id": "deposit-refused", "status": "rejected",
+        }}, "error_code": "PAYIN_REJECTED", "message": f"Rejected number {phone}"})
+
+    monkeypatch.setattr(b, "_post", terminal_refusal)
+    result = loop.run_until_complete(b.biztranspay_activation(
+        b.BtpActivationIn(
+            country_code="CI", operator="mtn-momo-ci-live", phone="0700000000",
+        ),
+        _req(db), USER,
+    ))
+    payment = loop.run_until_complete(db.payments.find_one({"reference": result["reference"]}))
+    assert result["status"] == "rejected"
+    assert "HTTP 201" in result["message"] and "PAYIN_REJECTED" in result["message"]
+    assert phone not in result["message"]
+    assert payment["status"] == "failed"
+    assert payment["biztranspay_status_code"] == 201
+    assert payment["activation_error_code"] == "PAYIN_REJECTED"
+
+
+def test_accepted_nested_checkout_url_is_saved_and_status_poll_continues(env, monkeypatch):
+    db, loop = env
+    checkout = "https://checkout.example.test/session/abc"
+
+    async def accepted(path, body, secret_key, public_key, *, idempotency_key):
+        CALLS.append(("POST", path, body, idempotency_key))
+        if path == "/deposits/quote":
+            return R(200, {"data": {"quote": {
+                "charged_amount": body["amount"], "payment_flow": {"kind": "push"},
+            }}})
+        return R(201, {"data": {"deposit": {
+            "id": "deposit-accepted", "status": "pending",
+            "checkout_url": checkout, "payment_flow": {"kind": "push"},
+        }}})
+
+    async def status(path, secret_key, public_key):
+        assert path == "/deposits/deposit-accepted"
+        return R(200, {"data": {"deposit": {"id": "deposit-accepted", "status": "failed"}}})
+
+    monkeypatch.setattr(b, "_post", accepted)
+    result = loop.run_until_complete(b.biztranspay_activation(
+        b.BtpActivationIn(
+            country_code="CI", operator="mtn-momo-ci-live", phone="0700000000",
+        ),
+        _req(db), USER,
+    ))
+    assert result["redirect_url"] == checkout
+    assert "page de paiement" in result["message"]
+    payment = loop.run_until_complete(db.payments.find_one({"reference": result["reference"]}))
+    assert payment["provider_intent_id"] == "deposit-accepted"
+    assert payment["redirect_url"] == checkout
+    monkeypatch.setattr(b, "_get", status)
+    polled = loop.run_until_complete(b.biztranspay_status(result["reference"], _req(db), USER))
+    assert polled["status"] == "failed"
+
+
+def test_background_status_poll_reads_nested_deposit_status(env, monkeypatch):
+    db, loop = env
+    loop.run_until_complete(db.payments.insert_one({
+        "reference": "nested-status-ref", "provider": "biztranspay",
+        "kind": "activation", "user_id": "u1", "provider_intent_id": "nested-status-id",
+        "status": "pending", "activation_done": False,
+    }))
+
+    async def nested_status(path, secret_key, public_key):
+        assert path == "/deposits/nested-status-id"
+        return R(200, {"data": {"deposit": {"id": "nested-status-id", "status": "cancelled"}}})
+
+    monkeypatch.setattr(b, "_get", nested_status)
+    result = loop.run_until_complete(b._poll_once(db))
+    payment = loop.run_until_complete(db.payments.find_one({"reference": "nested-status-ref"}))
+    assert result["failed"] == 1
+    assert payment["status"] == "failed"
+    assert payment["biztranspay_status"] == "cancelled"
 
 
 def test_old_pending_activation_is_reconciled_with_backoff(env, monkeypatch):

@@ -108,6 +108,15 @@ un échec confirmé par le serveur du prestataire.
 Les confirmations Webhook sont vérifiées auprès du prestataire ; la
 documentation consultée ne fournit pas de signature Webhook à vérifier.
 
+Pour le contrôle Pay-out, la réponse documentée de `GET
+https://pay.moneyfusion.net/api/v1/payout/check-status/{token}` contient
+`success: true` et, dans `data`, `tokenPay`, `status`, `phone`, `method` et
+`amount`. Le rapprochement compare le token et le montant envoyé, le code
+`method` du catalogue et le bénéficiaire `phone` (normalisé au format local
+pour tenir compte d’une présentation avec indicatif ou ponctuation). Un écart
+de montant, d’opérateur ou de numéro reste en attente pour contrôle manuel.
+Les messages de rapprochement n’affichent pas le numéro complet ni les clés.
+
 Les tests locaux et la compilation web ne remplacent pas un contrôle
 marchand réel des devises, de la restriction Mobile Money et de l’IP
 autorisée. Ne pas activer la production avant ces confirmations.
