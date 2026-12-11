@@ -103,6 +103,62 @@ test("Offline cached attachment summaries preserve Vocal duration and Photo labe
   assert.equal(cachedPhoto.icon, "camera-outline");
 });
 
+test("outgoing conversation previews identify the current user", () => {
+  const message = baseMessage({ sender_id: "u1", text: "Bonjour" });
+  const outgoing = preview.getConversationPreview(baseConversation(message), "u1");
+  assert.equal(outgoing.sender, "Vous");
+  assert.equal(outgoing.label, "Bonjour");
+
+  const incoming = preview.getConversationPreview(baseConversation(message), "u2");
+  assert.equal(incoming.sender, undefined);
+});
+
+test("outgoing conversation checks match actual sent, delivered, and read receipts", () => {
+  const message = baseMessage({ sender_id: "u1" });
+  const status = preview.getOutgoingReceiptStatus;
+  assert.equal(status(message, ["u1", "u2"], "u1"), "sent");
+  assert.equal(status({ ...message, delivered_by: ["u2"] }, ["u1", "u2"], "u1"), "delivered");
+  assert.equal(status({ ...message, read_by: ["u2"] }, ["u1", "u2"], "u1"), "read");
+  assert.equal(status(message, ["u1", "u2"], "u1", { u2: "2026-12-09T09:20:00Z" }), "read");
+  assert.equal(status(message, ["u1", "u2"], "u1", { u2: "2026-12-09T09:18:00Z" }), "sent");
+  assert.equal(status({ ...message, id: "pending:local" }, ["u1", "u2"], "u1"), "pending");
+  assert.equal(status(message, ["u1", "u2"], "u2"), null);
+});
+
+test("conversation list positions are isolated by account, filter, archive state, and search", () => {
+  const position = loadTs("src/messenger/conversationListPosition.ts");
+  const key = position.getConversationListScrollStorageKey;
+  const activeAll = key("u1", "Tous", false, "");
+  assert.notEqual(activeAll, key("u2", "Tous", false, ""));
+  assert.notEqual(activeAll, key("u1", "Messages privés", false, ""));
+  assert.notEqual(activeAll, key("u1", "Tous", true, ""));
+  assert.notEqual(activeAll, key("u1", "Tous", false, "Alice"));
+  assert.equal(position.normalizeConversationListScrollOffset(120.5), 120.5);
+  assert.equal(position.normalizeConversationListScrollOffset(-3), 0);
+  assert.equal(position.normalizeConversationListScrollOffset(Number.NaN), 0);
+});
+
+test("Chat list restores per-context scroll and keeps its floating tabs and central home logo", () => {
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+  assert.match(screen, /storage\.getItem<number>\(conversationListScrollKey, 0\)/);
+  assert.match(screen, /storage\.setItem\(pending\.key, pending\.offset\)/);
+  assert.match(screen, /ref=\{conversationListScrollRef\} onScroll=\{saveConversationListScroll\}/);
+  assert.match(screen, /onContentSizeChange=\{restoreConversationListScroll\}/);
+  assert.match(screen, /onMessageSent=\{handleMessageSent\}/);
+  assert.match(screen, /last_message: message, updated_at: message\.created_at/);
+  assert.match(screen, /preview\.sender \? `\$\{preview\.sender\} : `/);
+  assert.match(screen, /messenger-conversation-receipt-/);
+  for (const tab of ["Échanges", "Contacts", "Actus", "Profil"]) {
+    assert.match(screen, new RegExp(`key: "${tab}"`));
+  }
+  assert.match(screen, /messenger-tab-\$\{item\.key\}/);
+  assert.match(screen, /onPress=\{goHome\} accessibilityLabel="Retour à l’accueil"/);
+  assert.match(screen, /bottomBar: \{ height: 76, borderRadius: 38/);
+  assert.match(screen, /centerLogo: \{ width: 58, height: 58/);
+  assert.match(screen, /newsBadge/);
+  assert.match(screen, /useWindowDimensions\(\)/);
+});
+
 test("ConversationThread hydrates synchronously from memory cache or last_message and syncs on reconnect", () => {
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
   const hook = fs.readFileSync(path.join(frontendRoot, "src/messenger/useConversations.ts"), "utf8");
@@ -113,7 +169,7 @@ test("ConversationThread hydrates synchronously from memory cache or last_messag
   assert.match(thread, /useState\(\(\) => initialCachedMessages\.length === 0\)/);
   assert.match(thread, /onOnline[\s\S]{0,120}loadMessages\(undefined, "merge"\)/);
   assert.match(hook, /preloadConversations\(userId, visibleRows\)/);
-  assert.match(screen, /getConversationPreview\(item\)/);
+  assert.match(screen, /getConversationPreview\(item, user\?\.id\)/);
   assert.doesNotMatch(screen, /"Pièce jointe"/);
 });
 
@@ -188,7 +244,7 @@ test("Voice messages show the sender photo and compact playback controls", () =>
 test("Conversation header pills share equal height and format last_seen in French", () => {
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
   assert.match(thread, /threadHead:\s*\{[^}]*height:\s*58[^}]*borderRadius:\s*18/);
-  assert.match(thread, /composer:\s*\{[^}]*minHeight:\s*58[^}]*borderRadius:\s*18/);
+  assert.match(thread, /composer:\s*\{[^}]*minHeight:\s*58[^}]*marginHorizontal:\s*10/);
   assert.match(thread, /backButton:\s*\{[^}]*height:\s*42/);
   assert.match(thread, /identityPill:\s*\{[^}]*height:\s*42/);
   assert.match(thread, /headerActionPill:\s*\{[^}]*height:\s*42/);
@@ -223,8 +279,8 @@ test("Chat filter bar, floating bottom bar, and message context menu use compact
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const menu = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessageContextMenu.tsx"), "utf8");
   assert.match(screen, /filters:\s*\{[^}]*minHeight:\s*42/);
-  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*60/);
-  assert.match(screen, /bottomBar:\s*\{[^\n]*shadowOpacity:\s*0\.16/);
+  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*76,\s*borderRadius:\s*38/);
+  assert.match(screen, /bottomBar:\s*\{[^\n]*shadowOpacity:\s*0\.15/);
   assert.match(screen, /fab:\s*\{[^}]*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /workspace:\s*\{[^}]*paddingBottom:\s*0/);
   assert.match(menu, /isSticker \? 168 : 196/);

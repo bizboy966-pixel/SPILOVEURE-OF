@@ -36,6 +36,7 @@ import { chatVisual } from "./chatVisualTokens";
 
 type Props = {
   conversation: Conversation; userId: string; onBack: () => void; onChanged: () => void;
+  onMessageSent?: (message: Message) => void;
   onDetails: () => void; onViewPhoto: (uri: string, label: string) => void; onOpenUsername?: (username: string) => void;
   hasActiveStatus?: boolean; onOpenStatus?: (authorId?: string, statusId?: string) => void;
   version: number; typing?: { username?: string }; scheduledEnabled?: boolean;
@@ -270,7 +271,7 @@ function PendingClockIcon({ color = "#707a85", testID }: { color?: string; testI
   );
 }
 
-export default function ConversationThread({ conversation, userId, onBack, onChanged, onDetails, onViewPhoto, onOpenUsername, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
+export default function ConversationThread({ conversation, userId, onBack, onChanged, onMessageSent, onDetails, onViewPhoto, onOpenUsername, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const emojiPickerHeight = Math.min(420, Math.max(180, windowHeight - 300));
   const initialCachedMessages = useMemo(() => {
@@ -472,6 +473,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           const sent = await messengerApi.send(conversation.id, item.payload);
           await removeQueuedMessage(userId, item.payload.client_id);
           setMessages(previous => mergeMessages(previous, [sent]));
+          onMessageSent?.(sent);
           setQueuedIds(previous => previous.filter(id => id !== item.payload.client_id));
           setFailedIds(previous => previous.filter(id => id !== item.payload.client_id));
           clearFailedMessage(item.payload.client_id);
@@ -806,6 +808,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         if (userId) void saveCachedMessages(userId, conversation.id, next);
         return next;
       });
+        onMessageSent?.(sent);
       onChanged();
       delete retries.current[client_id];
       if (persistable && userId) {
@@ -975,6 +978,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         void saveCachedMessages(userId, conversation.id, next);
         return next;
       });
+      onMessageSent?.(sent);
       delete retries.current[clientId];
       await removeQueuedMessage(userId, clientId);
       setQueuedIds(previous => previous.filter(id => id !== clientId));
@@ -1250,6 +1254,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           if (userId) void saveCachedMessages(userId, conversation.id, next);
           return next;
         });
+      onMessageSent?.(sent);
         setFailedIds(previous => previous.filter(id => id !== client_id));
         delete retries.current[client_id];
         if (!viewOnce && userId) await removeQueuedMessage(userId, client_id);
@@ -1451,7 +1456,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           if (protectedUrl.startsWith("blob:")) URL.revokeObjectURL(protectedUrl);
         }
       }
-      await messengerApi.send(target.id, { text: forwarding.text, client_id: makeId(), attachments, forwarded_from: forwarding.id });
+      const sent = await messengerApi.send(target.id, { text: forwarding.text, client_id: makeId(), attachments, forwarded_from: forwarding.id });
+      onMessageSent?.(sent);
       setForwarding(null);
       onChanged();
     }
@@ -1476,6 +1482,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       });
       setMessages(previous => mergeMessages(previous, [message]));
       setSharingContact(false);
+      onMessageSent?.(message);
       onChanged();
     } catch (e: any) { if (typeof window !== "undefined") window.alert(e?.detail || "Partage du contact impossible."); }
   };

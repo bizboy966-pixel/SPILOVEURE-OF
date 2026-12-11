@@ -9,7 +9,7 @@ import { api } from "@/src/api";
 import { storage } from "@/src/utils/storage";
 import { messengerApi } from "./api";
 import { useConversations } from "./useConversations";
-import type { ChatStatus, Conversation, MessengerCapabilities, Person } from "./types";
+import type { ChatStatus, Conversation, Message, MessengerCapabilities, Person } from "./types";
 import ConversationThread from "./ConversationThread";
 import ConversationDetails from "./ConversationDetails";
 import PublicChannelsModal from "./PublicChannelsModal";
@@ -22,8 +22,9 @@ import { setActiveNotificationConversation } from "./notificationRuntime";
 import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { chatVisual } from "./chatVisualTokens";
 import { sortConversations } from "./conversationOrder";
-import { getConversationPreview } from "./messagePreview";
-import { removeCachedConversationMessages } from "./offlineCache";
+import { getConversationPreview, getOutgoingReceiptStatus } from "./messagePreview";
+import { removeCachedConversationMessages, saveCachedConversations } from "./offlineCache";
+import { getConversationListScrollStorageKey, normalizeConversationListScrollOffset } from "./conversationListPosition";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
@@ -91,6 +92,10 @@ export default function MessengerScreen() {
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat } = useChat();
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
+  const conversationListScrollRef = useRef<ScrollView | null>(null);
+  const conversationListScrollPositions = useRef(new Map<string, number>());
+  const pendingConversationListScrollSave = useRef<{ key: string; offset: number } | null>(null);
+  const conversationListScrollSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const [photoPreview, setPhotoPreview] = useState<{ uri: string; label: string } | null>(null);
@@ -212,6 +217,61 @@ export default function MessengerScreen() {
   const [filter, setFilter] = useState<Filter>("Tous");
   const [filterReadyFor, setFilterReadyFor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const conversationListScrollKey = user?.id
+    ? getConversationListScrollStorageKey(user.id, filter, archived, query)
+    : "";
+  const [conversationListScrollRestore, setConversationListScrollRestore] = useState<{ key: string; offset: number } | null>(null);
+  useEffect(() => {
+    if (!conversationListScrollKey) {
+      setConversationListScrollRestore(null);
+      return;
+    }
+    let active = true;
+    const inMemoryOffset = conversationListScrollPositions.current.get(conversationListScrollKey);
+    if (inMemoryOffset !== undefined) {
+      setConversationListScrollRestore({ key: conversationListScrollKey, offset: inMemoryOffset });
+    } else {
+      void storage.getItem<number>(conversationListScrollKey, 0).then(value => {
+        if (!active) return;
+        const offset = normalizeConversationListScrollOffset(value);
+        conversationListScrollPositions.current.set(conversationListScrollKey, offset);
+        setConversationListScrollRestore({ key: conversationListScrollKey, offset });
+      });
+    }
+    return () => { active = false; };
+  }, [conversationListScrollKey]);
+  const flushConversationListScrollSave = useCallback(() => {
+    if (conversationListScrollSaveTimer.current) {
+      clearTimeout(conversationListScrollSaveTimer.current);
+      conversationListScrollSaveTimer.current = null;
+    }
+    const pending = pendingConversationListScrollSave.current;
+    if (!pending) return;
+    pendingConversationListScrollSave.current = null;
+    void storage.setItem(pending.key, pending.offset);
+  }, []);
+  useEffect(() => () => {
+    if (pendingConversationListScrollSave.current?.key === conversationListScrollKey) {
+      flushConversationListScrollSave();
+    }
+  }, [conversationListScrollKey, flushConversationListScrollSave]);
+  const saveConversationListScroll = useCallback((event: any) => {
+    if (!conversationListScrollKey) return;
+    const offset = normalizeConversationListScrollOffset(event.nativeEvent.contentOffset?.y);
+    conversationListScrollPositions.current.set(conversationListScrollKey, offset);
+    pendingConversationListScrollSave.current = { key: conversationListScrollKey, offset };
+    if (conversationListScrollSaveTimer.current) clearTimeout(conversationListScrollSaveTimer.current);
+    conversationListScrollSaveTimer.current = setTimeout(flushConversationListScrollSave, 250);
+  }, [conversationListScrollKey, flushConversationListScrollSave]);
+  const restoreConversationListScroll = useCallback(() => {
+    if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
+    conversationListScrollRef.current?.scrollTo({ y: conversationListScrollRestore.offset, animated: false });
+  }, [conversationListScrollKey, conversationListScrollRestore]);
+  useEffect(() => {
+    if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
+    const frame = requestAnimationFrame(restoreConversationListScroll);
+    return () => cancelAnimationFrame(frame);
+  }, [conversationListScrollKey, conversationListScrollRestore, restoreConversationListScroll]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -447,6 +507,17 @@ export default function MessengerScreen() {
     const q = query.trim().toLowerCase();
     return matchesFilter && (!q || item.title.toLowerCase().includes(q) || item.last_message?.text?.toLowerCase().includes(q));
   })), [items, filter, query]);
+  const handleMessageSent = useCallback((message: Message) => {
+    const ownerId = user?.id;
+    setItems(previous => {
+      if (!previous.some(row => row.id === message.conversation_id)) return previous;
+      const next = sortConversations(previous.map(row => row.id === message.conversation_id
+        ? { ...row, last_message: message, updated_at: message.created_at }
+        : row));
+      if (ownerId) void saveCachedConversations(ownerId, next, archived);
+      return next;
+    });
+  }, [archived, setItems, user?.id]);
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -590,7 +661,8 @@ export default function MessengerScreen() {
     void refreshStatusAuthors();
   };
   const renderConversation = (item: Conversation, onSelect?: () => void) => {
-    const preview = getConversationPreview(item);
+    const preview = getConversationPreview(item, user?.id);
+    const receiptStatus = getOutgoingReceiptStatus(item.last_message, item.members, user?.id || "", readReceipts[item.id]);
     const otherPerson = item.is_saved
       ? item.member_profiles.find(person => person.id === user?.id)
       : item.member_profiles.find(person => person.id !== user?.id);
@@ -666,10 +738,21 @@ export default function MessengerScreen() {
                 />
               ) : null}
               <Text style={[styles.preview, preview.isDraft && styles.draftText]} numberOfLines={1}>
-                {preview.isDraft ? "Brouillon : " : ""}{preview.label}
+                {preview.sender ? `${preview.sender} : ` : preview.isDraft ? "Brouillon : " : ""}{preview.label}
               </Text>
             </View>
-            <View style={styles.rowMarkers}>{item.muted && <Ionicons name="notifications-off" size={13} color="#9ba4b3" />}{item.pinned && <Ionicons name="pin" size={13} color={blue} />}{item.unread > 0 && <View style={styles.unread} accessibilityLabel={`${item.unread} messages non lus`} testID={`messenger-conversation-unread-${item.id}`}><Text style={styles.unreadText}>{item.unread > 999 ? "999+" : item.unread}</Text></View>}</View>
+            <View style={styles.rowMarkers}>
+              {receiptStatus && <Ionicons
+                name={receiptStatus === "pending" ? "time-outline" : receiptStatus === "sent" ? "checkmark" : "checkmark-done"}
+                size={14}
+                color={receiptStatus === "read" ? "#3288e8" : "#8290a4"}
+                accessibilityLabel={receiptStatus === "read" ? "Lu" : receiptStatus === "delivered" ? "Distribué" : receiptStatus === "pending" ? "En attente d’envoi" : "Envoyé"}
+                testID={`messenger-conversation-receipt-${item.id}`}
+              />}
+              {item.muted && <Ionicons name="notifications-off" size={13} color="#9ba4b3" />}
+              {item.pinned && <Ionicons name="pin" size={13} color={blue} />}
+              {item.unread > 0 && <View style={styles.unread} accessibilityLabel={`${item.unread} messages non lus`} testID={`messenger-conversation-unread-${item.id}`}><Text style={styles.unreadText}>{item.unread > 999 ? "999+" : item.unread}</Text></View>}
+            </View>
           </View>
         </View>
         {rowMenu === item.id && <View style={styles.rowQuickActions}>
@@ -774,7 +857,7 @@ export default function MessengerScreen() {
       <TouchableOpacity onPress={() => chooseFilter("Messages privés")} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Voir les messages privés</Text></TouchableOpacity>
     </View> : loading ? <View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View>
       : error && !items.length ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
-         : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView contentContainerStyle={{ paddingBottom: 92 }}>{visible.map(item => renderConversation(item))}</ScrollView>
+         : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView ref={conversationListScrollRef} onScroll={saveConversationListScroll} scrollEventThrottle={120} onContentSizeChange={restoreConversationListScroll} contentContainerStyle={{ paddingBottom: 110 }} testID="messenger-conversation-list">{visible.map(item => renderConversation(item))}</ScrollView>
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity style={styles.fab} onPress={() => openCreate()} accessibilityLabel="Nouvelle conversation"><Ionicons name="add" size={22} color="#fff" /></TouchableOpacity>
   </View>;
@@ -802,7 +885,7 @@ export default function MessengerScreen() {
     <View style={[styles.workspace, selected && styles.workspaceThread, wide && styles.workspaceWide]}>
       {tab === "Échanges" ? <>
         {(!selected || wide) && chatList}
-          {selected ? <ConversationThread key={selected.id} conversation={selected} userId={user?.id || ""} focusMessageId={selectedMessageConversationId === selected.id ? selectedMessageId || undefined : undefined} focusComposer={notificationReplyTarget === selected.id} onBack={() => { setSelected(null); setSelectedMessageId(null); setSelectedMessageConversationId(null); }} onChanged={refresh} onDetails={() => setDetailsOpen(true)} onViewPhoto={(uri, label) => setPhotoPreview({ uri, label })} onOpenUsername={openSpvUser} hasActiveStatus={selected.kind === "private" && !selected.is_saved && selected.members.some(id => id !== user?.id && statusAuthorIds.has(id))} onOpenStatus={(statusAuthorId, statusId) => { const authorId = statusAuthorId || selected.members.find(id => id !== user?.id && statusAuthorIds.has(id)); if (authorId) openStatusFor(authorId, statusId); }} version={version} typing={typingByConversation[selected.id]} scheduledEnabled={capabilities?.scheduled_messages !== false} readReceipts={readReceipts[selected.id]} /> : null}
+          {selected ? <ConversationThread key={selected.id} conversation={selected} userId={user?.id || ""} focusMessageId={selectedMessageConversationId === selected.id ? selectedMessageId || undefined : undefined} focusComposer={notificationReplyTarget === selected.id} onBack={() => { setSelected(null); setSelectedMessageId(null); setSelectedMessageConversationId(null); }} onChanged={refresh} onMessageSent={handleMessageSent} onDetails={() => setDetailsOpen(true)} onViewPhoto={(uri, label) => setPhotoPreview({ uri, label })} onOpenUsername={openSpvUser} hasActiveStatus={selected.kind === "private" && !selected.is_saved && selected.members.some(id => id !== user?.id && statusAuthorIds.has(id))} onOpenStatus={(statusAuthorId, statusId) => { const authorId = statusAuthorId || selected.members.find(id => id !== user?.id && statusAuthorIds.has(id)); if (authorId) openStatusFor(authorId, statusId); }} version={version} typing={typingByConversation[selected.id]} scheduledEnabled={capabilities?.scheduled_messages !== false} readReceipts={readReceipts[selected.id]} /> : null}
         {!selected && wide ? <View style={styles.welcome}><Image source={logo} style={styles.welcomeLogo} resizeMode="contain" /><Text style={styles.welcomeTitle}>SPILOVEURE Chat</Text><Text style={styles.welcomeText}>Vos échanges de communauté, au même endroit.</Text></View> : null}
          </> : tab === "Contacts" ? <ContactsPanel onStart={createPrivate} onSave={saveContactAndConversation} /> : tab === "Actus" ? <FeedPanel userId={user?.id || ""} version={feedVersion} requestedStatusAuthor={requestedStatusAuthor} requestedStatusId={requestedStatusId} onStatusRequestConsumed={() => { setRequestedStatusAuthor(null); setRequestedStatusId(null); }} onStatusViewerClose={closeRequestedStatus} onUnreadCount={setUnreadNewsCount} onStatusReply={replyToStatus} /> : <ProfilePanel user={user} onOpenContacts={() => setTab("Contacts")} onOpenChats={() => setTab("Échanges")} onAppearanceChange={setAppearance} onReduceMotionChange={setReduceMotion} />}
     </View>
@@ -971,8 +1054,8 @@ const styles = StyleSheet.create({
   rowQuickActions: { flexDirection: "row", gap: 12, paddingTop: 5, opacity: .82 }, quickText: { color: blue, fontSize: 10, fontWeight: "700" },
   fab: { position: "absolute", right: 16, bottom: 84, width: 42, height: 42, borderRadius: 13, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 5, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .22, shadowRadius: 8 },
   loading: { padding: 18, gap: 14 }, skeleton: { height: 68, borderRadius: 18, backgroundColor: "#edf2f8" }, emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28 }, featureSoon: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, backgroundColor: chatVisual.paper }, emptyCircle: { width: 62, height: 62, borderRadius: 32, backgroundColor: "#eaf1ff", alignItems: "center", justifyContent: "center" }, emptyTitle: { color: ink, fontSize: 16, fontWeight: "800", textAlign: "center", marginTop: 13 }, emptyCopy: { color: muted, fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 7, maxWidth: 300 }, emptyLink: { color: blue, fontSize: 13, fontWeight: "800", marginTop: 10 }, emptyButton: { marginTop: 17, backgroundColor: blue, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 17 }, emptyButtonText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  bottomDock: { position: "absolute", left: 14, right: 14, bottom: 12, zIndex: 10, backgroundColor: "transparent" }, bottomBar: { height: 60, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.97)", borderWidth: 1, borderColor: "rgba(16,32,66,.12)", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.16, shadowRadius: 18, elevation: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 6 },
-  navItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, navIconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center", position: "relative" }, newsBadge: { position: "absolute", right: -9, top: -6, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 9, backgroundColor: "#e3444b", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#fff" }, newsBadgeText: { color: "#fff", fontSize: 9, fontWeight: "900" }, navLabel: { color: "#9ca8b8", fontSize: 10.5, fontWeight: "700" }, navActive: { color: blue }, centerLogoWrap: { width: 58, alignItems: "center", marginTop: -16 }, centerLogo: { width: 52, height: 52, borderRadius: 26, backgroundColor: "#fff", borderWidth: 3, borderColor: "#fff", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.14, shadowRadius: 10, elevation: 6, alignItems: "center", justifyContent: "center" }, centerLogoImage: { width: 46, height: 46, borderRadius: 23 },
+  bottomDock: { position: "absolute", left: 14, right: 14, bottom: 10, zIndex: 10, backgroundColor: "transparent" }, bottomBar: { height: 76, borderRadius: 38, backgroundColor: "rgba(255,255,255,0.97)", borderWidth: 1, borderColor: "rgba(16,32,66,.12)", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.15, shadowRadius: 18, elevation: 12, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-around", paddingHorizontal: 4, paddingBottom: 9 },
+  navItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, paddingBottom: 2 }, navIconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center", position: "relative" }, newsBadge: { position: "absolute", right: -9, top: -6, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 9, backgroundColor: "#e3444b", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#fff" }, newsBadgeText: { color: "#fff", fontSize: 9, fontWeight: "900" }, navLabel: { color: "#9ca8b8", fontSize: 10.5, fontWeight: "700" }, navActive: { color: blue }, centerLogoWrap: { width: 67, alignItems: "center", marginTop: -21 }, centerLogo: { width: 58, height: 58, borderRadius: 30, backgroundColor: "#fff", borderWidth: 4, borderColor: "#fff", shadowColor: "#0c1b36", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 6, alignItems: "center", justifyContent: "center" }, centerLogoImage: { width: 52, height: 52, borderRadius: 27 },
   welcome: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#f3f6fa" }, welcomeLogo: { height: 75, width: 75, borderRadius: 40 }, welcomeTitle: { color: ink, fontSize: 20, fontWeight: "900", marginTop: 12 }, welcomeText: { color: muted, fontSize: 13, marginTop: 6 },
   menuBackdrop: { flex: 1, backgroundColor: "rgba(5,15,34,.16)" }, menu: { position: "absolute", right: 11, top: 74, width: 242, backgroundColor: chatVisual.paper, borderRadius: 16, padding: 7, borderWidth: 1, borderColor: chatVisual.border, shadowColor: "#11243e", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .16, shadowRadius: 16, elevation: 8 }, menuRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 10, borderRadius: 10 }, menuText: { color: ink, fontWeight: "700", fontSize: 13 }, menuSoon: { color: muted, fontSize: 11 },
   publicToggle: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 8 }, publicTitle: { color: ink, fontSize: 13, fontWeight: "800" }, publicHelp: { color: muted, fontSize: 11, marginTop: 2 },
