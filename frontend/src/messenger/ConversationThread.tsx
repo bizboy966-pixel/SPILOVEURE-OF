@@ -16,6 +16,7 @@ import { findConversationScrollAnchor, getConversationScrollY } from "./conversa
 import { getMessagePreview } from "./messagePreview";
 import { notoAnimatedEmojiUrl, splitEmojiGraphemes } from "./animatedEmoji";
 import { formatLastSeen } from "./presenceFormat";
+import { parseMessageEntities } from "./messageEntities";
 import { useBackLayer } from "./useBackNavigation";
 import { storage } from "@/src/utils/storage";
 import ScheduledMessages from "./ScheduledMessages";
@@ -460,7 +461,13 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     setEmojiPickerOpen(false);
     requestAnimationFrame(() => composerInput.current?.focus());
   };
+  const [copyToast, setCopyToast] = useState("");
+  const copyToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressNextBubbleContextUntil = useRef(0);
+  const entityHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const entityLongPressHandled = useRef(false);
   const openMessageContext = (message: Message, event?: any) => {
+    if (Date.now() < suppressNextBubbleContextUntil.current) return;
     const native = event?.nativeEvent || {};
     const pageX = Number(native.pageX ?? native.clientX) || windowWidth / 2;
     const pageY = Number(native.pageY ?? native.clientY) || windowHeight / 2;
@@ -1670,18 +1677,99 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       onChanged();
     } catch (e: any) { if (typeof window !== "undefined") window.alert(e?.detail || "Partage du contact impossible."); }
   };
+  const showCopyToast = (label: string) => {
+    setCopyToast(label);
+    if (copyToastTimer.current) clearTimeout(copyToastTimer.current);
+    copyToastTimer.current = setTimeout(() => setCopyToast(""), 2200);
+  };
+  const copyEntityValue = async (value: string, label: string) => {
+    suppressNextBubbleContextUntil.current = Date.now() + 750;
+    try {
+      await Clipboard.setStringAsync(value);
+      showCopyToast(label);
+    } catch {
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(value);
+          showCopyToast(label);
+          return;
+        }
+      } catch { /* ignore */ }
+      if (typeof window !== "undefined") window.alert("Copie impossible.");
+    }
+  };
   const openUrl = (url: string) => {
+    suppressNextBubbleContextUntil.current = Date.now() + 450;
+    if (/^(mailto:|tel:)/i.test(url)) {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.location.href = url;
+        return;
+      }
+      Linking.openURL(url).catch(() => {});
+      return;
+    }
     if (Platform.OS === "web" && typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
     else Linking.openURL(url).catch(() => {});
   };
-  const renderText = (content: string) => content.split(/(https?:\/\/[^\s]+|SPV@[^\s.,!?;:()[\]{}<>]+)/gi).map((part, index) => {
-    if (/^https?:\/\//i.test(part)) {
-      return <Text key={`${index}-${part}`} style={styles.linkText} onPress={event => { event.stopPropagation?.(); openUrl(part); }}>{part}</Text>;
+  const startEntityHold = (value: string, label: string) => {
+    if (entityHoldTimer.current) clearTimeout(entityHoldTimer.current);
+    entityLongPressHandled.current = false;
+    entityHoldTimer.current = setTimeout(() => {
+      entityLongPressHandled.current = true;
+      void copyEntityValue(value, label);
+    }, 360);
+  };
+  const cancelEntityHold = () => {
+    if (entityHoldTimer.current) {
+      clearTimeout(entityHoldTimer.current);
+      entityHoldTimer.current = null;
     }
-    const handle = part.match(/^SPV@(.+)$/i);
-    return handle
-      ? <Text key={`${index}-${part}`} style={styles.linkText} onPress={event => { event.stopPropagation?.(); onOpenUsername?.(handle[1]); }}>{part}</Text>
-      : <Text key={`${index}-${part}`}>{part}</Text>;
+  };
+  const renderText = (content: string) => parseMessageEntities(content).map((entity, index) => {
+    if (entity.kind === "url") {
+      return <Text key={`${index}-${entity.value}`} style={styles.linkText} onPress={event => { event.stopPropagation?.(); openUrl(entity.href); }}>{entity.value}</Text>;
+    }
+    if (entity.kind === "handle") {
+      return <Text key={`${index}-${entity.value}`} style={styles.linkText} onPress={event => { event.stopPropagation?.(); suppressNextBubbleContextUntil.current = Date.now() + 450; onOpenUsername?.(entity.username); }}>{entity.value}</Text>;
+    }
+    if (entity.kind === "email" || entity.kind === "phone") {
+      const copyValue = entity.kind === "phone" ? entity.copyValue : entity.value;
+      const toastLabel = entity.kind === "phone" ? "Numéro copié" : "E-mail copié";
+      const webProps = Platform.OS === "web" ? {
+        onTouchStart: () => startEntityHold(copyValue, toastLabel),
+        onTouchMove: cancelEntityHold,
+        onTouchEnd: cancelEntityHold,
+        onTouchCancel: cancelEntityHold,
+        onContextMenu: (event: any) => {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+          cancelEntityHold();
+          entityLongPressHandled.current = true;
+          void copyEntityValue(copyValue, toastLabel);
+        },
+      } : {};
+      return <Text
+        key={`${index}-${entity.value}`}
+        style={styles.linkText}
+        onPress={event => {
+          event.stopPropagation?.();
+          cancelEntityHold();
+          if (entityLongPressHandled.current) {
+            entityLongPressHandled.current = false;
+            return;
+          }
+          openUrl(entity.href);
+        }}
+        onLongPress={event => {
+          event.stopPropagation?.();
+          cancelEntityHold();
+          entityLongPressHandled.current = true;
+          void copyEntityValue(copyValue, toastLabel);
+        }}
+        {...(webProps as any)}
+      >{entity.value}</Text>;
+    }
+    return <Text key={`${index}-${entity.value}`}>{entity.value}</Text>;
   });
   const otherPerson = conversation.member_profiles.find(person => person.id !== userId);
   const ownPhoto = conversation.member_profiles.find(person => person.id === userId)?.avatar;
@@ -2174,6 +2262,12 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         }}
         onSave={() => contextMessage && void saveMessageMedia(contextMessage)}
       />
+      {!!copyToast && <View pointerEvents="none" style={styles.copyToastWrap} testID="messenger-entity-copy-toast">
+        <View style={styles.copyToast}>
+          <Ionicons name="copy-outline" size={14} color="#fff" />
+          <Text style={styles.copyToastText}>{copyToast}</Text>
+        </View>
+      </View>}
       <Modal visible={headerMenuOpen} transparent animationType="fade" onRequestClose={() => setHeaderMenuOpen(false)}>
         <View style={styles.headerMenuOverlay}>
           <TouchableOpacity style={styles.headerMenuDismiss} onPress={() => setHeaderMenuOpen(false)} accessibilityLabel="Fermer le menu" />
@@ -2289,4 +2383,7 @@ const styles = StyleSheet.create({
   sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, recordButtonWeb: { touchAction: "none" as any }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
   composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end", paddingHorizontal: 12, paddingBottom: 16 }, composerActionsDismiss: { flex: 1 }, composerActionsSheet: { backgroundColor: "#fff", borderRadius: 22, padding: 12 }, actionsTitle: { color: ink, fontSize: 16, fontWeight: "800", paddingHorizontal: 9, paddingBottom: 8 }, composerActionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 10, borderTopWidth: 1, borderColor: "#edf0f5" }, composerActionText: { color: ink, fontSize: 14, fontWeight: "600" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "center", alignItems: "center", padding: 20 }, forwardModal: { backgroundColor: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 380 }, modalTitle: { fontSize: 18, fontWeight: "800", color: ink, marginBottom: 12 }, targetRow: { minHeight: 48, borderBottomWidth: 1, borderColor: "#edf0f4", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, targetName: { color: ink, fontWeight: "700" }, deleteOption: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderColor: "#edf0f4" }, deleteCancel: { alignItems: "flex-end", paddingTop: 10 },
+  copyToastWrap: { position: "absolute", bottom: 76, left: 0, right: 0, alignItems: "center", zIndex: 40 },
+  copyToast: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(16,32,66,0.92)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  copyToastText: { color: "#fff", fontSize: 12, fontWeight: "700" },
 });

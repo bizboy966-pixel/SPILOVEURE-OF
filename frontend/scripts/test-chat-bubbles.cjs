@@ -85,3 +85,37 @@ test("voice message layout mirrors the WhatsApp sender and receiver structure", 
   assert.match(voice, /styles\.progressDot/);
   assert.match(thread, /voiceCard: \{ width: 224, maxWidth: "100%"/);
 });
+
+test("emails and phone numbers in chat messages open on tap and copy on long press", () => {
+  const entitiesMod = {};
+  vm.runInNewContext(ts.transpileModule(read("messenger/messageEntities.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText, { exports: entitiesMod });
+
+  const parsed = entitiesMod.parseMessageEntities(
+    "Contacte support@spiloveure.org ou appelle +228 90 12 34 56 (ou 90123456) le 2026-12-11 sur https://spiloveure.org/aide. Merci SPV@admin"
+  );
+  const email = parsed.find(e => e.kind === "email");
+  const phones = parsed.filter(e => e.kind === "phone");
+  const url = parsed.find(e => e.kind === "url");
+  const handle = parsed.find(e => e.kind === "handle");
+
+  assert.equal(email.kind, "email");
+  assert.equal(email.value, "support@spiloveure.org");
+  assert.equal(email.href, "mailto:support@spiloveure.org");
+  assert.equal(phones.length, 2);
+  assert.equal(phones[0].href, "tel:+22890123456");
+  assert.equal(phones[1].href, "tel:90123456");
+  assert.equal(url.href, "https://spiloveure.org/aide");
+  assert.equal(handle.username, "admin");
+  assert.ok(!phones.some(p => p.value.includes("2026-12-11")));
+
+  const thread = read("messenger/ConversationThread.tsx");
+  assert.match(thread, /parseMessageEntities\(content\)/);
+  assert.match(thread, /entity\.kind === "email" \|\| entity\.kind === "phone"/);
+  assert.match(thread, /"Numéro copié"/);
+  assert.match(thread, /"E-mail copié"/);
+  assert.match(thread, /window\.location\.href = url/);
+  assert.match(thread, /onLongPress=\{event =>/);
+  assert.match(thread, /copyEntityValue\(copyValue, toastLabel\)/);
+});
