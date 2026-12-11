@@ -22,6 +22,7 @@ import {
   marketplaceConversationRoute, marketplaceListingUrl, marketplaceReturnRoute,
   marketplaceShareMessage,
 } from "@/src/marketplace/marketplaceFlow";
+import { createMarketplaceLikeController } from "@/src/marketplace/marketplaceLikes";
 import { getPublicCatalog, prefetchMediaUrls, setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 type Review = { id: string; user_id: string; username: string; rating: number; comment: string; at: string };
@@ -87,6 +88,7 @@ function MarketplaceScreenInner() {
   const [commentBusy, setCommentBusy] = useState(false);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<Record<string, boolean>>({});
+  const likeControllerRef = useRef<ReturnType<typeof createMarketplaceLikeController> | null>(null);
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const audioPlaybackGenerationRef = useRef(0);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -101,6 +103,25 @@ function MarketplaceScreenInner() {
   const actionSellerId = firstParam(params.sellerId);
   const actionListingId = firstParam(params.listingId);
   const listingQuery = firstParam(params.listing_id);
+
+  if (!likeControllerRef.current) {
+    likeControllerRef.current = createMarketplaceLikeController({
+      request: listingId => api.post<{ liked_by_me: boolean; likes_count: number }>(
+        `/marketplace/${encodeURIComponent(listingId)}/like`, {},
+      ),
+      onChange: (listingId, state) => {
+        setItems(previous => previous.map(row => row.id === listingId
+          ? { ...row, ...state }
+          : row));
+      },
+      onError: (error: any) => {
+        setNotice({
+          text: error?.detail || error?.message || "Impossible de mettre à jour le J’aime. Vérifiez votre connexion puis réessayez.",
+          error: true,
+        });
+      },
+    });
+  }
 
   const stopAllListingAudio = useCallback(() => {
     audioPlaybackGenerationRef.current += 1;
@@ -204,8 +225,9 @@ function MarketplaceScreenInner() {
     try {
       const result = await api.get<{ items: Listing[] }>("/marketplace");
       const rows = result.items || [];
-      setPublicCatalog(userId, "marketplace", rows);
-      setItems(rows);
+      const reconciledRows = likeControllerRef.current?.sync(rows) || rows;
+      setPublicCatalog(userId, "marketplace", reconciledRows);
+      setItems(reconciledRows);
       api.post("/marketplace/mark-seen").catch(() => {});
     } catch (error: any) {
       if (!getPublicCatalog(userId, "marketplace")?.length) {
@@ -402,21 +424,8 @@ function MarketplaceScreenInner() {
     window.open(`https://wa.me/${clean}`, "_blank");
   };
 
-  const toggleLike = async (listing: Listing) => {
-    if (socialBusy[`like:${listing.id}`]) return;
-    setSocialBusy(previous => ({ ...previous, [`like:${listing.id}`]: true }));
-    try {
-      const result = await api.post<{ liked_by_me: boolean; likes_count: number }>(
-        `/marketplace/${encodeURIComponent(listing.id)}/like`, {},
-      );
-      setItems(previous => previous.map(row => row.id === listing.id
-        ? { ...row, liked_by_me: result.liked_by_me, likes_count: result.likes_count }
-        : row));
-    } catch (error: any) {
-      setNotice({ text: error?.detail || "Impossible de mettre à jour le J’aime.", error: true });
-    } finally {
-      setSocialBusy(previous => ({ ...previous, [`like:${listing.id}`]: false }));
-    }
+  const toggleLike = (listing: Listing, onlyLike = false) => {
+    void likeControllerRef.current?.toggle(listing, onlyLike);
   };
 
   const handleMediaTap = (listing: Listing, mediaIndex: number) => {
@@ -435,9 +444,7 @@ function MarketplaceScreenInner() {
         setDoubleTapLikeId(current => current === listing.id ? null : current);
         doubleTapLikeTimerRef.current = null;
       }, 650);
-      if (!listing.liked_by_me && !socialBusy[`like:${listing.id}`]) {
-        void toggleLike(listing);
-      }
+      toggleLike(listing, true);
       return;
     }
     lastMediaTapRef.current = { listingId: listing.id, mediaIndex, at: now };
@@ -967,7 +974,6 @@ function MarketplaceScreenInner() {
             label={`${item.likes_count || 0}`}
             testID={`mk-like-${item.id}`}
             onPress={() => void toggleLike(item)}
-            busy={socialBusy[`like:${item.id}`]}
             compact={compactActions}
           />
           <ActionButton

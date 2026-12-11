@@ -25,10 +25,14 @@ function loadTs(relative) {
 }
 
 const flow = loadTs("src/marketplace/marketplaceFlow.ts");
+const marketplaceLikes = loadTs("src/marketplace/marketplaceLikes.ts");
 const links = loadTs("src/messenger/userLinks.ts");
 const marketplace = read("app/(app)/marketplace.tsx");
 const messenger = read("src/messenger/MessengerScreen.tsx");
 const bottomNav = read("src/components/BottomNav.tsx");
+const assertLikeState = (actual, expected) => {
+  assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+};
 
 test("Marketplace contact verification returns to the selected seller action", () => {
   const target = flow.marketplaceReturnRoute("save", "seller-23", "listing-45");
@@ -60,6 +64,9 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
   }
   assert.match(marketplace, /import \{ BottomNav \} from "@\/src\/components\/BottomNav"/);
   assert.match(marketplace, /\{mainUser \? <BottomNav onHeightChange=/);
+  assert.match(marketplace, /onPress=\{\(\) => void toggleLike\(item\)\}/);
+  assert.match(marketplace, /toggleLike\(listing, true\)/);
+  assert.doesNotMatch(marketplace, /busy=\{socialBusy\[`like:/);
 });
 
 test("Marketplace empty states and the area beneath the floating navigation stay light", () => {
@@ -172,4 +179,104 @@ test("Shared listing URL identifies the selected product", () => {
   const url = flow.marketplaceListingUrl("listing-45", "https://spiloveure.org");
   assert.equal(url, "https://spiloveure.org/marketplace?listing_id=listing-45");
   assert.match(flow.marketplaceShareMessage("Laptop", 320000, "FCFA", url), /listing_id=listing-45/);
+});
+
+test("A single like updates the heart and count before the API responds", async () => {
+  let resolveRequest;
+  const changes = [];
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-1", liked_by_me: false, likes_count: 4 };
+
+  const request = controller.toggle(listing);
+  assertLikeState(changes[0], { liked_by_me: true, likes_count: 5 });
+  assert.equal(requestCount, 1);
+
+  resolveRequest({ liked_by_me: true, likes_count: 5 });
+  assert.equal(await request, true);
+  assertLikeState(changes.at(-1), { liked_by_me: true, likes_count: 5 });
+});
+
+test("Double taps like a listing once and never start concurrent requests", async () => {
+  let resolveRequest;
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: () => {},
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-2", liked_by_me: false, likes_count: 1 };
+
+  const first = controller.toggle(listing, true);
+  const second = controller.toggle(listing, true);
+  assert.equal(await second, false);
+  assert.equal(requestCount, 1);
+  resolveRequest({ liked_by_me: true, likes_count: 2 });
+  assert.equal(await first, true);
+
+  assert.equal(await controller.toggle(listing, true), false);
+  assert.equal(requestCount, 1);
+});
+
+test("A slow like stays optimistic and ignores another heart tap", async () => {
+  let resolveRequest;
+  let requestCount = 0;
+  const changes = [];
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-3", liked_by_me: false, likes_count: 0 };
+
+  const first = controller.toggle(listing);
+  assert.equal(await controller.toggle(listing), false);
+  assertLikeState(changes, [{ liked_by_me: true, likes_count: 1 }]);
+  assert.equal(requestCount, 1);
+  assertLikeState(controller.sync([{ ...listing }])[0], {
+    id: "listing-3", liked_by_me: true, likes_count: 1,
+  });
+
+  resolveRequest({ liked_by_me: true, likes_count: 1 });
+  assert.equal(await first, true);
+});
+
+test("A failed like restores confirmed values, reports an error, and can retry", async () => {
+  const changes = [];
+  const errors = [];
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: async () => {
+      requestCount += 1;
+      if (requestCount === 1) throw new Error("Connexion interrompue");
+      return { liked_by_me: true, likes_count: 8 };
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => errors.push(error),
+  });
+  const listing = { id: "listing-4", liked_by_me: false, likes_count: 7 };
+
+  assert.equal(await controller.toggle(listing), false);
+  assertLikeState(changes, [
+    { liked_by_me: true, likes_count: 8 },
+    { liked_by_me: false, likes_count: 7 },
+  ]);
+  assert.equal(errors[0].message, "Connexion interrompue");
+
+  assert.equal(await controller.toggle(listing), true);
+  assertLikeState(changes.at(-1), { liked_by_me: true, likes_count: 8 });
+  assert.equal(requestCount, 2);
 });
