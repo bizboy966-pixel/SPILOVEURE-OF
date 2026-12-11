@@ -74,6 +74,11 @@ function harness(platform) {
       getConversationListScrollStorageKey: () => "test-chat-scroll",
       normalizeConversationListScrollOffset: value => typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0,
     },
+    "@/src/components/floatingBottomNavStyles": {
+      floatingBottomNavStyles: {
+        bar: {}, item: {}, centerSlot: {}, centerButton: {}, centerLabel: {},
+      },
+    },
     "@/src/chat/chatLaunchState": { wasChatExplicitlyLoggedOut: async () => false },
     "@/src/theme": {
       theme: {
