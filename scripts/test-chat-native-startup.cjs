@@ -67,6 +67,10 @@ function harness(platform) {
     "./notificationRuntime": { setActiveNotificationConversation: noop },
     "./useBackNavigation": { useBackLayer: noop },
     "./conversationOrder": { sortConversations: conversations => conversations },
+    "./conversationListPosition": {
+      getConversationListScrollStorageKey: () => "test-chat-scroll",
+      normalizeConversationListScrollOffset: value => typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0,
+    },
     "@/src/chat/chatLaunchState": { wasChatExplicitlyLoggedOut: async () => false },
     "./chatVisualTokens": { chatVisual: {} },
   };
