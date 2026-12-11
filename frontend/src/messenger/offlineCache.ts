@@ -1,6 +1,6 @@
 import { storage } from "@/src/utils/storage";
 import { clearPersistentMediaCache } from "./mediaCache";
-import type { Conversation, Message, OfflineAttachmentPreview } from "./types";
+import type { Conversation, ConversationScrollPosition, Message, OfflineAttachmentPreview } from "./types";
 
 const CACHE_VERSION = "v1";
 const LAST_ACCOUNT_KEY = "spv_messenger_offline_last_account";
@@ -68,6 +68,8 @@ const readsKey = (userId: string) => `${accountPrefix(userId)}:reads`;
 const revokedKey = (userId: string) => `${accountPrefix(userId)}:revoked`;
 const messagesKey = (userId: string, conversationId: string) =>
   `${accountPrefix(userId)}:messages:${encodeURIComponent(conversationId)}`;
+const scrollPositionKey = (userId: string, conversationId: string) =>
+  `${accountPrefix(userId)}:scroll:${encodeURIComponent(conversationId)}`;
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   const raw = await storage.getItem<string>(key, "");
@@ -186,6 +188,40 @@ export async function saveCachedMessages(userId: string, conversationId: string,
   }
 }
 
+export async function getConversationScrollPosition(userId: string, conversationId: string): Promise<ConversationScrollPosition | null> {
+  if (!userId || !conversationId || !(await cacheAllowed(userId))) return null;
+  const position = await readJson<ConversationScrollPosition | null>(scrollPositionKey(userId, conversationId), null);
+  if (!position || typeof position !== "object") return null;
+  if (typeof position.at_bottom !== "boolean" || !Number.isFinite(position.offset)) return null;
+  if (position.message_id !== undefined && typeof position.message_id !== "string") return null;
+  return {
+    ...(position.message_id ? { message_id: position.message_id } : {}),
+    offset: Math.max(0, position.offset),
+    at_bottom: position.at_bottom,
+  };
+}
+
+export async function saveConversationScrollPosition(
+  userId: string,
+  conversationId: string,
+  position: ConversationScrollPosition,
+): Promise<void> {
+  if (!userId || !conversationId || !(await cacheAllowed(userId))) return;
+  const safePosition: ConversationScrollPosition = {
+    ...(typeof position.message_id === "string" && position.message_id ? { message_id: position.message_id } : {}),
+    offset: Number.isFinite(position.offset) ? Math.max(0, position.offset) : 0,
+    at_bottom: Boolean(position.at_bottom),
+  };
+  const key = scrollPositionKey(userId, conversationId);
+  await writeJson(key, safePosition);
+  if (!(await cacheAllowed(userId))) {
+    await storage.removeItem(key);
+    return;
+  }
+  const index = await readJson<string[]>(indexKey(userId), []);
+  if (!index.includes(conversationId)) await writeJson(indexKey(userId), [...index, conversationId]);
+}
+
 let queueWrite = Promise.resolve();
 async function updateQueue(userId: string, update: (rows: QueuedMessage[]) => QueuedMessage[]): Promise<boolean> {
   let result: QueuedMessage[] = [];
@@ -249,6 +285,7 @@ export async function removeCachedConversationMessages(userId: string, conversat
   if (!userId || !conversationId) return;
   memoryMessages.delete(memoryKey(userId, conversationId));
   await storage.removeItem(messagesKey(userId, conversationId));
+  await storage.removeItem(scrollPositionKey(userId, conversationId));
   const index = await readJson<string[]>(indexKey(userId), []);
   if (index.includes(conversationId)) {
     await writeJson(indexKey(userId), index.filter(id => id !== conversationId));
@@ -268,7 +305,10 @@ export async function clearChatOfflineCache(userId: string): Promise<void> {
     storage.removeItem(indexKey(userId)),
     storage.removeItem(queueKey(userId)),
     storage.removeItem(readsKey(userId)),
-    ...conversations.map(id => storage.removeItem(messagesKey(userId, id))),
+    ...conversations.flatMap(id => [
+      storage.removeItem(messagesKey(userId, id)),
+      storage.removeItem(scrollPositionKey(userId, id)),
+    ]),
   ]);
   if ((await storage.getItem<string>(LAST_ACCOUNT_KEY, "")) === userId) {
     await storage.removeItem(LAST_ACCOUNT_KEY);

@@ -138,6 +138,29 @@ test("conversation list positions are isolated by account, filter, archive state
   assert.equal(position.normalizeConversationListScrollOffset(Number.NaN), 0);
 });
 
+test("conversation reading anchors restore the same message-relative position after history grows", () => {
+  const scrollPosition = loadTs("src/messenger/conversationScrollPosition.ts");
+  const initialLayouts = new Map([
+    ["m1", 100],
+    ["m2", 240],
+    ["m3", 400],
+  ]);
+  const anchor = scrollPosition.findConversationScrollAnchor(initialLayouts, 275);
+  assert.equal(anchor.message_id, "m2");
+  assert.equal(anchor.offset, 35);
+  assert.equal(anchor.at_bottom, false);
+  assert.equal(scrollPosition.getConversationScrollY(anchor, initialLayouts), 275);
+
+  const layoutsAfterOlderHistoryLoads = new Map([
+    ["older", 0],
+    ["m1", 160],
+    ["m2", 300],
+    ["m3", 460],
+  ]);
+  assert.equal(scrollPosition.getConversationScrollY(anchor, layoutsAfterOlderHistoryLoads), 335);
+  assert.equal(scrollPosition.findConversationScrollAnchor(new Map(), 50), null);
+});
+
 test("Chat list restores per-context scroll and keeps its floating tabs and central home logo", () => {
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   assert.match(screen, /storage\.getItem<number>\(conversationListScrollKey, 0\)/);
@@ -171,6 +194,18 @@ test("ConversationThread hydrates synchronously from memory cache or last_messag
   assert.match(hook, /preloadConversations\(userId, visibleRows\)/);
   assert.match(screen, /getConversationPreview\(item, user\?\.id\)/);
   assert.doesNotMatch(screen, /"Pièce jointe"/);
+});
+
+test("conversation thread restores reading anchors, follows only the bottom, and jumps to older pinned messages", () => {
+  const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
+
+  assert.match(thread, /if \(!nearBottom\.current\) return;\s*scroll\.current\?\.scrollToEnd\(\{ animated: true \}\)/);
+  assert.match(thread, /AppState\.addEventListener\("change"/);
+  assert.match(thread, /document\.addEventListener\("visibilitychange"/);
+  assert.match(thread, /while \(!loadedMessages\.some\(message => message\.id === position\.message_id\) && hasOlder/);
+  assert.match(thread, /onPress=\{\(\) => void jumpToPinnedMessage\(pinnedMessage\.id\)\}/);
+  assert.match(thread, /pinnedMessageBanner: \{ minHeight: 44/);
+  assert.match(thread, /pinnedMessageBanner: \{[^}]*marginTop: 5[^}]*paddingHorizontal: 10/);
 });
 
 test("Chat list supports long-press multi-selection and top-bar deletion with confirmation", () => {

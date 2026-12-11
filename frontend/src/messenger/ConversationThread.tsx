@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Easing, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, AppState, Easing, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Svg, { Path } from "react-native-svg";
@@ -7,11 +7,12 @@ import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhe
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
-import type { Attachment, ContactState, Conversation, Message, Person, ReadReceipts } from "./types";
+import type { Attachment, ContactState, Conversation, ConversationScrollPosition, Message, Person, ReadReceipts } from "./types";
 import {
   cacheableMessage, getCachedMessages, getMemoryCachedMessages, getQueuedMessages, removeQueuedMessage,
-  saveCachedMessages, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
+  getConversationScrollPosition, saveCachedMessages, saveConversationScrollPosition, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
 } from "./offlineCache";
+import { findConversationScrollAnchor, getConversationScrollY } from "./conversationScrollPosition";
 import { getMessagePreview } from "./messagePreview";
 import { notoAnimatedEmojiUrl, splitEmojiGraphemes } from "./animatedEmoji";
 import { formatLastSeen } from "./presenceFormat";
@@ -333,6 +334,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   }, [readReceipts]);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(() => initialCachedMessages.length === 0);
+  const [initialHistoryReady, setInitialHistoryReady] = useState(false);
   const [messageError, setMessageError] = useState("");
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreview | null>(null);
   const [savedStickers, setSavedStickers] = useState<Attachment[]>([]);
@@ -417,6 +419,12 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const scroll = useRef<ScrollView>(null);
   const nearBottom = useRef(true);
   const initialScrollPending = useRef(true);
+  const savedScrollPosition = useRef<ConversationScrollPosition | null>(null);
+  const pendingScrollRestore = useRef<ConversationScrollPosition | null>(null);
+  const positionRestoreStarted = useRef(false);
+  const lastScrollOffset = useRef(0);
+  const scrollSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [scrollPositionReady, setScrollPositionReady] = useState(false);
   const saveDraft = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftValue = useRef(conversation.draft || "");
   const draftQueue = useRef<Promise<void>>(Promise.resolve());
@@ -579,7 +587,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     } catch (e: any) {
       if (!hasCachedHistory) setMessageError(e?.detail || "Impossible de charger l’historique.");
     }
-    finally { setLoading(false); }
+    finally { setLoading(false); setInitialHistoryReady(true); }
   };
   const loadPinnedMessages = async () => {
     try {
@@ -592,13 +600,37 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   useEffect(() => {
     setMessages(initialCachedMessages);
     setLoading(initialCachedMessages.length === 0);
+    setInitialHistoryReady(false);
+    setMore(false);
     setPinnedMessages([]);
     messageLayoutY.current.clear();
+    initialScrollPending.current = true;
+    nearBottom.current = true;
+    savedScrollPosition.current = null;
+    pendingScrollRestore.current = null;
+    positionRestoreStarted.current = false;
+    lastScrollOffset.current = 0;
     loadMessages();
     loadPinnedMessages();
-  // The thread belongs to a conversation id; text is intentionally not a fetch dependency.
+  // The thread belongs to a conversation and account; text is intentionally not a fetch dependency.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversation.id]);
+  }, [conversation.id, userId]);
+  useEffect(() => {
+    let active = true;
+    setScrollPositionReady(false);
+    savedScrollPosition.current = null;
+    pendingScrollRestore.current = null;
+    positionRestoreStarted.current = false;
+    void getConversationScrollPosition(userId, conversation.id).then(position => {
+      if (!active) return;
+      savedScrollPosition.current = position;
+      setScrollPositionReady(true);
+    }).catch(() => {
+      if (!active) return;
+      setScrollPositionReady(true);
+    });
+    return () => { active = false; };
+  }, [userId, conversation.id]);
   useEffect(() => {
     void syncQueueRef.current();
     if (Platform.OS !== "web" || typeof window === "undefined") return;
@@ -714,6 +746,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     } catch (e: any) { setMessageError(e?.detail || "Impossible de charger les anciens messages."); }
   };
   const jumpToMessage = async (messageId: string, missingMessage: string) => {
+    pendingScrollRestore.current = null;
+    initialScrollPending.current = false;
+    nearBottom.current = false;
+    focusPendingMessage.current = messageId;
+    setFocusedMessageId(messageId);
     let loadedMessages = messages;
     let hasOlder = more;
     while (!loadedMessages.some(message => message.id === messageId) && hasOlder && loadedMessages.length) {
@@ -728,12 +765,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       setMore(hasOlder);
     }
     if (!loadedMessages.some(message => message.id === messageId)) {
+      focusPendingMessage.current = null;
+      setFocusedMessageId(null);
       setMessageError(missingMessage);
       return;
     }
-    nearBottom.current = false;
-    focusPendingMessage.current = messageId;
-    setFocusedMessageId(messageId);
     const y = messageLayoutY.current.get(messageId);
     if (y !== undefined) {
       focusPendingMessage.current = null;
@@ -854,6 +890,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }
   };
   const handleHistoryContentSizeChange = () => {
+    if (!scrollPositionReady || loading) return;
     if (initialScrollPending.current) {
       scroll.current?.scrollToEnd({ animated: false });
       nearBottom.current = true;
@@ -864,26 +901,111 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   };
   const handleHistoryScroll = (event: any) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    lastScrollOffset.current = Math.max(0, contentOffset.y);
     nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 90;
+    if (scrollSaveTimer.current) clearTimeout(scrollSaveTimer.current);
+    scrollSaveTimer.current = setTimeout(() => {
+      scrollSaveTimer.current = null;
+      persistCurrentScrollPosition();
+    }, 180);
+  };
+  const persistCurrentScrollPosition = () => {
+    if (!userId) return;
+    const position = nearBottom.current
+      ? { offset: 0, at_bottom: true }
+      : findConversationScrollAnchor(messageLayoutY.current, lastScrollOffset.current)
+        || { offset: lastScrollOffset.current, at_bottom: false };
+    void saveConversationScrollPosition(userId, conversation.id, position);
+  };
+  const restoreConversationScrollPosition = async (position: ConversationScrollPosition) => {
+    if (position.at_bottom || !position.message_id) {
+      pendingScrollRestore.current = null;
+      nearBottom.current = true;
+      scroll.current?.scrollToEnd({ animated: false });
+      return;
+    }
+
+    nearBottom.current = false;
+    let loadedMessages = messages;
+    let hasOlder = more;
+    while (!loadedMessages.some(message => message.id === position.message_id) && hasOlder && loadedMessages.length) {
+      const page = await messengerApi.messages(conversation.id, loadedMessages[0].id);
+      if (!page.items.length) {
+        hasOlder = false;
+        break;
+      }
+      loadedMessages = mergeMessages(loadedMessages, page.items);
+      hasOlder = page.has_more;
+      setMessages(loadedMessages);
+      setMore(hasOlder);
+    }
+    if (!loadedMessages.some(message => message.id === position.message_id)) {
+      pendingScrollRestore.current = null;
+      nearBottom.current = true;
+      scroll.current?.scrollToEnd({ animated: false });
+      return;
+    }
+
+    pendingScrollRestore.current = position;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const y = getConversationScrollY(position, messageLayoutY.current);
+    if (y !== null) {
+      pendingScrollRestore.current = null;
+      lastScrollOffset.current = y;
+      scroll.current?.scrollTo({ y, animated: false });
+      nearBottom.current = false;
+    }
+  };
+  const resumeScrollPosition = useRef<() => void>(() => {});
+  resumeScrollPosition.current = () => {
+    if (!scrollPositionReady || loading) return;
+    void getConversationScrollPosition(userId, conversation.id)
+      .then(position => { if (position) return restoreConversationScrollPosition(position); })
+      .catch(() => undefined);
   };
   useEffect(() => {
-    if (loading || !initialScrollPending.current || focusMessageId) return;
-    let secondFrame = 0;
-    const firstFrame = requestAnimationFrame(() => {
-      if (!initialScrollPending.current) return;
-      scroll.current?.scrollToEnd({ animated: false });
-      secondFrame = requestAnimationFrame(() => {
-        if (!initialScrollPending.current) return;
-        scroll.current?.scrollToEnd({ animated: false });
-        initialScrollPending.current = false;
-        nearBottom.current = true;
-      });
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") resumeScrollPosition.current();
     });
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const onVisibilityChange = () => {
+        if (document.visibilityState === "visible") resumeScrollPosition.current();
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      return () => {
+        subscription.remove();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
+    }
+    return () => subscription.remove();
+  }, [conversation.id, userId]);
+  useEffect(() => {
+    if (!userId) return;
     return () => {
-      cancelAnimationFrame(firstFrame);
-      if (secondFrame) cancelAnimationFrame(secondFrame);
+      if (scrollSaveTimer.current) clearTimeout(scrollSaveTimer.current);
+      scrollSaveTimer.current = null;
+      persistCurrentScrollPosition();
     };
-  }, [loading, messages.length, conversation.id, focusMessageId]);
+  // Conversation and user identify the storage destination; the refs keep the latest scroll state.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, conversation.id]);
+  useEffect(() => {
+    if (!scrollPositionReady || !initialHistoryReady || loading || !initialScrollPending.current || focusMessageId) return;
+    if (positionRestoreStarted.current) return;
+    positionRestoreStarted.current = true;
+    initialScrollPending.current = false;
+    const saved = savedScrollPosition.current;
+    if (!saved) {
+      nearBottom.current = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false })));
+      return;
+    }
+    void restoreConversationScrollPosition(saved).catch(() => {
+      pendingScrollRestore.current = null;
+      nearBottom.current = true;
+      scroll.current?.scrollToEnd({ animated: false });
+    });
+  }, [scrollPositionReady, initialHistoryReady, loading, messages.length, more, conversation.id, focusMessageId]);
   const insertEmoji = useCallback((emoji: string) => {
     const current = draftValue.current;
     const sel = composerSelectionRef.current;
@@ -1737,6 +1859,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             </View>;
           const handleMessageLayout = (event: any) => {
             messageLayoutY.current.set(message.id, event.nativeEvent.layout.y);
+            if (pendingScrollRestore.current?.message_id === message.id) {
+              const position = pendingScrollRestore.current;
+              const restoredY = getConversationScrollY(position, messageLayoutY.current);
+              if (restoredY !== null) {
+                pendingScrollRestore.current = null;
+                lastScrollOffset.current = restoredY;
+                nearBottom.current = false;
+                requestAnimationFrame(() => scroll.current?.scrollTo({ y: restoredY, animated: false }));
+              }
+            }
             if (focusPendingMessage.current !== message.id) return;
             focusPendingMessage.current = null;
             const y = Math.max(0, event.nativeEvent.layout.y - 64);
@@ -2046,11 +2178,11 @@ const styles = StyleSheet.create({
   headerMenuText: { fontSize: 13, color: ink, fontWeight: "700" },
   searchRow: { backgroundColor: "#fff", flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 10 },
   searchInput: { flex: 1, height: 44, fontSize: 14, color: ink },
-  pinnedMessageBanner: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 12, marginTop: 7, marginBottom: 4, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", borderLeftWidth: 3, borderLeftColor: blue, backgroundColor: "#fffefa" },
+  pinnedMessageBanner: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginTop: 5, marginBottom: 3, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", borderLeftWidth: 3, borderLeftColor: blue, backgroundColor: "#fffefa" },
   pinnedMessageBannerDark: { backgroundColor: "#1b2635" },
   pinnedMessageCopy: { flex: 1, minWidth: 0 },
-  pinnedMessageLabel: { color: blue, fontSize: 11, fontWeight: "800" },
-  pinnedMessageText: { color: ink, fontSize: 13, marginTop: 2 },
+  pinnedMessageLabel: { color: blue, fontSize: 10, fontWeight: "800" },
+  pinnedMessageText: { color: ink, fontSize: 12, marginTop: 1 },
   pinnedMessageTextDark: { color: "#f3f6fb" },
   history: { flex: 1, minHeight: 0 }, historyContent: { paddingHorizontal: 16, paddingVertical: 16, paddingBottom: 18, gap: 9 },
   older: { alignSelf: "center", backgroundColor: "rgba(255,255,255,.88)", borderWidth: 1, borderColor: "rgba(16,32,66,.09)", borderRadius: 18, paddingVertical: 8, paddingHorizontal: 14 }, olderText: { color: blue, fontSize: 12, fontWeight: "700" },

@@ -22,6 +22,11 @@ export type Message = {
   };
   client_id?: string; forwarded_from?: string;
 };
+export type ConversationScrollPosition = {
+  message_id?: string;
+  offset: number;
+  at_bottom: boolean;
+};
 export type Conversation = {
   id: string; kind: "private" | "group" | "channel" | "saved"; title: string; photo?: string;
   members: string[]; admins: string[]; owner_id: string; created_at: string; updated_at: string;

@@ -112,11 +112,51 @@ test("message history and outgoing retries are isolated by Chat account", async 
   assert.equal((await cache.getQueuedMessages("account-a")).length, 0);
 });
 
+test("reading position persists per account and conversation and is removed with the history", async () => {
+  await cache.saveConversationScrollPosition("account-a", "conversation-1", {
+    message_id: "message-older",
+    offset: 24,
+    at_bottom: false,
+  });
+  await cache.saveConversationScrollPosition("account-a", "conversation-2", {
+    offset: 0,
+    at_bottom: true,
+  });
+  await cache.saveConversationScrollPosition("account-b", "conversation-1", {
+    message_id: "other-account-message",
+    offset: 4,
+    at_bottom: false,
+  });
+
+  const accountAConversation1 = await cache.getConversationScrollPosition("account-a", "conversation-1");
+  assert.equal(accountAConversation1.message_id, "message-older");
+  assert.equal(accountAConversation1.offset, 24);
+  assert.equal(accountAConversation1.at_bottom, false);
+  const accountAConversation2 = await cache.getConversationScrollPosition("account-a", "conversation-2");
+  assert.equal(accountAConversation2.message_id, undefined);
+  assert.equal(accountAConversation2.offset, 0);
+  assert.equal(accountAConversation2.at_bottom, true);
+  const accountBConversation1 = await cache.getConversationScrollPosition("account-b", "conversation-1");
+  assert.equal(accountBConversation1.message_id, "other-account-message");
+  assert.equal(accountBConversation1.offset, 4);
+  assert.equal(accountBConversation1.at_bottom, false);
+
+  await cache.removeCachedConversationMessages("account-a", "conversation-1");
+  assert.equal(await cache.getConversationScrollPosition("account-a", "conversation-1"), null);
+  assert.equal((await cache.getConversationScrollPosition("account-a", "conversation-2")).at_bottom, true);
+});
+
 test("session revocation clears cached data until a new Chat session is verified", async () => {
   await cache.saveCachedMessages("revoked-account", "conversation-1", [message()]);
+  await cache.saveConversationScrollPosition("revoked-account", "conversation-1", {
+    message_id: "message-1",
+    offset: 2,
+    at_bottom: false,
+  });
   await cache.addPendingRead("revoked-account", "conversation-1");
   await cache.clearChatOfflineCache("revoked-account");
   assert.equal(await cache.getCachedMessages("revoked-account", "conversation-1"), null);
+  assert.equal(await cache.getConversationScrollPosition("revoked-account", "conversation-1"), null);
   assert.deepEqual(Array.from(await cache.getPendingReads("revoked-account")), []);
 
   await cache.activateChatOfflineCache("revoked-account");
@@ -144,6 +184,8 @@ test("conversation cache loads before the network and unread state updates local
   assert.ok(thread.indexOf("getCachedMessages(userId") < thread.indexOf("messengerApi.messages(conversation.id"));
   assert.match(thread, /saveQueuedMessage\(userId, queued\)/);
   assert.match(thread, /window\.addEventListener\("online", onOnline\)/);
+  assert.match(thread, /saveConversationScrollPosition\(userId, conversation\.id, position\)/);
+  assert.match(thread, /getConversationScrollPosition\(userId, conversation\.id\)/);
   assert.match(conversationHook, /getCachedConversations\(userId, archived\)/);
   assert.match(conversationHook, /markConversationReadLocal/);
   assert.match(screen, /if \(selected\?\.id\) markConversationReadLocal\(selected\.id\)/);
