@@ -15,6 +15,7 @@ function loadModule(name) {
 }
 const files = loadModule("mediaFiles.ts");
 const voiceRecording = loadModule("voiceRecording.ts");
+const threadSource = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
 
 test("voice hold follows the finger and locks only at the upward threshold", () => {
   const atRest = voiceRecording.voiceHoldMovement(500, 500);
@@ -28,6 +29,25 @@ test("voice hold follows the finger and locks only at the upward threshold", () 
   assert.equal(locked.reachedLock, true);
   assert.equal(voiceRecording.voiceHoldMovement(0, -72).reachedLock, true);
   assert.equal(voiceRecording.voiceHoldMovement(500, 540).translateY, 0);
+});
+
+test("voice hold button returns to its starting position after send or cancel", () => {
+  const cancel = threadSource.slice(
+    threadSource.indexOf("const cancelVoiceRecording = () => {"),
+    threadSource.indexOf("const toggleVoicePause = () => {"),
+  );
+  const send = threadSource.slice(
+    threadSource.indexOf("const sendVoiceRecording = () => {"),
+    threadSource.indexOf("const toggleRecordingViewOnce = () => {"),
+  );
+  const stopHandler = threadSource.slice(
+    threadSource.indexOf("rec.onstop = () => {"),
+    threadSource.indexOf("recorder.current = rec;", threadSource.indexOf("rec.onstop = () => {")),
+  );
+
+  assert.match(cancel, /resetVoiceButtonPosition\(\)/);
+  assert.match(send, /resetVoiceButtonPosition\(\)/);
+  assert.match(stopHandler, /resetVoiceButtonPosition\(\)/);
 });
 
 test("web voice capture selects a supported format, keeps valid chunks, and cleans failed starts", async () => {
