@@ -1436,6 +1436,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     voiceHold.current.active = false;
     voiceHold.current.started = false;
     voiceHold.current.locked = false;
+    resetVoiceButtonPosition();
     setRecordingLocked(false);
     discardRecording.current = true;
     sendRecordingAfterStop.current = false;
@@ -1467,6 +1468,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }
   };
   const sendVoiceRecording = () => {
+    resetVoiceButtonPosition();
     const rec = recorder.current;
     if (!rec || rec.state === "inactive") return;
     voiceHold.current.active = false;
@@ -1551,6 +1553,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         setRecording(false);
         setRecordingLocked(false);
         setRecordingPaused(false);
+        resetVoiceButtonPosition();
         if (!discardRecording.current && sendRecordingAfterStop.current) {
           sendRecordingAfterStop.current = false;
           const blob = voiceRecordingBlob(chunks, rec.mimeType || mimeType || "");
