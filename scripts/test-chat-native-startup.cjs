@@ -75,6 +75,12 @@ function harness(platform) {
       normalizeConversationListScrollOffset: value => typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0,
     },
     "@/src/chat/chatLaunchState": { wasChatExplicitlyLoggedOut: async () => false },
+    "@/src/theme": {
+      theme: {
+        colors: { surface: "#fff", primary: "#1B5BFF", border: "#E8EDF4" },
+        radius: { xl: 22 },
+      },
+    },
     "./chatVisualTokens": { chatVisual: {} },
   };
   const context = {
