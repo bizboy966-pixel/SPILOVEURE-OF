@@ -53,7 +53,10 @@ const command = require("../artifacts/spiloveure-web/package.json").scripts.dev;
 assert.match(command, /SPV_PREVIEW_MODE=vps/);
 assert.match(command, /SPV_PREVIEW_API_UPSTREAM=https:\/\/spiloveure\.org/);
 assert.match(command, /bash scripts\/start-dev.sh/);
-assert.match(read("scripts/start-dev.sh"), /pnpm exec expo start --web/);
+const previewLauncher = read("scripts/start-dev.sh");
+assert.match(previewLauncher, /pnpm exec expo start --web/);
+assert.doesNotMatch(previewLauncher, /\bCI=1\b/,
+  "Metro must keep file watching enabled in the Replit preview.");
 assert.doesNotMatch(read("scripts/post-merge.sh"), /(?:db push|drizzle|seed|ssh|rsync)/);
 const firebaseCredentialPath = "backend/secrets/firebase-service-account.json";
 let firebaseCredentialIsTracked = true;
