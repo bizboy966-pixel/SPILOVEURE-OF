@@ -302,6 +302,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     return () => { active = false; };
   }, [userId]);
   const markVoicePlayed = (fileId: string, message: Message, own: boolean) => {
+    if (own) return;
     setPlayedVoices(previous => {
       if (previous.has(fileId)) return previous;
       const next = new Set(previous);
@@ -309,7 +310,12 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       if (userId) void storage.setItem(`spv_messenger_played_voices_v1:${userId}`, JSON.stringify([...next].slice(-400)));
       return next;
     });
-    if (!own && !message.id.startsWith("pending:")) {
+    if (userId) {
+      setMessages(previous => previous.map(current => current.id === message.id
+        ? { ...current, played_by: [...new Set([...(current.played_by || []), userId])] }
+        : current));
+    }
+    if (!message.id.startsWith("pending:")) {
       void messengerApi.markMessagePlayed(conversation.id, message.id).catch(() => undefined);
     }
   };
@@ -1713,7 +1719,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     >
       {!darkMode && <ChatWallpaper />}
       <View style={[styles.threadHead, darkMode && styles.threadHeadDark]}>
-        <TouchableOpacity onPress={onBack} style={styles.backButton} accessibilityLabel="Retour aux conversations" testID="messenger-back"><Ionicons name="arrow-back" size={22} color={blue} /></TouchableOpacity>
+        <TouchableOpacity onPress={onBack} style={[styles.backButton, darkMode && styles.headerControlDark]} accessibilityLabel="Retour aux conversations" testID="messenger-back"><Ionicons name="arrow-back" size={22} color={blue} /></TouchableOpacity>
         <View style={[styles.identityPill, darkMode && styles.headerPillDark]}>
           <TouchableOpacity onPress={() => conversation.is_saved ? onDetails() : hasActiveStatus ? onOpenStatus?.() : otherPhoto ? onViewPhoto(otherPhoto, conversation.title) : onDetails()} style={[styles.avatar, conversation.is_saved && styles.savedAvatar, hasActiveStatus && styles.avatarStoryRing]} accessibilityRole="button" accessibilityLabel={hasActiveStatus ? `Voir le statut de ${conversation.title}` : conversation.is_saved ? "Messages enregistrés" : otherPhoto ? `Afficher la photo de ${conversation.title}` : `Détails de ${conversation.title}`} testID="messenger-thread-avatar">
             {conversation.is_saved ? <Ionicons name="bookmark" size={20} color="#fff" /> : otherPhoto ? <Image source={{ uri: otherPhoto }} style={[styles.avatarPhoto, hasActiveStatus && styles.avatarPhotoStory]} /> : <Text style={styles.avatarText}>{conversation.title.slice(0, 1).toUpperCase()}</Text>}
@@ -1722,7 +1728,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             <Text style={[styles.name, darkMode && styles.nameDark]} numberOfLines={1} testID="messenger-thread-title">{conversation.title}</Text><Text style={[styles.presence, darkMode && styles.presenceDark, typing && styles.typing]}>{typing ? `${typing.username || "Quelqu’un"} écrit…` : presence}</Text>
           </TouchableOpacity>
         </View>
-        <View style={styles.headerActionPill}>
+        <View style={[styles.headerActionPill, darkMode && styles.headerControlDark]}>
           <TouchableOpacity style={styles.headerAction} onPress={() => setSearching(v => !v)} accessibilityLabel="Rechercher dans la discussion" testID="messenger-thread-search"><Ionicons name="search" size={21} color={blue} /></TouchableOpacity>
           <TouchableOpacity style={styles.headerAction} onPress={() => setHeaderMenuOpen(true)} accessibilityLabel="Plus d’options" testID="messenger-header-more"><Ionicons name="ellipsis-vertical" size={20} color={blue} /></TouchableOpacity>
         </View>
@@ -1830,17 +1836,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   const senderProfile = conversation.member_profiles.find(person => person.id === message.sender_id);
                   const voiceAvatar = senderProfile?.avatar || (message.sender_id === userId ? ownPhoto : otherPhoto);
                   const voiceSenderName = senderProfile?.username || message.sender_name || conversation.title;
-                  const voicePlayed = playedVoices.has(file.id)
-                    || (own
-                      ? peers.some(peerId => message.played_by?.includes(peerId))
-                      : Boolean(message.played_by?.includes(userId)));
+                  const voicePlayed = own
+                    ? peers.some(peerId => message.played_by?.includes(peerId))
+                    : playedVoices.has(file.id) || Boolean(message.played_by?.includes(userId));
                   return <View key={file.id} style={[styles.voiceCard, own && styles.ownAttachment]}>
                     {own && file.view_once && <View style={styles.onceSenderTag} testID={`messenger-voice-once-badge-${file.id}`}>
                       <Text style={styles.onceSenderTagText}>① Vue unique</Text>
                     </View>}
                     {file.local_url
-                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint="own" played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} testID={`messenger-pending-voice-${message.client_id}`} />
-                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={() => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} autoLoad={visualSettings.auto_load_media !== false} />}
+                      ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint={own ? "own" : "other"} played={voicePlayed} onPlayed={own ? undefined : () => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} testID={`messenger-pending-voice-${message.client_id}`} />
+                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={own ? undefined : () => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} autoLoad={visualSettings.auto_load_media !== false} />}
                     {file.uploading && <Text style={styles.uploadingText}>Envoi du vocal…</Text>}
                   </View>;
                 })}
@@ -2215,19 +2220,20 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
 
 const styles = StyleSheet.create({
   thread: { flex: 1, backgroundColor: "#c8ebe3", minHeight: 0, position: "relative" },
-  threadHead: { alignSelf: "stretch", height: 58, marginHorizontal: 10, marginTop: 8, marginBottom: 4, paddingHorizontal: 8, paddingVertical: 7, flexDirection: "row", alignItems: "center", backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4, flexShrink: 0 },
-  threadHeadDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
-  backButton: { width: 37, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  identityPill: { flex: 1, minWidth: 0, height: 42, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 21, backgroundColor: "#f2f5f9", paddingHorizontal: 8, paddingVertical: 3 },
-  headerPillDark: { backgroundColor: "#263345" },
+  threadHead: { alignSelf: "stretch", height: 60, marginHorizontal: 10, marginTop: 8, marginBottom: 4, paddingHorizontal: 0, paddingVertical: 0, flexDirection: "row", alignItems: "center", backgroundColor: "transparent", borderWidth: 0, borderRadius: 0, gap: 8, flexShrink: 0 },
+  threadHeadDark: { backgroundColor: "transparent", borderColor: "transparent" },
+  backButton: { width: 50, height: 50, borderRadius: 25, alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#dfe6e5", shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
+  identityPill: { flex: 1, minWidth: 0, height: 50, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 25, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#dfe6e5", paddingHorizontal: 10, paddingVertical: 3, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
+  headerPillDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
+  headerControlDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
   identityText: { flex: 1, minWidth: 0, justifyContent: "center" },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#e4edff", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 },
   savedAvatar: { backgroundColor: "#2999ef" },
   avatarStoryRing: { width: 36, height: 36, borderRadius: 18, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
   avatarPhoto: { width: 32, height: 32, borderRadius: 16 }, avatarPhotoStory: { width: 28, height: 28, borderRadius: 14 }, avatarText: { color: blue, fontWeight: "900", fontSize: 14 },
   name: { fontSize: 14, color: ink, fontWeight: "800", lineHeight: 17 }, nameDark: { color: "#f3f6fb" }, presence: { fontSize: 11, color: muted, marginTop: 1, lineHeight: 14 }, presenceDark: { color: "#aab5c4" }, typing: { color: blue, fontWeight: "700" },
-  headerActionPill: { height: 42, flexDirection: "row", alignItems: "center", borderRadius: 21, flexShrink: 0 },
-  headerAction: { width: 36, height: 42, alignItems: "center", justifyContent: "center" },
+  headerActionPill: { width: 92, height: 50, flexDirection: "row", alignItems: "center", justifyContent: "center", borderRadius: 25, flexShrink: 0, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#dfe6e5", shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
+  headerAction: { width: 40, height: 44, alignItems: "center", justifyContent: "center" },
   headerMenuOverlay: { flex: 1, backgroundColor: "rgba(16,32,66,.14)" },
   headerMenuDismiss: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   headerMenu: { position: "absolute", top: 64, right: 12, minWidth: 236, borderRadius: 15, backgroundColor: "#fffefa", paddingHorizontal: 12, paddingVertical: 5, borderWidth: 1, borderColor: "#e2e8f0", shadowColor: "#102042", shadowOffset: { width: 0, height: 6 }, shadowOpacity: .14, shadowRadius: 16, elevation: 10 },
@@ -2276,8 +2282,8 @@ const styles = StyleSheet.create({
    pickerTabTextDark: { color: "#aab5c4" },
    pickerTabTextActive: { color: blue },
    pickerContent: { flex: 1, minHeight: 0, overflow: "hidden" },
-  composer: { alignSelf: "stretch", minHeight: 58, minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "flex-end", marginHorizontal: 10, marginBottom: 8, gap: 10, flexShrink: 0 },
-  composerInputBar: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: "row", alignItems: "flex-end", backgroundColor: "#fffefa", paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
+  composer: { alignSelf: "stretch", minHeight: 48, minWidth: 0, maxWidth: "100%", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", marginHorizontal: 10, marginBottom: 8, gap: 10, flexShrink: 0 },
+  composerInputBar: { flex: 1, minWidth: 0, minHeight: 48, flexDirection: "row", alignItems: "center", backgroundColor: "#fffefa", paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
   composerInputBarDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
   composerIcon: { width: 37, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 21, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, recordButtonWeb: { touchAction: "none" as any }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },

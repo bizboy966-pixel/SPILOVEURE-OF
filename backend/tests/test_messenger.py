@@ -101,6 +101,22 @@ def test_read_receipts_unread_and_idempotency(chat):
     assert "bob" in call(chat, "get", f"/conversations/{cid}/messages").json()["items"][0]["read_by"]
 
 
+def test_voice_play_receipt_is_only_recorded_for_a_recipient(chat):
+    cid = conversation(chat)
+    mid = message(chat, cid).json()["id"]
+    path = f"/conversations/{cid}/messages/{mid}/played"
+
+    sender_result = call(chat, "post", path, "alice")
+    assert sender_result.status_code == 200
+    assert sender_result.json() == {"ok": True, "recorded": False}
+    assert "played_by" not in asyncio.run(chat[1].spv_messages.find_one({"id": mid}))
+
+    assert call(chat, "post", path, "bob").json() == {"ok": True}
+    assert call(chat, "post", path, "bob").json() == {"ok": True}
+    items = call(chat, "get", f"/conversations/{cid}/messages", "alice").json()["items"]
+    assert items[0]["played_by"] == ["bob"]
+
+
 def test_message_authorization_and_delete_for_everyone(chat):
     cid = conversation(chat)
     mid = message(chat, cid).json()["id"]

@@ -10,6 +10,11 @@ import { canUseWebPush, setupWebPush } from "@/src/lib/firebase";
 import { messengerApi } from "@/src/messenger/api";
 import { playNotificationSound, unlockNotificationAudio, type NotificationSoundSettings } from "@/src/messenger/notificationSound";
 import { chatNotificationEvent, getActiveNotificationConversation } from "@/src/messenger/notificationRuntime";
+import {
+  ensureNotificationServiceWorker,
+  isNativeAndroidNotificationsAvailable,
+  showNativeChatNotification,
+} from "@/src/messenger/nativeNotifications";
 
 type Incoming = {
   enabled: boolean; conversation_id: string; message_id: string;
@@ -65,17 +70,23 @@ export default function ChatPushBootstrap() {
         if (document.visibilityState === "visible") {
           void playNotificationSound(user.id, notice.settings.scope, notice.settings)
             .catch(() => setSoundError(t("chat.sound_not_played")));
-        } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-          const systemNotice = new Notification(notice.title, {
-            body: notice.body, icon: notice.avatar || "/icon-192.png", tag: `chat-${cid}`,
-            silent: !notice.settings.sound_enabled,
-          });
-          notices.add(systemNotice);
-          systemNotice.onclose = () => notices.delete(systemNotice);
-          systemNotice.onclick = () => {
-            window.focus(); systemNotice.close();
-            router.push(`/messenger?conversation=${encodeURIComponent(cid)}` as any);
-          };
+        } else {
+          void showNativeChatNotification(
+            {
+              conversationId: cid,
+              messageId: mid,
+              title: notice.title,
+              body: notice.body,
+              avatar: notice.avatar,
+              conversationTitle: notice.conversation_title,
+              soundEnabled: notice.settings.sound_enabled,
+              channel: notice.conversation_title ? "group" : "private",
+            },
+            targetCid => router.push(`/messenger?conversation=${encodeURIComponent(targetCid)}` as any),
+          ).catch(() => undefined);
+          if (!isNativeAndroidNotificationsAvailable() && notice.settings.sound_enabled) {
+            void playNotificationSound(user.id, notice.settings.scope, notice.settings).catch(() => undefined);
+          }
         }
       } catch (failure) {
         // A revoked, muted or deleted message must never leak a stale preview.
@@ -117,17 +128,25 @@ export default function ChatPushBootstrap() {
       const data = (event as CustomEvent).detail;
       if (data?.conversation_id && data?.message_id) void accept(data.conversation_id, data.message_id);
     };
+    const onNativeOpen = (event: Event) => {
+      const data = (event as CustomEvent).detail;
+      if (data?.conversationId) {
+        router.push(`/messenger?conversation=${encodeURIComponent(String(data.conversationId))}` as any);
+      }
+    };
     const clearNotices = () => {
       setQueue([]); setReplying(false); setText(""); setError("");
       notices.forEach(notice => notice.close()); notices.clear();
     };
     window.addEventListener("spv-chat-push", onPush);
+    window.addEventListener("spv-native-notification-open", onNativeOpen);
     window.addEventListener("spv-notification-settings-changed", clearNotices);
     window.addEventListener("pointerdown", unlockNotificationAudio);
     window.addEventListener("keydown", unlockNotificationAudio);
     void connect();
     // Never prompt automatically: activation happens from the explicit settings button.
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    if (!isNativeAndroidNotificationsAvailable() && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      void ensureNotificationServiceWorker();
       void canUseWebPush().then(supported => {
         if (!supported || disposed) return;
         return setupWebPush(() => {}, {
@@ -141,6 +160,7 @@ export default function ChatPushBootstrap() {
       disposed = true; clearTimeout(reconnect); socket?.close();
       notices.forEach(notice => notice.close());
       window.removeEventListener("spv-chat-push", onPush);
+      window.removeEventListener("spv-native-notification-open", onNativeOpen);
       window.removeEventListener("spv-notification-settings-changed", clearNotices);
       window.removeEventListener("pointerdown", unlockNotificationAudio);
       window.removeEventListener("keydown", unlockNotificationAudio);

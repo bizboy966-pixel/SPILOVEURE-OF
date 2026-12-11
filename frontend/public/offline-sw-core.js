@@ -152,3 +152,47 @@ self.addEventListener("message", (event) => {
     event.source?.postMessage({ type: "CACHE_DONE", requestId });
   })());
 });
+
+if (!self.__SPV_NOTIFICATION_CLICK_BOUND__) {
+  self.__SPV_NOTIFICATION_CLICK_BOUND__ = true;
+  self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    const data = event.notification.data || {};
+    if (data.kind === "chat" && event.action === "unread" && data.conversation_id) {
+      event.waitUntil((async () => {
+        try {
+          const response = await fetch(`/api/messenger/conversations/${encodeURIComponent(data.conversation_id)}/unread`, {
+            method: "POST", credentials: "include",
+            headers: { "Content-Type": "application/json" }, body: "{}",
+          });
+          if (response.ok) return;
+        } catch {}
+        await clients.openWindow(`/messenger?conversation=${encodeURIComponent(data.conversation_id)}&notificationAction=unread`);
+      })());
+      return;
+    }
+    const url = (data && data.url) || "/messenger";
+    let target;
+    try {
+      target = new URL(url, self.location.origin);
+      if (target.origin !== self.location.origin) return;
+      if (data.kind === "chat" && event.action === "reply") target.searchParams.set("notificationAction", "reply");
+    } catch { return; }
+    event.waitUntil(
+      clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+        for (const w of wins) {
+          if (w.url === target.href && "focus" in w) return w.focus();
+        }
+        for (const w of wins) {
+          if (w.url.startsWith(self.location.origin) && "focus" in w) {
+            if ("navigate" in w) {
+              return w.navigate(target.href).then(() => w.focus()).catch(() => w.focus());
+            }
+            return w.focus();
+          }
+        }
+        if (clients.openWindow) return clients.openWindow(target.href);
+      })
+    );
+  });
+}

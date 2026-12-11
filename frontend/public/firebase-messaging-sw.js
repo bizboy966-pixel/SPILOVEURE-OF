@@ -57,36 +57,40 @@ messaging.onBackgroundMessage(async (payload) => {
   });
 });
 
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const data = event.notification.data || {};
-  if (data.kind === "chat" && event.action === "unread" && data.conversation_id) {
-    event.waitUntil((async () => {
-      try {
-        const response = await fetch(`/api/messenger/conversations/${encodeURIComponent(data.conversation_id)}/unread`, {
-          method: "POST", credentials: "include",
-          headers: { "Content-Type": "application/json" }, body: "{}",
-        });
-        if (response.ok) return;
-      } catch {}
-      // An expired session must not silently discard the user's action.
-      await clients.openWindow(`/messenger?conversation=${encodeURIComponent(data.conversation_id)}&notificationAction=unread`);
-    })());
-    return;
-  }
-  const url = (event.notification.data && event.notification.data.url) || "/";
-  let target;
-  try {
-    target = new URL(url, self.location.origin);
-    if (target.origin !== self.location.origin) return;
-    if (data.kind === "chat" && event.action === "reply") target.searchParams.set("notificationAction", "reply");
-  } catch { return; }
-  event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
-      for (const w of wins) {
-        if (w.url === target.href && "focus" in w) return w.focus();
-      }
-      if (clients.openWindow) return clients.openWindow(target.href);
-    })
-  );
-});
+// Notification clicks are handled by the shared listener in /offline-sw-core.js.
+if (!self.__SPV_NOTIFICATION_CLICK_BOUND__) {
+  self.__SPV_NOTIFICATION_CLICK_BOUND__ = true;
+  self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    const data = event.notification.data || {};
+    if (data.kind === "chat" && event.action === "unread" && data.conversation_id) {
+      event.waitUntil((async () => {
+        try {
+          const response = await fetch(`/api/messenger/conversations/${encodeURIComponent(data.conversation_id)}/unread`, {
+            method: "POST", credentials: "include",
+            headers: { "Content-Type": "application/json" }, body: "{}",
+          });
+          if (response.ok) return;
+        } catch {}
+        // An expired session must not silently discard the user's action.
+        await clients.openWindow(`/messenger?conversation=${encodeURIComponent(data.conversation_id)}&notificationAction=unread`);
+      })());
+      return;
+    }
+    const url = (event.notification.data && event.notification.data.url) || "/";
+    let target;
+    try {
+      target = new URL(url, self.location.origin);
+      if (target.origin !== self.location.origin) return;
+      if (data.kind === "chat" && event.action === "reply") target.searchParams.set("notificationAction", "reply");
+    } catch { return; }
+    event.waitUntil(
+      clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+        for (const w of wins) {
+          if (w.url === target.href && "focus" in w) return w.focus();
+        }
+        if (clients.openWindow) return clients.openWindow(target.href);
+      })
+    );
+  });
+}

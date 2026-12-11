@@ -741,6 +741,8 @@ async def mark_message_played(cid: str, mid: str, request: Request, user=Depends
     msg = await get_message(db, conv, mid)
     if msg.get("deleted"):
         raise HTTPException(400, "Message supprimé.")
+    if msg.get("sender_id") == user["id"]:
+        return {"ok": True, "recorded": False}
     await db.spv_messages.update_one(
         {"id": mid, "conversation_id": cid},
         {"$addToSet": {"played_by": user["id"]}},

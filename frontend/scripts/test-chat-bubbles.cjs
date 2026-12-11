@@ -63,6 +63,17 @@ test("voice player keeps real playback and seeking with responsive controls", ()
   assert.doesNotMatch(source, /minWidth: 200/);
 });
 
+test("voice playback is recorded for recipients, never for the sender", () => {
+  const source = read("components/VoiceMessage.tsx");
+  const thread = read("messenger/ConversationThread.tsx");
+  const conversations = read("messenger/useConversations.ts");
+  assert.match(source, /tint !== "own" && onPlayedRef\.current/);
+  assert.match(thread, /if \(own\) return;/);
+  assert.match(thread, /const voicePlayed = own\s*\?\s*peers\.some\(peerId => message\.played_by\?\.includes\(peerId\)\)\s*:\s*playedVoices\.has\(file\.id\) \|\| Boolean\(message\.played_by\?\.includes\(userId\)\)/);
+  assert.match(thread, /onPlayed=\{own \? undefined : \(\) => markVoicePlayed/);
+  assert.match(conversations, /"message_played"/);
+});
+
 test("voice message layout mirrors the WhatsApp sender and receiver structure", () => {
   const voice = read("components/VoiceMessage.tsx");
   const thread = read("messenger/ConversationThread.tsx");

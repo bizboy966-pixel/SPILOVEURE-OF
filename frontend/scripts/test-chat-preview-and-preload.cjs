@@ -269,17 +269,19 @@ test("Chat list supports long-press multi-selection and top-bar deletion with co
   assert.match(offline, /export async function removeCachedConversationMessages/);
 });
 
-test("Unread conversations stay on top and read conversations drop below immediately", () => {
+test("Pinned conversations stay above unread conversations; remaining unread ordering is preserved", () => {
   const order = loadTs("src/messenger/conversationOrder.ts");
   const list = [
     baseConversation(undefined, { id: "read-newest", unread: 0, updated_at: "2026-12-09T12:00:00Z" }),
     baseConversation(undefined, { id: "unread-older", unread: 1, updated_at: "2026-12-09T10:00:00Z" }),
     baseConversation(undefined, { id: "unread-newer", unread: 3, updated_at: "2026-12-09T11:00:00Z" }),
     baseConversation(undefined, { id: "read-older", unread: 0, updated_at: "2026-12-09T09:00:00Z" }),
+    baseConversation(undefined, { id: "pinned-read", pinned: true, unread: 0, updated_at: "2026-12-08T09:00:00Z" }),
   ];
 
   const sortedBefore = order.sortConversations(list);
   assert.deepEqual(Array.from(sortedBefore, item => item.id), [
+    "pinned-read",
     "unread-newer",
     "unread-older",
     "read-newest",
@@ -290,11 +292,19 @@ test("Unread conversations stay on top and read conversations drop below immedia
   const afterOpeningFirst = Array.from(sortedBefore, item => item.id === "unread-newer" ? { ...item, unread: 0 } : item);
   const sortedAfter = order.sortConversations(afterOpeningFirst);
   assert.deepEqual(Array.from(sortedAfter, item => item.id), [
+    "pinned-read",
     "unread-older",
     "read-newest",
     "unread-newer",
     "read-older",
   ]);
+});
+
+test("Pin changes render optimistically and roll back if the server rejects them", () => {
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+  assert.match(screen, /const runPreference = async \(item: Conversation, key: "muted" \| "archived" \| "pinned"\)[\s\S]{0,900}setItems\(current => applyOptimisticValue\(current, nextValue\)\)/);
+  assert.match(screen, /await messengerApi\.patchConversation\(item\.id, \{ \[key\]: nextValue \}\)/);
+  assert.match(screen, /catch \(e: any\) \{[\s\S]{0,180}applyOptimisticValue\(\[\.\.\.current\.filter\(row => row\.id !== item\.id\), existing\], previousValue\)/);
 });
 
 test("Pending messages show a spinning clock icon without En attente de connexion text or checkmarks", () => {
@@ -321,13 +331,15 @@ test("Voice messages show the sender photo and compact playback controls", () =>
   assert.match(thread, /avatarUrl=\{avatarUrl\}/);
 });
 
-test("Conversation header pills share equal height and format last_seen in French", () => {
+test("Conversation header uses separate matching pills and composer matches the mic height", () => {
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
-  assert.match(thread, /threadHead:\s*\{[^}]*height:\s*58[^}]*borderRadius:\s*18/);
-  assert.match(thread, /composer:\s*\{[^}]*minHeight:\s*58[^}]*marginHorizontal:\s*10/);
-  assert.match(thread, /backButton:\s*\{[^}]*height:\s*42/);
-  assert.match(thread, /identityPill:\s*\{[^}]*height:\s*42/);
-  assert.match(thread, /headerActionPill:\s*\{[^}]*height:\s*42/);
+  assert.match(thread, /threadHead:\s*\{[^}]*height:\s*60[^}]*backgroundColor:\s*"transparent"[^}]*gap:\s*8/);
+  assert.match(thread, /backButton:\s*\{[^}]*width:\s*50,\s*height:\s*50/);
+  assert.match(thread, /identityPill:\s*\{[^}]*height:\s*50/);
+  assert.match(thread, /headerActionPill:\s*\{[^}]*width:\s*92,\s*height:\s*50/);
+  assert.match(thread, /composer:\s*\{[^}]*minHeight:\s*48[^}]*alignItems:\s*"center"/);
+  assert.match(thread, /composerInputBar:\s*\{[^}]*minHeight:\s*48[^}]*paddingVertical:\s*2/);
+  assert.match(thread, /recordButton:\s*\{ width: 48, height: 48/);
   const presence = loadTs("src/messenger/presenceFormat.ts");
   const now = new Date(2026, 11, 9, 10, 0, 0);
   const todayAt730 = new Date(2026, 11, 9, 7, 30, 0).toISOString();
