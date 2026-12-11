@@ -635,8 +635,29 @@ export default function MessengerScreen() {
     setPublicChannelsOpen(false); setSelected(conversation); setTab("Échanges"); chooseFilter("Canaux"); refresh();
   };
   const runPreference = async (item: Conversation, key: "muted" | "archived" | "pinned") => {
-    try { await messengerApi.patchConversation(item.id, { [key]: !item[key] }); await refresh(); }
-    catch (e: any) { setActionError(e?.detail || "Mise à jour impossible."); }
+    const previousValue = item[key];
+    const nextValue = !previousValue;
+    const applyOptimisticValue = (rows: Conversation[], value: boolean) => {
+      const updated = rows.map(row => row.id === item.id ? { ...row, [key]: value } : row);
+      const visibleInCurrentList = key !== "archived" || value === archived;
+      return sortConversations(visibleInCurrentList ? updated : updated.filter(row => row.id !== item.id));
+    };
+    setItems(current => applyOptimisticValue(current, nextValue));
+    try {
+      const saved = await messengerApi.patchConversation(item.id, { [key]: nextValue });
+      setItems(current => {
+        const updated = current.map(row => row.id === item.id ? { ...row, [key]: saved[key] } : row);
+        const visibleInCurrentList = key !== "archived" || saved.archived === archived;
+        return sortConversations(visibleInCurrentList ? updated : updated.filter(row => row.id !== item.id));
+      });
+      await refresh();
+    } catch (e: any) {
+      setItems(current => {
+        const existing = current.find(row => row.id === item.id) || item;
+        return applyOptimisticValue([...current.filter(row => row.id !== item.id), existing], previousValue);
+      });
+      setActionError(e?.detail || "Mise à jour impossible.");
+    }
   };
   const unreadConversationCount = (name: Filter) => items.filter(item =>
     item.unread > 0 && (

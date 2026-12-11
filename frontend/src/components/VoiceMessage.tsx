@@ -121,8 +121,10 @@ export default function VoiceMessage({ src, tint = "other", testID, durationSeco
     const onPlay = () => {
       setPlaying(true);
       setErr(null);
-      setListened(true);
-      onPlayedRef.current?.();
+      if (tint !== "own" && onPlayedRef.current) {
+        setListened(true);
+        onPlayedRef.current();
+      }
     };
     const onPause = () => setPlaying(false);
     const onError = () => {
@@ -156,7 +158,7 @@ export default function VoiceMessage({ src, tint = "other", testID, durationSeco
       audioRef.current = null;
       if (decodeContext && decodeContext.state !== "closed") void decodeContext.close().catch(() => {});
     };
-  }, [src, durationSeconds, viewOnce]);
+  }, [src, durationSeconds, viewOnce, tint]);
 
   const toggle = () => {
     if (consumed) return;

@@ -33,6 +33,18 @@ Le bouton flottant Support doit être visible uniquement sur la page d’accueil
 
 **How to apply:** Cette règle concerne le bouton flottant ; ne pas supprimer les autres accès au support sans demande.
 
+Une onde vocale devient bleue uniquement après l’écoute par un destinataire ; la lecture par l’expéditeur ne la marque pas comme écoutée.
+
+**Why:** L’utilisateur a précisé que seul le destinataire qui écoute doit déclencher le changement d’état, visible aussi chez l’expéditeur.
+
+**How to apply:** Enregistrer les écoutes des destinataires côté serveur et propager leur état aux membres de la discussion. Ne jamais créer de reçu d’écoute lors de la lecture de son propre vocal.
+
+Les discussions épinglées restent toujours avant les discussions non épinglées, même si ces dernières contiennent des messages non lus. Épingler et désépingler doit se refléter immédiatement.
+
+**Why:** L’utilisateur a demandé que les épingles restent en haut et que leur modification soit fluide, sans actualisation manuelle.
+
+**How to apply:** Prioriser l’épingle avant le compteur de non-lus et afficher le changement localement avant la réponse du serveur, avec retour arrière en cas d’échec.
+
 Les stickers doivent rester distincts des photos et vidéos dans le Chat : toucher un sticker ouvre une feuille blanche depuis le bas avec poignée, fermeture, aperçu centré et actions Favoris, Pack de stickers et Modifier ; l’appui long ouvre près du sticker les réactions et uniquement Supprimer.
 
 **Why:** L’utilisateur a corrigé plusieurs fois la confusion entre un sticker et une pièce jointe photo, puis a précisé que la feuille de sticker doit avoir un fond blanc plutôt que noir.

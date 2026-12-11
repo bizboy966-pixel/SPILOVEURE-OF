@@ -407,3 +407,38 @@ test("reply opens the right discussion with composer intent, not another origin"
   });
   assert.equal(sw.opened.length, 1);
 });
+
+test("native web notifications use ServiceWorkerRegistration.showNotification without requiring Firebase", () => {
+  const nativeSource = fs.readFileSync(path.join(root, "src/messenger/nativeNotifications.ts"), "utf8");
+  const bootstrap = fs.readFileSync(path.join(root, "src/components/ChatPushBootstrap.tsx"), "utf8");
+  const swCore = fs.readFileSync(path.join(root, "public/offline-sw-core.js"), "utf8");
+  const panel = fs.readFileSync(path.join(root, "src/messenger/NotificationSettingsPanel.tsx"), "utf8");
+
+  assert.match(nativeSource, /navigator\.serviceWorker\.register\("\/sw\.js"/);
+  assert.match(nativeSource, /registration\.showNotification\(title, swOptions\)/);
+  assert.match(nativeSource, /renotify: true/);
+  assert.match(bootstrap, /showNativeChatNotification\(/);
+  assert.match(bootstrap, /spv-native-notification-open/);
+  assert.match(swCore, /addEventListener\("notificationclick"/);
+  assert.match(panel, /testID="messenger-notification-test-native"/);
+  assert.match(panel, /testID="messenger-notification-pick-ringtone-private"/);
+  assert.match(panel, /testID="messenger-notification-open-android-settings"/);
+});
+
+test("Android Capacitor app wires native POST_NOTIFICATIONS, ringtone picker, and heads-up channels", () => {
+  const capRoot = path.join(root, "../tools/capacitor-android");
+  const manifest = fs.readFileSync(path.join(capRoot, "android/app/src/main/AndroidManifest.xml"), "utf8");
+  const mainActivity = fs.readFileSync(path.join(capRoot, "android/app/src/main/java/com/spilivere/app/MainActivity.java"), "utf8");
+  const plugin = fs.readFileSync(path.join(capRoot, "android/app/src/main/java/com/spilivere/app/ChatNotificationsPlugin.java"), "utf8");
+  const runtime = fs.readFileSync(path.join(capRoot, "runtime.js"), "utf8");
+
+  assert.match(manifest, /android\.permission\.POST_NOTIFICATIONS/);
+  assert.match(manifest, /android\.permission\.VIBRATE/);
+  assert.match(mainActivity, /registerPlugin\(ChatNotificationsPlugin\.class\)/);
+  assert.match(plugin, /ACTION_RINGTONE_PICKER/);
+  assert.match(plugin, /ACTION_CHANNEL_NOTIFICATION_SETTINGS/);
+  assert.match(plugin, /NotificationManager\.IMPORTANCE_HIGH/);
+  assert.match(plugin, /NotificationCompat\.Builder/);
+  assert.match(runtime, /__SPV_CHAT_NOTIFICATIONS__/);
+  assert.match(runtime, /spv-native-notification-open/);
+});

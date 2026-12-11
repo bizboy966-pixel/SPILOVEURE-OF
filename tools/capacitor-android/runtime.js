@@ -6,6 +6,13 @@ if (Capacitor.isNativePlatform()) {
   installApiTransport(window, CapacitorHttp);
   window.__SPV_APK_INSTALLER__ = registerPlugin("ApkInstaller");
   window.__SPV_SCREEN_PROTECTION__ = registerPlugin("ScreenProtection");
+  const chatNotifications = registerPlugin("ChatNotifications");
+  window.__SPV_CHAT_NOTIFICATIONS__ = chatNotifications;
+  if (typeof chatNotifications?.addListener === "function") {
+    chatNotifications.addListener("notificationOpen", detail => {
+      window.dispatchEvent(new CustomEvent("spv-native-notification-open", { detail }));
+    }).catch(error => console.error("Écoute des notifications natives indisponible", error));
+  }
   App.addListener("appStateChange", state => {
     window.dispatchEvent(new CustomEvent("spv-capacitor-app-state", { detail: state }));
   }).catch(error => console.error("Suivi de l’état de l’application indisponible", error));

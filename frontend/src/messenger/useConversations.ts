@@ -233,8 +233,8 @@ export function useConversations(currentUserId?: string) {
               }
               return;
             }
-            if (["message", "updated", "delivered"].includes(data.type)) setVersion(v => v + 1);
-            if (["message", "updated", "read", "delivered", "presence", "profile"].includes(data.type)) refresh();
+            if (["message", "updated", "delivered", "message_played"].includes(data.type)) setVersion(v => v + 1);
+            if (["message", "updated", "read", "delivered", "message_played", "presence", "profile"].includes(data.type)) refresh();
             if (data.type === "feed" || data.type === "status" || data.type === "profile") {
               setFeedVersion(v => v + 1);
             }

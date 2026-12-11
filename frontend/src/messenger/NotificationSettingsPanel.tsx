@@ -3,7 +3,19 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "rea
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/src/api";
 import { setupWebPush, currentPermission, isWebPushConfigured } from "@/src/lib/firebase";
-import { chatNotificationAvailability, requestChatNotificationPermission } from "./browserNotificationPermission";
+import { chatNotificationAvailability } from "./browserNotificationPermission";
+import {
+  ensureNotificationServiceWorker,
+  getNativeNotificationChannelSettings,
+  getNativeNotificationPermission,
+  isNativeAndroidNotificationsAvailable,
+  openNativeNotificationSettings,
+  pickNativeNotificationRingtone,
+  requestNativeNotificationPermission,
+  showNativeChatNotification,
+  type NativeChannelKind,
+  type NativeChannelSettings,
+} from "./nativeNotifications";
 import {
   BUILT_IN_NOTIFICATION_SOUNDS,
   getCustomNotificationSound,
@@ -62,11 +74,25 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
   const [customAvailable, setCustomAvailable] = useState(false);
   const [customName, setCustomName] = useState("");
   const [pushBusy, setPushBusy] = useState(false);
+  const [nativeTestBusy, setNativeTestBusy] = useState(false);
+  const [nativeRingtoneBusy, setNativeRingtoneBusy] = useState<NativeChannelKind | null>(null);
+  const [nativeChannels, setNativeChannels] = useState<NativeChannelSettings | null>(null);
   const [importing, setImporting] = useState(false);
   const [testing, setTesting] = useState(false);
   const [playingSound, setPlayingSound] = useState<Settings["sound"] | null>(null);
   const [activeSoundField, setActiveSoundField] = useState<SoundField>(conversationId ? "sound" : "sound_private");
-  const notificationAvailability = chatNotificationAvailability();
+  const isNativeAndroid = isNativeAndroidNotificationsAvailable();
+  const notificationAvailability = isNativeAndroid
+    ? {
+      canRequest: true,
+      action: permission === "granted" ? "Vérifier l’autorisation Android" : "Autoriser les notifications du téléphone",
+      message: permission === "granted"
+        ? "Les notifications natives Android sont autorisées sur ce téléphone."
+        : permission === "denied"
+          ? "Les notifications sont bloquées dans Android. Ouvrez les paramètres système ci-dessous pour les activer."
+          : "Autorisez les notifications natives Android pour recevoir les alertes du Chat en haut de l’écran avec la sonnerie du téléphone.",
+    }
+    : chatNotificationAvailability();
 
   const controlsDisabled = isConversation && settings.inherit === true;
   const effectiveSettings = useMemo(() => settings, [settings]);
@@ -86,7 +112,12 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
   };
 
   const loadCapabilities = async () => {
-    setPermission(currentPermission());
+    const resolvedPermission = await getNativeNotificationPermission();
+    setPermission(resolvedPermission);
+    if (isNativeAndroid) {
+      const channels = await getNativeNotificationChannelSettings();
+      setNativeChannels(channels);
+    }
     try {
       const capabilities = await api.get<{ push_configured?: boolean }>("/messenger/capabilities");
       setPushConfigured(!!capabilities.push_configured);
@@ -114,14 +145,17 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
   }, [endpoint, userId, scope]);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const updatePermission = () => setPermission(currentPermission());
+    const updatePermission = () => {
+      void getNativeNotificationPermission().then(setPermission);
+      if (isNativeAndroid) void getNativeNotificationChannelSettings().then(setNativeChannels);
+    };
     window.addEventListener("focus", updatePermission);
     document.addEventListener("visibilitychange", updatePermission);
     return () => {
       window.removeEventListener("focus", updatePermission);
       document.removeEventListener("visibilitychange", updatePermission);
     };
-  }, []);
+  }, [isNativeAndroid]);
 
   const change = (patch: Partial<Settings>) => {
     setSettings(current => ({ ...current, ...patch }));
@@ -255,9 +289,21 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
     setError("");
     setNotice("");
     try {
+      if (isNativeAndroid) {
+        const allowed = await requestNativeNotificationPermission();
+        setPermission(allowed);
+        const channels = await getNativeNotificationChannelSettings();
+        setNativeChannels(channels);
+        if (allowed === "granted") {
+          setNotice("Notifications natives Android activées. Vous pouvez maintenant choisir la sonnerie réelle du téléphone ou tester l’alerte.");
+        } else {
+          setNotice("Autorisation non accordée. Ouvrez les paramètres système Android ci-dessous pour autoriser les notifications SPILOVEURE.");
+        }
+        return;
+      }
       const availability = chatNotificationAvailability();
       if (!availability.canRequest) { setNotice(availability.message); return; }
-      const allowed = await requestChatNotificationPermission();
+      const allowed = await requestNativeNotificationPermission();
       setPermission(allowed);
       if (allowed !== "granted") {
         setNotice(allowed === "denied"
@@ -265,21 +311,95 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
           : "La demande a été fermée sans autorisation. Cliquez à nouveau sur « Activer », puis choisissez « Autoriser » dans le navigateur. Les bannières dans le Chat restent actives.");
         return;
       }
-      if (!pushConfigured || !isWebPushConfigured()) {
-        setNotice("Notifications du navigateur autorisées pour le site ouvert. Les alertes site fermé nécessitent encore la configuration du service push par l’administrateur.");
-        return;
+      await ensureNotificationServiceWorker();
+      if (pushConfigured && isWebPushConfigured()) {
+        const token = await setupWebPush(() => {}, {
+          registerToken: payload => api.post("/identity/chat/push-token", payload, { auth: false, credentials: "include" }),
+        });
+        setPermission(currentPermission());
+        if (currentPermission() === "granted" && token) {
+          setNotice("Notifications natives activées et appareil enregistré.");
+          return;
+        }
       }
-      const token = await setupWebPush(() => {}, {
-        registerToken: payload => api.post("/identity/chat/push-token", payload, { auth: false, credentials: "include" }),
-      });
-      setPermission(currentPermission());
-      if (currentPermission() === "granted" && token) setNotice("Notifications du navigateur autorisées et appareil enregistré.");
-      else if (currentPermission() === "granted") setError("Autorisation accordée, mais l’enregistrement push a échoué. Réessayez l’activation.");
-      else setNotice(chatNotificationAvailability().message);
+      setNotice("Notifications natives du système activées sur ce navigateur. Touchez « Tester la notification native » pour vérifier l’affichage en haut de l’écran.");
     } catch (e: any) {
       setError(errorText(e, "Activation des notifications impossible."));
     } finally {
       setPushBusy(false);
+    }
+  };
+
+  const pickSystemRingtone = async (channel: NativeChannelKind) => {
+    setNativeRingtoneBusy(channel);
+    setError("");
+    setNotice("");
+    try {
+      const choice = await pickNativeNotificationRingtone(channel);
+      const channels = await getNativeNotificationChannelSettings();
+      setNativeChannels(channels);
+      setNotice(choice.silent
+        ? `Canal ${channel === "private" ? "Messages privés" : "Groupes & canaux"} réglé sur silencieux.`
+        : `Sonnerie du téléphone enregistrée : ${choice.title}.`);
+    } catch (e: any) {
+      setError(errorText(e, "Impossible d’ouvrir le sélecteur de sonnerie du téléphone."));
+    } finally {
+      setNativeRingtoneBusy(null);
+    }
+  };
+
+  const openSystemNotificationSettings = async (channel?: NativeChannelKind) => {
+    setError("");
+    setNotice("");
+    try {
+      const opened = await openNativeNotificationSettings(channel);
+      if (!opened) setError("Les paramètres système de notification ne sont disponibles que dans l’application Android.");
+    } catch (e: any) {
+      setError(errorText(e, "Impossible d’ouvrir les paramètres système du téléphone."));
+    }
+  };
+
+  const testNativeNotification = async () => {
+    setNativeTestBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      let current = await getNativeNotificationPermission();
+      if (current !== "granted") {
+        current = await requestNativeNotificationPermission();
+        setPermission(current);
+      }
+      if (current !== "granted") {
+        setError("Autorisez d’abord les notifications natives pour afficher l’alerte système.");
+        return;
+      }
+      const channel: NativeChannelKind = activeSoundField === "sound_group" ? "group" : "private";
+      const result = await showNativeChatNotification({
+        conversationId: conversationId || "",
+        title: "SPILOVEURE Chat",
+        body: "Notification native active — vos messages apparaîtront ici en haut de l’écran.",
+        soundEnabled: settings.sound_enabled,
+        channel,
+        test: true,
+      });
+      if (result.delivered) {
+        if (!isNativeAndroid && settings.sound_enabled) {
+          unlockNotificationAudio();
+          void playNotificationSound(userId, scope, {
+            ...effectiveSettings,
+            sound: selectedSound(activeSoundField),
+            enabled: true,
+            sound_enabled: true,
+          }).catch(() => undefined);
+        }
+        setNotice("Notification native envoyée en haut de l’écran.");
+      } else {
+        setError("Le système n’a pas pu afficher la notification native. Vérifiez que « Ne pas déranger » ou le blocage système est désactivé.");
+      }
+    } catch (e: any) {
+      setError(errorText(e, "Impossible d’afficher la notification native."));
+    } finally {
+      setNativeTestBusy(false);
     }
   };
 
@@ -365,15 +485,35 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
         </View>}
         <TouchableOpacity onPress={() => previewSound(activeSoundField)} disabled={controlsDisabled || testing || importing} style={[styles.secondaryButton, styles.testButton, controlsDisabled && styles.disabled]} testID="messenger-notification-test-sound">{testing ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="play-outline" size={17} color={blue} />}<Text style={styles.secondaryText}>{testing ? t("chat.notifications.testing") : t("chat.notifications.test")}</Text></TouchableOpacity>
 
-        <View style={styles.pushBox}>
-          <Text style={styles.rowTitle}>Notifications du navigateur</Text>
-          <Text style={styles.help}>Autorisation : {permission === "granted" ? "accordée" : permission === "denied" ? "refusée dans le navigateur" : permission === "default" ? "non demandée" : "non prise en charge"}.</Text>
+        <View style={styles.pushBox} testID="messenger-native-notification-box">
+          <Text style={styles.rowTitle}>{isNativeAndroid ? "Notifications natives du téléphone (Android)" : "Notifications natives du système (Web)"}</Text>
+          <Text style={styles.help}>Autorisation : {permission === "granted" ? "accordée" : permission === "denied" ? (isNativeAndroid ? "refusée dans Android" : "refusée dans le navigateur") : permission === "default" ? "non demandée" : "non prise en charge"}.</Text>
           <Text style={styles.help} testID="messenger-notification-availability">{notificationAvailability.message}</Text>
-          <Text style={styles.help}>{pushConfigured === null ? "État du service push indisponible." : pushConfigured && isWebPushConfigured() ? "Le service push est configuré. La réception dépend aussi des autorisations du navigateur." : "Les bannières fonctionnent site ouvert. La configuration des notifications site fermé reste à compléter."}</Text>
-          {<TouchableOpacity onPress={enableBrowserNotifications} disabled={pushBusy || !notificationAvailability.canRequest} style={[styles.secondaryButton, !notificationAvailability.canRequest && styles.disabled]} testID="messenger-notification-enable-browser">
+          {isNativeAndroid && nativeChannels && <View style={styles.nativeChannelsBox}>
+            <Text style={styles.help}>Sonnerie téléphone (privés) : {nativeChannels.privateSoundTitle || "Sonnerie par défaut"}</Text>
+            <Text style={styles.help}>Sonnerie téléphone (groupes) : {nativeChannels.groupSoundTitle || "Sonnerie par défaut"}</Text>
+            <TouchableOpacity onPress={() => void pickSystemRingtone("private")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-private">
+              {nativeRingtoneBusy === "private" ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="musical-notes-outline" size={17} color={blue} />}
+              <Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (privés)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => void pickSystemRingtone("group")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-group">
+              {nativeRingtoneBusy === "group" ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="musical-notes-outline" size={17} color={blue} />}
+              <Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (groupes)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => void openSystemNotificationSettings(activeSoundField === "sound_group" ? "group" : "private")} style={styles.secondaryButton} testID="messenger-notification-open-android-settings">
+              <Ionicons name="settings-outline" size={17} color={blue} />
+              <Text style={styles.secondaryText}>Paramètres système Android</Text>
+            </TouchableOpacity>
+          </View>}
+          {!isNativeAndroid && <Text style={styles.help}>Les notifications natives apparaissent en haut de l’écran quand le Chat est ouvert en arrière-plan ou dans un autre onglet.</Text>}
+          <TouchableOpacity onPress={enableBrowserNotifications} disabled={pushBusy || !notificationAvailability.canRequest} style={[styles.secondaryButton, !notificationAvailability.canRequest && styles.disabled]} testID="messenger-notification-enable-browser">
             {pushBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-outline" size={17} color={blue} />}
             <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{pushBusy ? "Activation…" : notificationAvailability.action}</Text>
-          </TouchableOpacity>}
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => void testNativeNotification()} disabled={nativeTestBusy || permission === "unsupported"} style={[styles.secondaryButton, permission === "unsupported" && styles.disabled]} testID="messenger-notification-test-native">
+            {nativeTestBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-circle-outline" size={17} color={blue} />}
+            <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{nativeTestBusy ? "Envoi…" : "Tester la notification native"}</Text>
+          </TouchableOpacity>
         </View>
         <TouchableOpacity onPress={() => {
           if (typeof window !== "undefined") window.open(`${window.location.origin}/messenger`, "_blank", "noopener,noreferrer");
@@ -407,7 +547,7 @@ const styles = StyleSheet.create({
   customBox: { backgroundColor: "#f5f8fc", borderWidth: 1, borderColor: "#e4eaf1", borderRadius: 12, padding: 11, marginTop: 9 },
   secondaryButton: { minHeight: 38, alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12, borderRadius: 11, backgroundColor: "#edf4ff", marginTop: 8 },
   secondaryText: { color: blue, fontSize: 11, fontWeight: "800" }, removeButton: { alignSelf: "flex-start", paddingVertical: 7 }, removeText: { color: "#bf3e45", fontSize: 11, fontWeight: "700" },
-  disclaimer: { color: muted, fontSize: 10, lineHeight: 15, marginTop: 10 }, testButton: { marginTop: 11 }, pushBox: { backgroundColor: "#f7f9fc", borderRadius: 10, padding: 10, marginTop: 13 },
+  disclaimer: { color: muted, fontSize: 10, lineHeight: 15, marginTop: 10 }, testButton: { marginTop: 11 }, pushBox: { backgroundColor: "#f7f9fc", borderRadius: 10, padding: 10, marginTop: 13 }, nativeChannelsBox: { marginTop: 6, marginBottom: 4 },
   error: { color: "#bf3e45", fontSize: 11, lineHeight: 16, marginTop: 9 }, success: { color: "#16805f", fontSize: 11, lineHeight: 16, marginTop: 9 },
   saveButton: { minHeight: 44, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 7, backgroundColor: blue, borderRadius: 12, marginTop: 15 },
   saveText: { color: "#fff", fontWeight: "800", fontSize: 12 },
