@@ -43,6 +43,9 @@ function harness(platform) {
   const stubs = {
     react,
     "react-native": native,
+    "react-native-safe-area-context": {
+      useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    },
     "expo-router": { useRouter: () => router, useLocalSearchParams: () => ({}) },
     "@/src/chat/ChatContext": {
       useChat: () => ({ user: { id: "test-user" }, loading: false, refresh: async () => null }),

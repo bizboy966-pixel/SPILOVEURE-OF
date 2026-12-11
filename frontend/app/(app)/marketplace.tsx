@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
+  ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, RefreshControl, SafeAreaView, ScrollView, Share, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
@@ -22,6 +22,7 @@ import {
   marketplaceConversationRoute, marketplaceListingUrl, marketplaceReturnRoute,
   marketplaceShareMessage,
 } from "@/src/marketplace/marketplaceFlow";
+import { createMarketplaceLikeController } from "@/src/marketplace/marketplaceLikes";
 import { getPublicCatalog, prefetchMediaUrls, setPublicCatalog } from "@/src/media/publicCatalogCache";
 
 type Review = { id: string; user_id: string; username: string; rating: number; comment: string; at: string };
@@ -87,7 +88,9 @@ function MarketplaceScreenInner() {
   const [commentBusy, setCommentBusy] = useState(false);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<Record<string, boolean>>({});
+  const likeControllerRef = useRef<ReturnType<typeof createMarketplaceLikeController> | null>(null);
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const audioPlaybackGenerationRef = useRef(0);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const mediaScrollRefs = useRef<Record<string, ScrollView | null>>({});
   const mediaIdxRef = useRef<Record<string, number>>({});
@@ -101,9 +104,73 @@ function MarketplaceScreenInner() {
   const actionListingId = firstParam(params.listingId);
   const listingQuery = firstParam(params.listing_id);
 
+  if (!likeControllerRef.current) {
+    likeControllerRef.current = createMarketplaceLikeController({
+      request: listingId => api.post<{ liked_by_me: boolean; likes_count: number }>(
+        `/marketplace/${encodeURIComponent(listingId)}/like`, {},
+      ),
+      onChange: (listingId, state) => {
+        setItems(previous => previous.map(row => row.id === listingId
+          ? { ...row, ...state }
+          : row));
+      },
+      onError: (error: any) => {
+        setNotice({
+          text: error?.detail || error?.message || "Impossible de mettre à jour le J’aime. Vérifiez votre connexion puis réessayez.",
+          error: true,
+        });
+      },
+    });
+  }
+
+  const stopAllListingAudio = useCallback(() => {
+    audioPlaybackGenerationRef.current += 1;
+    Object.values(audioRefs.current).forEach(audio => {
+      if (!audio) return;
+      audio.pause();
+      audio.currentTime = 0;
+    });
+    setAudioPlaying(null);
+  }, []);
+
   useEffect(() => () => {
     if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
-  }, []);
+    stopAllListingAudio();
+  }, [stopAllListingAudio]);
+
+  useFocusEffect(useCallback(() => () => {
+    stopAllListingAudio();
+  }, [stopAllListingAudio]));
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      if (typeof document === "undefined" || typeof window === "undefined") return;
+      const stopWhenHidden = () => {
+        if (document.visibilityState === "hidden") stopAllListingAudio();
+      };
+      const stopWhenNativeAppBackgrounds = (event: Event) => {
+        const isActive = (event as CustomEvent<{ isActive?: boolean }>).detail?.isActive;
+        if (isActive === false) stopAllListingAudio();
+      };
+      document.addEventListener("visibilitychange", stopWhenHidden);
+      window.addEventListener("pagehide", stopAllListingAudio);
+      if (isApkWebView) {
+        window.addEventListener("spv-capacitor-app-state", stopWhenNativeAppBackgrounds);
+      }
+      return () => {
+        document.removeEventListener("visibilitychange", stopWhenHidden);
+        window.removeEventListener("pagehide", stopAllListingAudio);
+        if (isApkWebView) {
+          window.removeEventListener("spv-capacitor-app-state", stopWhenNativeAppBackgrounds);
+        }
+      };
+    }
+
+    const subscription = AppState.addEventListener("change", state => {
+      if (state !== "active") stopAllListingAudio();
+    });
+    return () => subscription.remove();
+  }, [isApkWebView, stopAllListingAudio]);
 
   useEffect(() => {
     if (!mainUser) setBottomNavHeight(0);
@@ -158,8 +225,9 @@ function MarketplaceScreenInner() {
     try {
       const result = await api.get<{ items: Listing[] }>("/marketplace");
       const rows = result.items || [];
-      setPublicCatalog(userId, "marketplace", rows);
-      setItems(rows);
+      const reconciledRows = likeControllerRef.current?.sync(rows) || rows;
+      setPublicCatalog(userId, "marketplace", reconciledRows);
+      setItems(reconciledRows);
       api.post("/marketplace/mark-seen").catch(() => {});
     } catch (error: any) {
       if (!getPublicCatalog(userId, "marketplace")?.length) {
@@ -356,21 +424,8 @@ function MarketplaceScreenInner() {
     window.open(`https://wa.me/${clean}`, "_blank");
   };
 
-  const toggleLike = async (listing: Listing) => {
-    if (socialBusy[`like:${listing.id}`]) return;
-    setSocialBusy(previous => ({ ...previous, [`like:${listing.id}`]: true }));
-    try {
-      const result = await api.post<{ liked_by_me: boolean; likes_count: number }>(
-        `/marketplace/${encodeURIComponent(listing.id)}/like`, {},
-      );
-      setItems(previous => previous.map(row => row.id === listing.id
-        ? { ...row, liked_by_me: result.liked_by_me, likes_count: result.likes_count }
-        : row));
-    } catch (error: any) {
-      setNotice({ text: error?.detail || "Impossible de mettre à jour le J’aime.", error: true });
-    } finally {
-      setSocialBusy(previous => ({ ...previous, [`like:${listing.id}`]: false }));
-    }
+  const toggleLike = (listing: Listing, onlyLike = false) => {
+    void likeControllerRef.current?.toggle(listing, onlyLike);
   };
 
   const handleMediaTap = (listing: Listing, mediaIndex: number) => {
@@ -389,9 +444,7 @@ function MarketplaceScreenInner() {
         setDoubleTapLikeId(current => current === listing.id ? null : current);
         doubleTapLikeTimerRef.current = null;
       }, 650);
-      if (!listing.liked_by_me && !socialBusy[`like:${listing.id}`]) {
-        void toggleLike(listing);
-      }
+      toggleLike(listing, true);
       return;
     }
     lastMediaTapRef.current = { listingId: listing.id, mediaIndex, at: now };
@@ -562,6 +615,7 @@ function MarketplaceScreenInner() {
     const element = audioRefs.current[listing.id];
     if (!element) return;
     if (audioPlaying === listing.id) {
+      audioPlaybackGenerationRef.current += 1;
       element.pause();
       setAudioPlaying(null);
     } else {
@@ -569,10 +623,13 @@ function MarketplaceScreenInner() {
         if (id !== listing.id && audio) audio.pause();
       });
       element.currentTime = 0;
+      const generation = ++audioPlaybackGenerationRef.current;
       element.play().then(() => {
+        if (generation !== audioPlaybackGenerationRef.current || element.paused) return;
         setAudioPlaying(listing.id);
         setAudioAutoplayBlocked(null);
       }).catch(() => {
+        if (generation !== audioPlaybackGenerationRef.current) return;
         setAudioPlaying(null);
         setAudioAutoplayBlocked(listing.id);
       });
@@ -616,6 +673,7 @@ function MarketplaceScreenInner() {
     if (Platform.OS !== "web") return;
     const activeId = activeListing?.id || null;
     const activeKind = activeMediaKind;
+    const generation = ++audioPlaybackGenerationRef.current;
 
     Object.entries(audioRefs.current).forEach(([id, audio]) => {
       if (audio && (id !== activeId || activeKind !== "image")) {
@@ -652,9 +710,11 @@ function MarketplaceScreenInner() {
       if (!audio) return;
       audio.currentTime = 0;
       audio.play().then(() => {
+        if (generation !== audioPlaybackGenerationRef.current || audio.paused) return;
         setAudioPlaying(activeId);
         setAudioAutoplayBlocked(null);
       }).catch(() => {
+        if (generation !== audioPlaybackGenerationRef.current) return;
         setAudioPlaying(null);
         setAudioAutoplayBlocked(activeId);
       });
@@ -914,7 +974,6 @@ function MarketplaceScreenInner() {
             label={`${item.likes_count || 0}`}
             testID={`mk-like-${item.id}`}
             onPress={() => void toggleLike(item)}
-            busy={socialBusy[`like:${item.id}`]}
             compact={compactActions}
           />
           <ActionButton
@@ -960,7 +1019,7 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: "#050914" }}>
+    <ScreenContainer style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1282,7 +1341,7 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        const clearance = height > 0 ? height + 30 : 0;
+        const clearance = height > 0 ? height : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>

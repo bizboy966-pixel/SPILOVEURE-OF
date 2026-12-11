@@ -25,9 +25,14 @@ function loadTs(relative) {
 }
 
 const flow = loadTs("src/marketplace/marketplaceFlow.ts");
+const marketplaceLikes = loadTs("src/marketplace/marketplaceLikes.ts");
 const links = loadTs("src/messenger/userLinks.ts");
 const marketplace = read("app/(app)/marketplace.tsx");
 const messenger = read("src/messenger/MessengerScreen.tsx");
+const bottomNav = read("src/components/BottomNav.tsx");
+const assertLikeState = (actual, expected) => {
+  assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+};
 
 test("Marketplace contact verification returns to the selected seller action", () => {
   const target = flow.marketplaceReturnRoute("save", "seller-23", "listing-45");
@@ -59,14 +64,18 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
   }
   assert.match(marketplace, /import \{ BottomNav \} from "@\/src\/components\/BottomNav"/);
   assert.match(marketplace, /\{mainUser \? <BottomNav onHeightChange=/);
+  assert.match(marketplace, /onPress=\{\(\) => void toggleLike\(item\)\}/);
+  assert.match(marketplace, /toggleLike\(listing, true\)/);
+  assert.doesNotMatch(marketplace, /busy=\{socialBusy\[`like:/);
 });
 
-test("Marketplace empty states are white while the media feed remains dark", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#050914" \}\}>/);
+test("Marketplace empty states and the area beneath the floating navigation stay light", () => {
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: theme\.colors\.background \}\}>/);
   assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#050914" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#050914" \}/);
+  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#fff" \}/);
   assert.match(marketplace, /emptyTitle: \{ color: theme\.colors\.textPrimary/);
   assert.match(marketplace, /emptyText: \{ color: theme\.colors\.textSecondary/);
 });
@@ -87,8 +96,9 @@ test("Marketplace media swipes horizontally and details stay folded until reques
 
 test("Marketplace feed reserves the measured navigation and snaps one full listing at a time", () => {
   assert.match(marketplace, /onHeightChange=\{height => \{/);
-  assert.match(marketplace, /const clearance = height > 0 \? height \+ 30 : 0/);
+  assert.match(marketplace, /const clearance = height > 0 \? height : 0/);
   assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
+  assert.match(bottomNav, /position: "absolute", left: 0, right: 0, bottom: 0,\s*paddingHorizontal: 14,\s*paddingTop: 10,\s*paddingBottom: 10/);
   assert.match(marketplace, /snapToInterval=\{pageHeight\}/);
   assert.match(marketplace, /itemVisiblePercentThreshold: 80/);
   assert.match(marketplace, /getItemLayout=\{\(_, index\) => \(\{ length: pageHeight, offset: pageHeight \* index, index \}\)\}/);
@@ -102,6 +112,19 @@ test("Marketplace plays only the active listing audio or video and exposes sound
   assert.match(marketplace, /testID=\{`mk-video-sound-\$\{item\.id\}`\}/);
   assert.match(marketplace, /audioAutoplayBlocked === item\.id \? "Activer musique"/);
   assert.match(marketplace, /preload=\{isActiveListing \? "auto" : "none"\}/);
+});
+
+test("Marketplace audio stops on listing changes, page exits, and app backgrounding", () => {
+  assert.match(marketplace, /useFocusEffect\(useCallback\(\(\) => \(\) => \{\s*stopAllListingAudio\(\);/);
+  assert.match(marketplace, /AppState\.addEventListener\("change", state => \{\s*if \(state !== "active"\) stopAllListingAudio\(\);/);
+  assert.match(marketplace, /document\.addEventListener\("visibilitychange", stopWhenHidden\)/);
+  assert.match(marketplace, /window\.addEventListener\("pagehide", stopAllListingAudio\)/);
+  assert.match(marketplace, /window\.addEventListener\("spv-capacitor-app-state", stopWhenNativeAppBackgrounds\)/);
+  assert.match(marketplace, /if \(isActive === false\) stopAllListingAudio\(\)/);
+  assert.match(marketplace, /audio\.pause\(\);\s*audio\.currentTime = 0;/);
+  assert.match(marketplace, /if \(audio && \(id !== activeId \|\| activeKind !== "image"\)\) \{/);
+  assert.match(marketplace, /if \(generation !== audioPlaybackGenerationRef\.current \|\| audio\.paused\) return;/);
+  assert.match(marketplace, /if \(video && \(id !== activeId \|\| activeKind !== "video"\)\) video\.pause\(\)/);
 });
 
 test("Marketplace users can reply to a comment thread", () => {
@@ -142,6 +165,7 @@ test("Marketplace profile and social actions stay in a right-side vertical rail"
 
 test("Marketplace product summary sits at the bottom without a separate background", () => {
   assert.match(marketplace, /listingDetails: \{ position: "absolute", left: 0, right: 72, bottom: 10,/);
+  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 10, width: 56/);
   assert.doesNotMatch(marketplace, /listingDetails: \{[^}]*backgroundColor/);
   assert.match(marketplace, /mediaStage: \{ flex: 1, minHeight: 220,/);
   assert.match(marketplace, /contentFit="cover"/);
@@ -155,4 +179,104 @@ test("Shared listing URL identifies the selected product", () => {
   const url = flow.marketplaceListingUrl("listing-45", "https://spiloveure.org");
   assert.equal(url, "https://spiloveure.org/marketplace?listing_id=listing-45");
   assert.match(flow.marketplaceShareMessage("Laptop", 320000, "FCFA", url), /listing_id=listing-45/);
+});
+
+test("A single like updates the heart and count before the API responds", async () => {
+  let resolveRequest;
+  const changes = [];
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-1", liked_by_me: false, likes_count: 4 };
+
+  const request = controller.toggle(listing);
+  assertLikeState(changes[0], { liked_by_me: true, likes_count: 5 });
+  assert.equal(requestCount, 1);
+
+  resolveRequest({ liked_by_me: true, likes_count: 5 });
+  assert.equal(await request, true);
+  assertLikeState(changes.at(-1), { liked_by_me: true, likes_count: 5 });
+});
+
+test("Double taps like a listing once and never start concurrent requests", async () => {
+  let resolveRequest;
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: () => {},
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-2", liked_by_me: false, likes_count: 1 };
+
+  const first = controller.toggle(listing, true);
+  const second = controller.toggle(listing, true);
+  assert.equal(await second, false);
+  assert.equal(requestCount, 1);
+  resolveRequest({ liked_by_me: true, likes_count: 2 });
+  assert.equal(await first, true);
+
+  assert.equal(await controller.toggle(listing, true), false);
+  assert.equal(requestCount, 1);
+});
+
+test("A slow like stays optimistic and ignores another heart tap", async () => {
+  let resolveRequest;
+  let requestCount = 0;
+  const changes = [];
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: () => {
+      requestCount += 1;
+      return new Promise(resolve => { resolveRequest = resolve; });
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => { throw error; },
+  });
+  const listing = { id: "listing-3", liked_by_me: false, likes_count: 0 };
+
+  const first = controller.toggle(listing);
+  assert.equal(await controller.toggle(listing), false);
+  assertLikeState(changes, [{ liked_by_me: true, likes_count: 1 }]);
+  assert.equal(requestCount, 1);
+  assertLikeState(controller.sync([{ ...listing }])[0], {
+    id: "listing-3", liked_by_me: true, likes_count: 1,
+  });
+
+  resolveRequest({ liked_by_me: true, likes_count: 1 });
+  assert.equal(await first, true);
+});
+
+test("A failed like restores confirmed values, reports an error, and can retry", async () => {
+  const changes = [];
+  const errors = [];
+  let requestCount = 0;
+  const controller = marketplaceLikes.createMarketplaceLikeController({
+    request: async () => {
+      requestCount += 1;
+      if (requestCount === 1) throw new Error("Connexion interrompue");
+      return { liked_by_me: true, likes_count: 8 };
+    },
+    onChange: (_id, state) => changes.push(state),
+    onError: error => errors.push(error),
+  });
+  const listing = { id: "listing-4", liked_by_me: false, likes_count: 7 };
+
+  assert.equal(await controller.toggle(listing), false);
+  assertLikeState(changes, [
+    { liked_by_me: true, likes_count: 8 },
+    { liked_by_me: false, likes_count: 7 },
+  ]);
+  assert.equal(errors[0].message, "Connexion interrompue");
+
+  assert.equal(await controller.toggle(listing), true);
+  assertLikeState(changes.at(-1), { liked_by_me: true, likes_count: 8 });
+  assert.equal(requestCount, 2);
 });
