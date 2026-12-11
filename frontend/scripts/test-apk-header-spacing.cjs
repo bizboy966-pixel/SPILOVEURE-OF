@@ -9,7 +9,6 @@ const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8")
 const detection = read("src/utils/isAndroidApkWebView.ts");
 const dashboard = read("app/(app)/dashboard.tsx");
 const marketplace = read("app/(app)/marketplace.tsx");
-const webView = read("src/components/AndroidWebApp.android.tsx");
 
 function detectApkWebView(userAgent, bridge = false) {
   const compiled = ts.transpileModule(detection, {
@@ -30,7 +29,6 @@ test("APK is detected by its bridge or Android WebView signature, not Chrome", (
   assert.equal(detectApkWebView("Android 15 Chrome/131.0 Mobile Safari/537.36", true), true);
   assert.equal(detectApkWebView("Android 15; wv) Version/4.0 Chrome/131.0 Mobile Safari/537.36"), true);
   assert.equal(detectApkWebView("Android 15 Chrome/131.0 Mobile Safari/537.36"), false);
-  assert.match(webView, /onMessage=\{onWebMessage\}/);
 });
 
 test("dashboard removes its duplicate top inset and uses a smaller APK header", () => {

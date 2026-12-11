@@ -28,6 +28,7 @@ const flow = loadTs("src/marketplace/marketplaceFlow.ts");
 const links = loadTs("src/messenger/userLinks.ts");
 const marketplace = read("app/(app)/marketplace.tsx");
 const messenger = read("src/messenger/MessengerScreen.tsx");
+const bottomNav = read("src/components/BottomNav.tsx");
 
 test("Marketplace contact verification returns to the selected seller action", () => {
   const target = flow.marketplaceReturnRoute("save", "seller-23", "listing-45");
@@ -61,12 +62,13 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
   assert.match(marketplace, /\{mainUser \? <BottomNav onHeightChange=/);
 });
 
-test("Marketplace empty states are white while the media feed remains dark", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#050914" \}\}>/);
+test("Marketplace empty states and the area beneath the floating navigation stay light", () => {
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: theme\.colors\.background \}\}>/);
   assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#050914" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#050914" \}/);
+  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#fff" \}/);
   assert.match(marketplace, /emptyTitle: \{ color: theme\.colors\.textPrimary/);
   assert.match(marketplace, /emptyText: \{ color: theme\.colors\.textSecondary/);
 });
@@ -87,8 +89,9 @@ test("Marketplace media swipes horizontally and details stay folded until reques
 
 test("Marketplace feed reserves the measured navigation and snaps one full listing at a time", () => {
   assert.match(marketplace, /onHeightChange=\{height => \{/);
-  assert.match(marketplace, /const clearance = height > 0 \? height \+ 30 : 0/);
+  assert.match(marketplace, /const clearance = height > 0 \? height : 0/);
   assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
+  assert.match(bottomNav, /position: "absolute", left: 0, right: 0, bottom: 0,\s*paddingHorizontal: 14,\s*paddingTop: 10,\s*paddingBottom: 10/);
   assert.match(marketplace, /snapToInterval=\{pageHeight\}/);
   assert.match(marketplace, /itemVisiblePercentThreshold: 80/);
   assert.match(marketplace, /getItemLayout=\{\(_, index\) => \(\{ length: pageHeight, offset: pageHeight \* index, index \}\)\}/);
@@ -102,6 +105,19 @@ test("Marketplace plays only the active listing audio or video and exposes sound
   assert.match(marketplace, /testID=\{`mk-video-sound-\$\{item\.id\}`\}/);
   assert.match(marketplace, /audioAutoplayBlocked === item\.id \? "Activer musique"/);
   assert.match(marketplace, /preload=\{isActiveListing \? "auto" : "none"\}/);
+});
+
+test("Marketplace audio stops on listing changes, page exits, and app backgrounding", () => {
+  assert.match(marketplace, /useFocusEffect\(useCallback\(\(\) => \(\) => \{\s*stopAllListingAudio\(\);/);
+  assert.match(marketplace, /AppState\.addEventListener\("change", state => \{\s*if \(state !== "active"\) stopAllListingAudio\(\);/);
+  assert.match(marketplace, /document\.addEventListener\("visibilitychange", stopWhenHidden\)/);
+  assert.match(marketplace, /window\.addEventListener\("pagehide", stopAllListingAudio\)/);
+  assert.match(marketplace, /window\.addEventListener\("spv-capacitor-app-state", stopWhenNativeAppBackgrounds\)/);
+  assert.match(marketplace, /if \(isActive === false\) stopAllListingAudio\(\)/);
+  assert.match(marketplace, /audio\.pause\(\);\s*audio\.currentTime = 0;/);
+  assert.match(marketplace, /if \(audio && \(id !== activeId \|\| activeKind !== "image"\)\) \{/);
+  assert.match(marketplace, /if \(generation !== audioPlaybackGenerationRef\.current \|\| audio\.paused\) return;/);
+  assert.match(marketplace, /if \(video && \(id !== activeId \|\| activeKind !== "video"\)\) video\.pause\(\)/);
 });
 
 test("Marketplace users can reply to a comment thread", () => {
@@ -142,6 +158,7 @@ test("Marketplace profile and social actions stay in a right-side vertical rail"
 
 test("Marketplace product summary sits at the bottom without a separate background", () => {
   assert.match(marketplace, /listingDetails: \{ position: "absolute", left: 0, right: 72, bottom: 10,/);
+  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 10, width: 56/);
   assert.doesNotMatch(marketplace, /listingDetails: \{[^}]*backgroundColor/);
   assert.match(marketplace, /mediaStage: \{ flex: 1, minHeight: 220,/);
   assert.match(marketplace, /contentFit="cover"/);

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
+  ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, RefreshControl, SafeAreaView, ScrollView, Share, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
@@ -88,6 +88,7 @@ function MarketplaceScreenInner() {
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<Record<string, boolean>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const audioPlaybackGenerationRef = useRef(0);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const mediaScrollRefs = useRef<Record<string, ScrollView | null>>({});
   const mediaIdxRef = useRef<Record<string, number>>({});
@@ -101,9 +102,54 @@ function MarketplaceScreenInner() {
   const actionListingId = firstParam(params.listingId);
   const listingQuery = firstParam(params.listing_id);
 
+  const stopAllListingAudio = useCallback(() => {
+    audioPlaybackGenerationRef.current += 1;
+    Object.values(audioRefs.current).forEach(audio => {
+      if (!audio) return;
+      audio.pause();
+      audio.currentTime = 0;
+    });
+    setAudioPlaying(null);
+  }, []);
+
   useEffect(() => () => {
     if (doubleTapLikeTimerRef.current) clearTimeout(doubleTapLikeTimerRef.current);
-  }, []);
+    stopAllListingAudio();
+  }, [stopAllListingAudio]);
+
+  useFocusEffect(useCallback(() => () => {
+    stopAllListingAudio();
+  }, [stopAllListingAudio]));
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      if (typeof document === "undefined" || typeof window === "undefined") return;
+      const stopWhenHidden = () => {
+        if (document.visibilityState === "hidden") stopAllListingAudio();
+      };
+      const stopWhenNativeAppBackgrounds = (event: Event) => {
+        const isActive = (event as CustomEvent<{ isActive?: boolean }>).detail?.isActive;
+        if (isActive === false) stopAllListingAudio();
+      };
+      document.addEventListener("visibilitychange", stopWhenHidden);
+      window.addEventListener("pagehide", stopAllListingAudio);
+      if (isApkWebView) {
+        window.addEventListener("spv-capacitor-app-state", stopWhenNativeAppBackgrounds);
+      }
+      return () => {
+        document.removeEventListener("visibilitychange", stopWhenHidden);
+        window.removeEventListener("pagehide", stopAllListingAudio);
+        if (isApkWebView) {
+          window.removeEventListener("spv-capacitor-app-state", stopWhenNativeAppBackgrounds);
+        }
+      };
+    }
+
+    const subscription = AppState.addEventListener("change", state => {
+      if (state !== "active") stopAllListingAudio();
+    });
+    return () => subscription.remove();
+  }, [isApkWebView, stopAllListingAudio]);
 
   useEffect(() => {
     if (!mainUser) setBottomNavHeight(0);
@@ -562,6 +608,7 @@ function MarketplaceScreenInner() {
     const element = audioRefs.current[listing.id];
     if (!element) return;
     if (audioPlaying === listing.id) {
+      audioPlaybackGenerationRef.current += 1;
       element.pause();
       setAudioPlaying(null);
     } else {
@@ -569,10 +616,13 @@ function MarketplaceScreenInner() {
         if (id !== listing.id && audio) audio.pause();
       });
       element.currentTime = 0;
+      const generation = ++audioPlaybackGenerationRef.current;
       element.play().then(() => {
+        if (generation !== audioPlaybackGenerationRef.current || element.paused) return;
         setAudioPlaying(listing.id);
         setAudioAutoplayBlocked(null);
       }).catch(() => {
+        if (generation !== audioPlaybackGenerationRef.current) return;
         setAudioPlaying(null);
         setAudioAutoplayBlocked(listing.id);
       });
@@ -616,6 +666,7 @@ function MarketplaceScreenInner() {
     if (Platform.OS !== "web") return;
     const activeId = activeListing?.id || null;
     const activeKind = activeMediaKind;
+    const generation = ++audioPlaybackGenerationRef.current;
 
     Object.entries(audioRefs.current).forEach(([id, audio]) => {
       if (audio && (id !== activeId || activeKind !== "image")) {
@@ -652,9 +703,11 @@ function MarketplaceScreenInner() {
       if (!audio) return;
       audio.currentTime = 0;
       audio.play().then(() => {
+        if (generation !== audioPlaybackGenerationRef.current || audio.paused) return;
         setAudioPlaying(activeId);
         setAudioAutoplayBlocked(null);
       }).catch(() => {
+        if (generation !== audioPlaybackGenerationRef.current) return;
         setAudioPlaying(null);
         setAudioAutoplayBlocked(activeId);
       });
@@ -960,7 +1013,7 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: "#050914" }}>
+    <ScreenContainer style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1282,7 +1335,7 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        const clearance = height > 0 ? height + 30 : 0;
+        const clearance = height > 0 ? height : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>
