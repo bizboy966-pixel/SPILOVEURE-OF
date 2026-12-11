@@ -30,6 +30,7 @@ import VideoStickerComposer from "./VideoStickerComposer";
 import SwipeToReply from "@/src/components/SwipeToReply";
 import VoiceMessage from "@/src/components/VoiceMessage";
 import VoiceRecorderControls from "@/src/components/VoiceRecorderControls";
+import { openVoiceCapture, stopVoiceStream, voiceHoldMovement, voiceRecordingBlob, voiceRecordingErrorMessage } from "./voiceRecording";
 import { chatProfileUrl } from "./userLinks";
 import ChatWallpaper from "./ChatWallpaper";
 import MessageContextMenu from "./MessageContextMenu";
@@ -370,6 +371,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [recordingWaveform, setRecordingWaveform] = useState<number[]>(() => Array.from({ length: 38 }, () => 5));
   const [voiceSending, setVoiceSending] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const voiceButtonTranslateY = useRef(new Animated.Value(0)).current;
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const [failedMessages, setFailedMessages] = useState<Record<string, string>>({});
   const [queuedIds, setQueuedIds] = useState<string[]>([]);
@@ -402,6 +404,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   }, [userId]);
   const recorder = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const voiceCaptureGeneration = useRef(0);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const recordingElapsed = useRef({ activeMs: 0, segmentStartedAt: 0 });
@@ -409,7 +412,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     active: false,
     started: false,
     locked: false,
-    startY: 0,
+    startY: null as number | null,
   });
   const localVoiceUrls = useRef(new Set<string>());
   const discardRecording = useRef(false);
@@ -726,11 +729,15 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     return () => clearInterval(timer);
   }, [recording, recordingPaused]);
   useEffect(() => () => {
+    voiceCaptureGeneration.current += 1;
     voiceHold.current.active = false;
     discardRecording.current = true;
     sendRecordingAfterStop.current = false;
-    if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
-    streamRef.current?.getTracks().forEach(track => track.stop());
+    if (recorder.current && recorder.current.state !== "inactive") {
+      try { recorder.current.stop(); } catch { /* Continue releasing the microphone and analyser. */ }
+    }
+    stopVoiceStream(streamRef.current);
+    streamRef.current = null;
     audioContextRef.current?.close().catch(() => {});
   }, []);
   useEffect(() => () => {
@@ -1340,7 +1347,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       setReply(null);
       changeDraft("");
       setSilent(false);
-      setVoiceSending(false);
 
       let uploaded: Attachment | null = null;
       const transmit = async () => {
@@ -1383,8 +1389,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         setQueuedIds(previous => previous.filter(id => id !== client_id));
         localVoiceUrls.current.delete(localUrl);
         URL.revokeObjectURL(localUrl);
+        setVoiceSending(false);
         onChanged();
       } catch (error) {
+        setVoiceSending(false);
         setFailedIds(previous => previous.includes(client_id) ? previous : [...previous, client_id]);
         const status = Number((error as any)?.status);
         const retryable = !status || status === 408 || status === 429 || status >= 500;
@@ -1411,12 +1419,18 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   };
   sendVoiceRef.current = sendVoiceBlob;
   const releaseVoiceResources = () => {
-    streamRef.current?.getTracks().forEach(track => track.stop());
+    stopVoiceStream(streamRef.current);
     streamRef.current = null;
     analyserRef.current = null;
     const context = audioContextRef.current;
     audioContextRef.current = null;
     if (context && context.state !== "closed") void context.close().catch(() => {});
+  };
+  const resetVoiceButtonPosition = () => {
+    voiceButtonTranslateY.stopAnimation();
+    Animated.spring(voiceButtonTranslateY, {
+      toValue: 0, damping: 16, stiffness: 220, mass: 0.7, useNativeDriver: false,
+    }).start();
   };
   const cancelVoiceRecording = () => {
     voiceHold.current.active = false;
@@ -1425,7 +1439,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     setRecordingLocked(false);
     discardRecording.current = true;
     sendRecordingAfterStop.current = false;
-    if (recorder.current?.state !== "inactive") recorder.current?.stop();
+    if (recorder.current?.state !== "inactive") {
+      try { recorder.current?.stop(); } catch { /* Track cleanup still runs if stop fails. */ }
+    }
     releaseVoiceResources();
     recordingElapsed.current = { activeMs: 0, segmentStartedAt: 0 };
     recordingViewOnceRef.current = false;
@@ -1456,7 +1472,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     voiceHold.current.active = false;
     sendRecordingAfterStop.current = true;
     setVoiceSending(true);
-    rec.stop();
+    try {
+      rec.stop();
+    } catch (error) {
+      sendRecordingAfterStop.current = false;
+      setVoiceSending(false);
+      if (typeof window !== "undefined") {
+        window.alert(`Impossible de finaliser le vocal : ${voiceRecordingErrorMessage(error)}`);
+      }
+      return;
+    }
     setRecording(false);
     setRecordingLocked(false);
     setRecordingPaused(false);
@@ -1466,19 +1491,36 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     recordingViewOnceRef.current = next;
     setRecordingViewOnce(next);
   };
+  const resetFailedVoiceStart = () => {
+    voiceHold.current.active = false;
+    voiceHold.current.started = false;
+    voiceHold.current.locked = false;
+    setRecordingLocked(false);
+    setRecording(false);
+    resetVoiceButtonPosition();
+  };
   const voice = async () => {
     if (!canSend) return;
     if (recording || voiceSending) return;
+    if (Platform.OS === "web" && typeof window !== "undefined" && (window as any).isSecureContext === false) {
+      resetFailedVoiceStart();
+      window.alert("Le microphone nécessite une connexion sécurisée HTTPS. Ouvrez le Chat depuis son adresse sécurisée puis réessayez.");
+      return;
+    }
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      resetFailedVoiceStart();
       if (typeof window !== "undefined") window.alert("L’enregistrement vocal n’est pas disponible sur ce navigateur.");
       return;
     }
+    const captureGeneration = voiceCaptureGeneration.current;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); streamRef.current = stream;
-      const supportedTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
-      const mimeType = supportedTypes.find(type => MediaRecorder.isTypeSupported(type));
-      const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined); const chunks: BlobPart[] = [];
-      rec.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      const capture = await openVoiceCapture(navigator.mediaDevices, MediaRecorder);
+      const { stream, recorder: rec, chunks, mimeType } = capture;
+      if (captureGeneration !== voiceCaptureGeneration.current) {
+        stopVoiceStream(stream);
+        return;
+      }
+      streamRef.current = stream;
       discardRecording.current = false;
       sendRecordingAfterStop.current = false;
       recordingViewOnceRef.current = false;
@@ -1500,7 +1542,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         analyserRef.current = null;
       }
       rec.onstop = () => {
-        const recordedType = rec.mimeType || chunks.find(chunk => chunk instanceof Blob)?.type || "audio/webm";
         const elapsed = recordingElapsed.current.activeMs
           + (recordingElapsed.current.segmentStartedAt
             ? Date.now() - recordingElapsed.current.segmentStartedAt
@@ -1512,7 +1553,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         setRecordingPaused(false);
         if (!discardRecording.current && sendRecordingAfterStop.current) {
           sendRecordingAfterStop.current = false;
-          const blob = new Blob(chunks, { type: recordedType });
+          const blob = voiceRecordingBlob(chunks, rec.mimeType || mimeType || "");
           if (blob.size) void sendVoiceRef.current(blob, durationSeconds, recordingViewOnceRef.current);
           else {
             setVoiceSending(false);
@@ -1520,6 +1561,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           }
         }
         releaseVoiceResources();
+        recorder.current = null;
         recordingViewOnceRef.current = false;
         setRecordingViewOnce(false);
       };
@@ -1529,12 +1571,17 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       setRecordingLocked(voiceHold.current.locked);
       setRecording(true);
       rec.start(100);
-    } catch {
-      voiceHold.current.active = false;
-      voiceHold.current.started = false;
-      voiceHold.current.locked = false;
-      setRecordingLocked(false);
-      if (typeof window !== "undefined") window.alert("Autorisez le microphone pour enregistrer.");
+    } catch (error) {
+      if (captureGeneration !== voiceCaptureGeneration.current) return;
+      discardRecording.current = true;
+      sendRecordingAfterStop.current = false;
+      resetFailedVoiceStart();
+      if (recorder.current && recorder.current.state !== "inactive") {
+        try { recorder.current.stop(); } catch { /* Release the microphone even if the recorder cannot stop. */ }
+      }
+      releaseVoiceResources();
+      recorder.current = null;
+      if (typeof window !== "undefined") window.alert(voiceRecordingErrorMessage(error));
     }
   };
   const startVoiceHold = (event: any) => {
@@ -1543,14 +1590,19 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     hold.active = true;
     hold.started = false;
     hold.locked = false;
-    hold.startY = Number(event?.nativeEvent?.pageY) || 0;
+    const startY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
+    hold.startY = Number.isFinite(startY) ? startY : null;
+    voiceButtonTranslateY.setValue(0);
   };
   const moveVoiceHold = (event: any) => {
     const hold = voiceHold.current;
     if (!hold.active || hold.started || hold.locked) return;
     const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent?.changedTouches?.[0];
-    const currentY = Number(touch?.pageY ?? event?.nativeEvent?.pageY);
-    if (!Number.isFinite(currentY) || hold.startY <= 0 || hold.startY - currentY < 72) return;
+    const currentY = Number(touch?.pageY ?? touch?.clientY ?? event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
+    if (hold.startY === null || !Number.isFinite(currentY)) return;
+    const movement = voiceHoldMovement(hold.startY, currentY);
+    voiceButtonTranslateY.setValue(movement.translateY);
+    if (!movement.reachedLock) return;
     hold.started = true;
     hold.locked = true;
     setRecordingLocked(true);
@@ -1560,6 +1612,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     const hold = voiceHold.current;
     if (!hold.active) return;
     hold.active = false;
+    if (!hold.started && !hold.locked) resetVoiceButtonPosition();
   };
   const forward = async (target: Conversation) => {
     if (!forwarding) return;
@@ -1948,15 +2001,17 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         </View>
         {canSend && (text.trim() || editing
             ? <TouchableOpacity style={styles.sendButton} onPress={() => editing ? action(editing, "edit", { text }).then(ok => { if (ok) { setEditing(null); changeDraft(""); } }) : send()} accessibilityLabel="Envoyer le message" testID="messenger-send"><Image source={logo} style={styles.sendLogo} resizeMode="contain" testID="messenger-send-brand" /></TouchableOpacity>
-            : <TouchableOpacity
-              onPressIn={startVoiceHold}
-              onPressOut={finishVoiceHold}
-              style={styles.recordButton}
-              accessibilityRole="button"
-              accessibilityLabel="Glisser vers le haut pour démarrer et verrouiller l’enregistrement vocal"
-              accessibilityHint="Appuyez sur le micro et faites glisser votre doigt vers le haut."
-              testID="messenger-record-voice"
-            ><Ionicons name="mic" size={22} color="#fff" /></TouchableOpacity>)}
+            : <Animated.View style={{ transform: [{ translateY: voiceButtonTranslateY }] }}>
+              <TouchableOpacity
+                onPressIn={startVoiceHold}
+                onPressOut={finishVoiceHold}
+                style={[styles.recordButton, Platform.OS === "web" && styles.recordButtonWeb]}
+                accessibilityRole="button"
+                accessibilityLabel="Glisser vers le haut pour démarrer et verrouiller l’enregistrement vocal"
+                accessibilityHint="Appuyez sur le micro et faites glisser votre doigt vers le haut."
+                testID="messenger-record-voice"
+              ><Ionicons name="mic" size={22} color="#fff" /></TouchableOpacity>
+            </Animated.View>)}
       </View>}
       <Modal visible={composerActionsOpen} transparent animationType="fade" onRequestClose={() => setComposerActionsOpen(false)}>
         <View style={styles.composerActionsBackdrop}>
@@ -2222,7 +2277,7 @@ const styles = StyleSheet.create({
   composerInputBar: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: "row", alignItems: "flex-end", backgroundColor: "#fffefa", paddingHorizontal: 8, paddingVertical: 7, borderWidth: 1, borderColor: "#dfe6e5", borderRadius: 18, gap: 5, shadowColor: "#102042", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .07, shadowRadius: 9, elevation: 4 },
   composerInputBarDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
   composerIcon: { width: 37, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 21, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
+  sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, recordButtonWeb: { touchAction: "none" as any }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
   composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end", paddingHorizontal: 12, paddingBottom: 16 }, composerActionsDismiss: { flex: 1 }, composerActionsSheet: { backgroundColor: "#fff", borderRadius: 22, padding: 12 }, actionsTitle: { color: ink, fontSize: 16, fontWeight: "800", paddingHorizontal: 9, paddingBottom: 8 }, composerActionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 10, borderTopWidth: 1, borderColor: "#edf0f5" }, composerActionText: { color: ink, fontSize: 14, fontWeight: "600" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "center", alignItems: "center", padding: 20 }, forwardModal: { backgroundColor: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 380 }, modalTitle: { fontSize: 18, fontWeight: "800", color: ink, marginBottom: 12 }, targetRow: { minHeight: 48, borderBottomWidth: 1, borderColor: "#edf0f4", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, targetName: { color: ink, fontWeight: "700" }, deleteOption: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderColor: "#edf0f4" }, deleteCancel: { alignItems: "flex-end", paddingTop: 10 },
 });

@@ -13,6 +13,7 @@ import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
 import { clearChatLogoutMarker, wasChatExplicitlyLoggedOut } from "../chat/chatLaunchState";
+import { floatingBottomNavStyles } from "./floatingBottomNavStyles";
 
 type ChatEntryResult =
   | { status: "ready" }
@@ -472,32 +473,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10,
     zIndex: 100,
   },
-  bar: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "space-around",
-    width: "100%",
-    maxWidth: 680,
-    alignSelf: "center",
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.xl,
-    paddingHorizontal: 8,
-    paddingTop: 8,
-    paddingBottom: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    shadowColor: "#0B2D6F",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.10,
-    shadowRadius: 18,
-    elevation: 8,
-  },
-  item: {
-    flex: 1,
-    alignItems: "center",
-    gap: 2,
-    paddingVertical: 4,
-  },
+  bar: floatingBottomNavStyles.bar,
+  item: floatingBottomNavStyles.item,
   label: {
     fontSize: 10,
     color: "#8FA6C4",
@@ -533,28 +510,10 @@ const styles = StyleSheet.create({
     fontSize: 9,
     lineHeight: 12,
   },
-  centreSlot: {
-    alignItems: "center",
-    marginTop: -34,
-    marginHorizontal: 4,
-    width: 64,
-  },
-  centreBtn: {
-    width: 60, height: 60, borderRadius: 30,
-    backgroundColor: theme.colors.primary,
-    alignItems: "center", justifyContent: "center",
-    borderWidth: 5, borderColor: theme.colors.surface,
-    shadowColor: "#1B5BFF",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    elevation: 14,
-  },
+  centreSlot: floatingBottomNavStyles.centerSlot,
+  centreBtn: floatingBottomNavStyles.centerButton,
   centreBtnActive: { backgroundColor: theme.colors.primaryDark },
-  centreLabel: {
-    fontSize: 10, fontWeight: "900",
-    color: theme.colors.primary, marginTop: 4,
-  },
+  centreLabel: floatingBottomNavStyles.centerLabel,
   centreDot: {
     position: "absolute", top: -4, right: -4,
     minWidth: 20, height: 20, borderRadius: 12,

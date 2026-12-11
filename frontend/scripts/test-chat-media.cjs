@@ -10,10 +10,75 @@ function loadModule(name) {
   const source = fs.readFileSync(path.join(__dirname, "../src/messenger", name), "utf8");
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { exports, File });
+  }).outputText, { exports, File, Blob });
   return exports;
 }
 const files = loadModule("mediaFiles.ts");
+const voiceRecording = loadModule("voiceRecording.ts");
+
+test("voice hold follows the finger and locks only at the upward threshold", () => {
+  const atRest = voiceRecording.voiceHoldMovement(500, 500);
+  assert.equal(atRest.translateY, 0);
+  assert.equal(atRest.reachedLock, false);
+  const followingFinger = voiceRecording.voiceHoldMovement(500, 450);
+  assert.equal(followingFinger.translateY, -50);
+  assert.equal(followingFinger.reachedLock, false);
+  const locked = voiceRecording.voiceHoldMovement(500, 428);
+  assert.equal(locked.translateY, -72);
+  assert.equal(locked.reachedLock, true);
+  assert.equal(voiceRecording.voiceHoldMovement(0, -72).reachedLock, true);
+  assert.equal(voiceRecording.voiceHoldMovement(500, 540).translateY, 0);
+});
+
+test("web voice capture selects a supported format, keeps valid chunks, and cleans failed starts", async () => {
+  let requestedConstraints;
+  const stopped = [];
+  const stream = { getTracks: () => [{ stop: () => stopped.push(true) }] };
+  class FakeRecorder {
+    static isTypeSupported(type) { return type === "audio/mp4"; }
+    constructor(receivedStream, options) {
+      assert.equal(receivedStream, stream);
+      this.mimeType = options?.mimeType || "";
+      this.state = "inactive";
+      this.ondataavailable = null;
+    }
+  }
+  const capture = await voiceRecording.openVoiceCapture({
+    getUserMedia: async constraints => { requestedConstraints = constraints; return stream; },
+  }, FakeRecorder);
+  assert.equal(requestedConstraints.audio, true);
+  assert.equal(capture.mimeType, "audio/mp4");
+  assert.equal(capture.recorder.mimeType, "audio/mp4");
+  const audioChunk = new Blob(["valid-audio-payload"], { type: "audio/mp4" });
+  capture.recorder.ondataavailable({ data: audioChunk });
+  const blob = voiceRecording.voiceRecordingBlob(capture.chunks, capture.recorder.mimeType);
+  assert.equal(blob.type, "audio/mp4");
+  assert.equal(await blob.text(), "valid-audio-payload");
+  assert.equal(stopped.length, 0, "A successful recorder keeps its microphone stream alive.");
+
+  class BrokenRecorder {
+    static isTypeSupported() { return false; }
+    constructor() { throw new Error("recorder initialization failed"); }
+  }
+  const failedStream = {
+    getTracks: () => [
+      { stop: () => { throw new Error("track already stopped"); } },
+      { stop: () => stopped.push(true) },
+    ],
+  };
+  await assert.rejects(
+    voiceRecording.openVoiceCapture({ getUserMedia: async () => failedStream }, BrokenRecorder),
+    /recorder initialization failed/,
+  );
+  assert.equal(stopped.length, 1, "Tracks must stop if recorder construction fails.");
+});
+
+test("voice capture errors explain permission and device failures", () => {
+  assert.match(voiceRecording.voiceRecordingErrorMessage({ name: "NotAllowedError" }), /accès au microphone est refusé/);
+  assert.match(voiceRecording.voiceRecordingErrorMessage({ name: "NotFoundError" }), /Aucun microphone/);
+  assert.match(voiceRecording.voiceRecordingErrorMessage({ name: "NotReadableError" }), /déjà utilisé/);
+  assert.match(voiceRecording.voiceRecordingErrorMessage(new Error("recorder failed")), /recorder failed/);
+});
 
 test("mobile video MIME omissions still open a media preview", async () => {
   for (const [name, type] of [["clip.MP4", "video/mp4"], ["clip.MOV", "video/quicktime"],

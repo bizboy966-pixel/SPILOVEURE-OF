@@ -75,8 +75,8 @@ test("conversation header follows the rounded Telegram-style back, identity and 
 test("conversation opens on the latest message without animating the initial scroll", () => {
   const thread = fs.readFileSync(path.join(root, "src/messenger/ConversationThread.tsx"), "utf8");
   assert.match(thread, /if \(initialScrollPending\.current\) \{\s*scroll\.current\?\.scrollToEnd\(\{ animated: false \}\)/);
-  assert.match(thread, /if \(loading \|\| !initialScrollPending\.current \|\| focusMessageId\) return;/);
-  assert.match(thread, /messages\.length, conversation\.id, focusMessageId/);
+  assert.match(thread, /if \([^)]*loading[^)]*!initialScrollPending\.current \|\| focusMessageId\) return;/);
+  assert.match(thread, /\[scrollPositionReady, initialHistoryReady, loading, messages\.length, more, conversation\.id, focusMessageId\]/);
 });
 
 test("tapping a reply quote jumps to and highlights its original message", () => {
@@ -92,10 +92,14 @@ test("voice recording starts only after an upward swipe and stays separate from 
   const controls = fs.readFileSync(path.join(root, "src/components/VoiceRecorderControls.tsx"), "utf8");
   assert.match(thread, /onPressIn=\{startVoiceHold\}/);
   assert.match(thread, /onTouchMove=\{moveVoiceHold\}/);
-  assert.match(thread, /hold\.startY - currentY < 72/);
+  assert.match(thread, /voiceHoldMovement\(hold\.startY, currentY\)/);
   assert.match(thread, /hold\.started = true;\s*hold\.locked = true;\s*setRecordingLocked\(true\);\s*void voice\(\);/);
   assert.doesNotMatch(thread, /onPress=\{pressVoiceButton\}/);
   assert.match(thread, /onPointerMove=\{Platform\.OS === "web" \? moveVoiceHold : undefined\}/);
+  assert.match(thread, /Animated\.View style=\{\{ transform: \[\{ translateY: voiceButtonTranslateY \}\] \}\}/);
+  assert.match(thread, /touchAction: "none"/);
+  assert.match(thread, /onPressOut=\{finishVoiceHold\}/);
+  assert.match(thread, /resetFailedVoiceStart\(\)/);
   assert.match(thread, /style=\{\[styles\.composerInputBar, darkMode && styles\.composerInputBarDark\]\}/);
   assert.match(thread, /gap: 10/);
   assert.match(thread, /width: 48, height: 48, borderRadius: 24/);
