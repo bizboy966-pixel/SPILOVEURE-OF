@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import type { Ionicons } from "@expo/vector-icons";
-import type { Attachment, Conversation, Message, OfflineAttachmentPreview } from "./types";
+import type { Attachment, Conversation, Message, OfflineAttachmentPreview, ReadReceipts } from "./types";
 
 export type IoniconsName = ComponentProps<typeof Ionicons>["name"];
 
@@ -8,7 +8,34 @@ export type MessagePreview = {
   label: string;
   icon?: IoniconsName;
   isDraft?: boolean;
+  sender?: string;
 };
+
+export type OutgoingReceiptStatus = "sent" | "delivered" | "read" | "pending";
+
+export function getOutgoingReceiptStatus(
+  message: Message | undefined,
+  members: string[],
+  userId: string,
+  receipts: ReadReceipts = {},
+): OutgoingReceiptStatus | null {
+  if (!message || !userId || message.sender_id !== userId) return null;
+  if (message.id.startsWith("pending:")) return "pending";
+
+  const peers = members.filter(memberId => memberId !== userId);
+  if (!peers.length) return "sent";
+
+  const createdAt = Date.parse(message.created_at);
+  const readBy = new Set(message.read_by || []);
+  Object.entries(receipts).forEach(([memberId, readAt]) => {
+    if (Number.isFinite(createdAt) && Date.parse(readAt) >= createdAt) readBy.add(memberId);
+  });
+  if (peers.every(memberId => readBy.has(memberId))) return "read";
+
+  const deliveredBy = new Set([...(message.delivered_by || []), ...readBy]);
+  if (peers.some(memberId => deliveredBy.has(memberId))) return "delivered";
+  return "sent";
+}
 
 export function formatVoiceDuration(seconds?: number): string {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "";
@@ -125,14 +152,16 @@ export function getMessagePreview(message?: Message): MessagePreview {
   return { label: "" };
 }
 
-export function getConversationPreview(item: Conversation): MessagePreview {
+export function getConversationPreview(item: Conversation, userId?: string): MessagePreview {
   const draft = (item.draft || "").trim();
   if (item.last_message?.deleted) return { label: "Message supprimé" };
   if (draft && !item.last_message?.text) {
     return { label: draft, isDraft: true };
   }
   const lastPreview = getMessagePreview(item.last_message);
-  if (lastPreview.label) return lastPreview;
+  if (lastPreview.label) {
+    return item.last_message?.sender_id === userId ? { ...lastPreview, sender: "Vous" } : lastPreview;
+  }
   if (draft) return { label: draft, isDraft: true };
   return { label: "" };
 }
