@@ -182,6 +182,36 @@ test("Chat list restores per-context scroll and keeps its floating tabs and cent
   assert.match(screen, /useWindowDimensions\(\)/);
 });
 
+test("Chat navigation stays vertically centered and leaves room for the raised new-chat button", () => {
+  const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
+  const transition = fs.readFileSync(path.join(frontendRoot, "src/messenger/NavigationTransition.tsx"), "utf8");
+  const styles = screen.slice(screen.indexOf("const styles = StyleSheet.create"));
+
+  assert.match(styles, /bottomBar:\s*\{ height:\s*76,\s*borderRadius:\s*38/);
+  assert.match(styles, /flexDirection:\s*"row",\s*alignItems:\s*"center",\s*justifyContent:\s*"space-around"/);
+  assert.match(styles, /navItem:\s*\{[^}]*justifyContent:\s*"center",\s*gap:\s*2\s*\}/);
+  assert.match(styles, /centerLogoWrap:\s*\{[^}]*width:\s*67,\s*alignItems:\s*"center"\s*\}/);
+  assert.match(styles, /fab:\s*\{[^}]*bottom:\s*102,\s*width:\s*42,\s*height:\s*42/);
+  assert.match(screen, /useSafeAreaInsets\(\)/);
+  assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 156 \+ bottomInset \}\} testID="messenger-conversation-list"/);
+  assert.match(screen, /style=\{\[styles\.fab,\s*\{ bottom: 102 \+ bottomInset \}\]\}/);
+  assert.match(screen, /style=\{\[styles\.bottomDock,\s*\{ bottom: 10 \+ bottomInset \}\]\}/);
+
+  for (const tab of ["Échanges", "Contacts", "Actus", "Profil"]) {
+    assert.match(screen, new RegExp(`key: "${tab}"`));
+    assert.match(screen, new RegExp(`messenger-tab-\\$\\{item\\.key\\}`));
+  }
+  assert.match(screen, /accessibilityLabel="Retour à l’accueil"/);
+  assert.match(screen, /onPress=\{\(\) => openCreate\(\)\} accessibilityLabel="Nouvelle conversation"/);
+
+  assert.match(transition, /chatBar:\s*\{ height:\s*75,\s*borderRadius:\s*37/);
+  assert.match(transition, /flexDirection:\s*"row",\s*alignItems:\s*"center",\s*justifyContent:\s*"space-around"/);
+  assert.match(transition, /chatLogoWrap:\s*\{[^}]*width:\s*67,\s*alignItems:\s*"center"\s*\}/);
+  for (const label of ["Échanges", "Contacts", "Actus", "Profil"]) {
+    assert.ok(transition.includes(`>${label}</Text>`), `transition overlay keeps ${label}`);
+  }
+});
+
 test("ConversationThread hydrates synchronously from memory cache or last_message and syncs on reconnect", () => {
   const thread = fs.readFileSync(path.join(frontendRoot, "src/messenger/ConversationThread.tsx"), "utf8");
   const hook = fs.readFileSync(path.join(frontendRoot, "src/messenger/useConversations.ts"), "utf8");
