@@ -176,8 +176,8 @@ test("Chat list restores per-context scroll and keeps its floating tabs and cent
   }
   assert.match(screen, /messenger-tab-\$\{item\.key\}/);
   assert.match(screen, /onPress=\{goHome\} accessibilityLabel="Retour à l’accueil"/);
-  assert.match(screen, /bottomBar: \{ height: 76, borderRadius: 38/);
-  assert.match(screen, /centerLogo: \{ width: 58, height: 58/);
+  assert.match(screen, /bottomBar: \{[^}]*borderRadius: theme\.radius\.xl/);
+  assert.match(screen, /centerLogo: \{ width: 60, height: 60, borderRadius: 30/);
   assert.match(screen, /newsBadge/);
   assert.match(screen, /useWindowDimensions\(\)/);
 });
@@ -185,12 +185,18 @@ test("Chat list restores per-context scroll and keeps its floating tabs and cent
 test("Chat navigation stays vertically centered and leaves room for the raised new-chat button", () => {
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const transition = fs.readFileSync(path.join(frontendRoot, "src/messenger/NavigationTransition.tsx"), "utf8");
+  const mainNav = fs.readFileSync(path.join(frontendRoot, "src/components/BottomNav.tsx"), "utf8");
   const styles = screen.slice(screen.indexOf("const styles = StyleSheet.create"));
 
-  assert.match(styles, /bottomBar:\s*\{ height:\s*76,\s*borderRadius:\s*38/);
-  assert.match(styles, /flexDirection:\s*"row",\s*alignItems:\s*"center",\s*justifyContent:\s*"space-around"/);
-  assert.match(styles, /navItem:\s*\{[^}]*justifyContent:\s*"center",\s*gap:\s*2\s*\}/);
-  assert.match(styles, /centerLogoWrap:\s*\{[^}]*width:\s*67,\s*alignItems:\s*"center"\s*\}/);
+  assert.match(styles, /bottomBar:\s*\{[^}]*borderRadius:\s*theme\.radius\.xl/);
+  assert.match(styles, /flexDirection:\s*"row",\s*alignItems:\s*"flex-end",\s*justifyContent:\s*"space-around"/);
+  assert.match(styles, /navItem:\s*\{[^}]*justifyContent:\s*"center",\s*gap:\s*2,\s*paddingVertical:\s*4\s*\}/);
+  assert.match(styles, /centerLogoWrap:\s*\{[^}]*width:\s*64,\s*alignItems:\s*"center",\s*marginTop:\s*-34/);
+  assert.match(styles, /centerLogo:\s*\{ width: 60, height: 60, borderRadius: 30/);
+  assert.match(styles, /borderWidth: 5, borderColor: theme\.colors\.surface/);
+  assert.match(mainNav, /bar:\s*\{[\s\S]*?borderRadius:\s*theme\.radius\.xl/);
+  assert.match(mainNav, /centreSlot:\s*\{[^}]*marginTop:\s*-34,[^}]*width:\s*64/);
+  assert.match(mainNav, /centreBtn:\s*\{\s*width:\s*60,\s*height:\s*60,\s*borderRadius:\s*30/);
   assert.match(styles, /fab:\s*\{[^}]*bottom:\s*102,\s*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /useSafeAreaInsets\(\)/);
   assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 156 \+ bottomInset \}\} testID="messenger-conversation-list"/);
@@ -204,9 +210,10 @@ test("Chat navigation stays vertically centered and leaves room for the raised n
   assert.match(screen, /accessibilityLabel="Retour à l’accueil"/);
   assert.match(screen, /onPress=\{\(\) => openCreate\(\)\} accessibilityLabel="Nouvelle conversation"/);
 
-  assert.match(transition, /chatBar:\s*\{ height:\s*75,\s*borderRadius:\s*37/);
-  assert.match(transition, /flexDirection:\s*"row",\s*alignItems:\s*"center",\s*justifyContent:\s*"space-around"/);
-  assert.match(transition, /chatLogoWrap:\s*\{[^}]*width:\s*67,\s*alignItems:\s*"center"\s*\}/);
+  assert.match(transition, /chatBar:\s*\{ height:\s*76,\s*borderRadius:\s*theme\.radius\.xl/);
+  assert.match(transition, /flexDirection:\s*"row",\s*alignItems:\s*"flex-end",\s*justifyContent:\s*"space-around"/);
+  assert.match(transition, /chatLogoWrap:\s*\{[^}]*width:\s*64,\s*alignItems:\s*"center",\s*marginTop:\s*-34/);
+  assert.match(transition, /chatLogo:\s*\{ width:\s*60,\s*height:\s*60,\s*borderRadius:\s*30/);
   for (const label of ["Échanges", "Contacts", "Actus", "Profil"]) {
     assert.ok(transition.includes(`>${label}</Text>`), `transition overlay keeps ${label}`);
   }
@@ -344,8 +351,8 @@ test("Chat filter bar, floating bottom bar, and message context menu use compact
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const menu = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessageContextMenu.tsx"), "utf8");
   assert.match(screen, /filters:\s*\{[^}]*minHeight:\s*42/);
-  assert.match(screen, /bottomBar:\s*\{[^}]*height:\s*76,\s*borderRadius:\s*38/);
-  assert.match(screen, /bottomBar:\s*\{[^\n]*shadowOpacity:\s*0\.15/);
+  assert.match(screen, /bottomBar:\s*\{[^}]*borderRadius:\s*theme\.radius\.xl/);
+  assert.match(screen, /bottomBar:\s*\{[^\n]*shadowOpacity:\s*0\.10/);
   assert.match(screen, /fab:\s*\{[^}]*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /workspace:\s*\{[^}]*paddingBottom:\s*0/);
   assert.match(menu, /isSticker \? 168 : 196/);

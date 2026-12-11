@@ -45,6 +45,12 @@ Le Chat suit le standard visuel général SPILOVEURE décrit dans `visual-standa
 
 **How to apply:** Appliquer le standard visuel général avec des styles adaptés au Chat ; une demande visuelle ne doit pas modifier ses flux, API, données ou règles métier.
 
+La barre flottante du Chat reprend les dimensions, les coins et la bordure de la navigation principale. Son bouton central avec le logo SPILOVEURE est surélevé comme le bouton Tâches du dashboard, tout en gardant le retour à l’accueil et les destinations propres au Chat.
+
+**Why:** L’utilisateur a précisé que le logo central doit suivre la même élévation et la même forme que le bouton central du dashboard, et a répété cette exigence après une première version qui ne correspondait pas.
+
+**How to apply:** Réutiliser les mêmes rayons et proportions du dashboard dans la barre du Chat et dans son animation de transition ; ne pas remplacer les onglets ni l’action du logo.
+
 Les textes, conversations et métadonnées du Chat restent dans MongoDB sur le VPS. Les fichiers binaires du Chat (photos, vidéos, vocaux, documents, stickers et médias du fil/statuts) doivent être stockés dans un bucket Cloudflare R2 privé, avec envoi direct et liens de lecture temporaires après contrôle des droits.
 
 **Why:** L’utilisateur veut éviter de surcharger le VPS avec les fichiers envoyés dans les conversations.
