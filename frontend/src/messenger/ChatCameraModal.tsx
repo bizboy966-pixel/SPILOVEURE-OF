@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Modal,
   Platform,
   StyleSheet,
@@ -51,16 +50,31 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [capturing, setCapturing] = useState(false);
+  const [audioStarting, setAudioStarting] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const videoHostRef = useRef<View | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const openGeneration = useRef(0);
+  const discardRecordingRef = useRef(false);
+  const audioRequestIdRef = useRef(0);
+  const modeRef = useRef<CameraMode>("photo");
 
-  const stopRecorder = () => {
+  const stopAudioStream = () => {
+    const stream = audioStreamRef.current;
+    audioStreamRef.current = null;
+    stream?.getTracks().forEach(track => {
+      try { track.stop(); } catch { /* ignore */ }
+    });
+  };
+
+  const stopRecorder = (discard = false) => {
+    discardRecordingRef.current = discard;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -75,7 +89,8 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   };
 
   const stopStream = () => {
-    stopRecorder();
+    stopRecorder(true);
+    stopAudioStream();
     const stream = streamRef.current;
     streamRef.current = null;
     if (stream) {
@@ -95,9 +110,12 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
   const handleClose = () => {
     openGeneration.current += 1;
+    audioRequestIdRef.current += 1;
     stopStream();
     setError("");
+    setNotice("");
     setCapturing(false);
+    setAudioStarting(false);
     onClose();
   };
 
@@ -123,6 +141,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       openGeneration.current += 1;
       stopStream();
       setError("");
+      setNotice("");
       setCapturing(false);
       return;
     }
@@ -133,7 +152,6 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
     const gen = ++openGeneration.current;
     let active = true;
-    stopStream();
     setStarting(true);
     setError("");
 
@@ -142,17 +160,17 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
         const constraints: MediaStreamConstraints = {
           video: {
             facingMode: { ideal: facing },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 720 },
+            height: { ideal: 1280 },
           },
-          audio: mode === "video",
+          audio: false,
         };
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia(constraints);
         } catch {
           // Retry with minimal constraints if ideal facingMode/audio fails.
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: mode === "video" });
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
         if (!active || gen !== openGeneration.current) {
           stream.getTracks().forEach(track => track.stop());
@@ -197,7 +215,54 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       stopStream();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, facing, mode]);
+  }, [visible]);
+
+  const switchCamera = async () => {
+    if (recording) return;
+    const nextFacing: Facing = facing === "environment" ? "user" : "environment";
+    setFacing(nextFacing);
+    const stream = streamRef.current;
+    const track = stream?.getVideoTracks()[0];
+    if (!track) return;
+
+    try {
+      await track.applyConstraints({ facingMode: { ideal: nextFacing } });
+      if (videoElRef.current) {
+        videoElRef.current.style.transform = nextFacing === "user" ? "scaleX(-1)" : "none";
+      }
+    } catch {
+      // A few mobile browsers cannot switch the active camera in-place.
+      // Replace only the video track as a fallback; do not touch mode state.
+      const generation = openGeneration.current;
+      setStarting(true);
+      try {
+        const replacementStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: nextFacing }, width: { ideal: 720 }, height: { ideal: 1280 } },
+          audio: false,
+        });
+        if (generation !== openGeneration.current || !streamRef.current) {
+          replacementStream.getTracks().forEach(nextTrack => nextTrack.stop());
+          return;
+        }
+        const replacementTrack = replacementStream.getVideoTracks()[0];
+        if (!replacementTrack) throw new Error("Caméra indisponible");
+        stream.removeTrack(track);
+        track.stop();
+        stream.addTrack(replacementTrack);
+        replacementStream.getAudioTracks().forEach(nextTrack => nextTrack.stop());
+        if (videoElRef.current) {
+          videoElRef.current.srcObject = stream;
+          videoElRef.current.style.transform = nextFacing === "user" ? "scaleX(-1)" : "none";
+          await videoElRef.current.play().catch(() => undefined);
+        }
+      } catch {
+        setFacing(prev => prev === "environment" ? "user" : "environment");
+        setNotice("Impossible de changer de caméra.");
+      } finally {
+        if (generation === openGeneration.current) setStarting(false);
+      }
+    }
+  };
 
   const capturePhoto = () => {
     const video = videoElRef.current;
@@ -217,7 +282,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       canvas.toBlob(blob => {
         setCapturing(false);
         if (!blob) {
-          setError("Impossible de capturer cette photo.");
+          setNotice("Impossible de capturer cette photo.");
           return;
         }
         const file = new File([blob], `spv-photo-${Date.now()}.jpg`, { type: "image/jpeg" });
@@ -226,49 +291,101 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       }, "image/jpeg", 0.92);
     } catch {
       setCapturing(false);
-      setError("Impossible de capturer cette photo.");
+      setNotice("Impossible de capturer cette photo.");
     }
   };
 
   const toggleVideoRecording = () => {
     if (recording) {
-      stopRecorder();
+      stopRecorder(false);
+      return;
+    }
+    if (audioStarting) {
+      audioRequestIdRef.current += 1;
+      setAudioStarting(false);
       return;
     }
     const stream = streamRef.current;
     if (!stream || typeof MediaRecorder === "undefined") {
-      setError("L’enregistrement vidéo direct n’est pas pris en charge ici. Utilisez la caméra du téléphone ci-dessous.");
+      setNotice("L’enregistrement vidéo direct n’est pas pris en charge ici. Utilisez la caméra du téléphone.");
       return;
     }
     try {
       const mimeType = pickVideoMimeType();
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const requestId = ++audioRequestIdRef.current;
+      setAudioStarting(true);
+      discardRecordingRef.current = false;
       chunksRef.current = [];
-      recorder.ondataavailable = event => {
-        if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
+      setError("");
+      setNotice("");
+      const beginRecording = (recordingStream: MediaStream) => {
+        const recorder = mimeType ? new MediaRecorder(recordingStream, { mimeType }) : new MediaRecorder(recordingStream);
+        recorder.ondataavailable = event => {
+          if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
+        };
+        recorder.onstop = () => {
+          const shouldDiscard = discardRecordingRef.current;
+          const chunks = chunksRef.current;
+          chunksRef.current = [];
+          stopAudioStream();
+          if (shouldDiscard || !chunks.length) return;
+          const resolvedType = recorder.mimeType || mimeType || "video/webm";
+          const ext = resolvedType.includes("mp4") ? "mp4" : "webm";
+          const blob = new Blob(chunks, { type: resolvedType });
+          if (!blob.size) return;
+          const file = new File([blob], `spv-video-${Date.now()}.${ext}`, { type: resolvedType });
+          handleClose();
+          onCapture(file);
+        };
+        recorderRef.current = recorder;
+        recorder.start(250);
+        setRecording(true);
+        setSeconds(0);
+        timerRef.current = setInterval(() => setSeconds(prev => prev + 1), 1000);
       };
-      recorder.onstop = () => {
-        const chunks = chunksRef.current;
-        chunksRef.current = [];
-        if (!chunks.length) return;
-        const resolvedType = recorder.mimeType || mimeType || "video/webm";
-        const ext = resolvedType.includes("mp4") ? "mp4" : "webm";
-        const blob = new Blob(chunks, { type: resolvedType });
-        if (!blob.size) return;
-        const file = new File([blob], `spv-video-${Date.now()}.${ext}`, { type: resolvedType });
-        handleClose();
-        onCapture(file);
-      };
-      recorderRef.current = recorder;
-      recorder.start(250);
-      setRecording(true);
-      setSeconds(0);
-      timerRef.current = setInterval(() => {
-        setSeconds(prev => prev + 1);
-      }, 1000);
+
+      // Keep camera mode changes immediate and request microphone permission only
+      // when the user starts recording video.
+      void navigator.mediaDevices.getUserMedia({ audio: true }).then(audioStream => {
+        if (
+          requestId !== audioRequestIdRef.current ||
+          modeRef.current !== "video" ||
+          !streamRef.current ||
+          discardRecordingRef.current
+        ) {
+          audioStream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        const recordingStream = new MediaStream([
+          ...stream.getVideoTracks(),
+          ...audioStream.getAudioTracks(),
+        ]);
+        audioStreamRef.current = audioStream;
+        beginRecording(recordingStream);
+      }).catch((err: any) => {
+        stopAudioStream();
+        if (requestId !== audioRequestIdRef.current) return;
+        const name = String(err?.name || "");
+        setNotice(name === "NotAllowedError" || name === "PermissionDeniedError"
+          ? "Autorisez le microphone pour enregistrer une vidéo avec le son."
+          : "Impossible d’ouvrir le microphone pour la vidéo.");
+      }).finally(() => {
+        if (requestId === audioRequestIdRef.current) setAudioStarting(false);
+      });
     } catch {
-      setError("Impossible de démarrer la vidéo. Utilisez la caméra du téléphone ci-dessous.");
+      setNotice("Impossible de démarrer la vidéo. Utilisez la caméra du téléphone.");
     }
+  };
+
+  const changeMode = (nextMode: CameraMode) => {
+    if (recording) return;
+    modeRef.current = nextMode;
+    if (audioStarting) {
+      audioRequestIdRef.current += 1;
+      setAudioStarting(false);
+    }
+    setNotice("");
+    setMode(nextMode);
   };
 
   const handleShutter = () => {
@@ -277,7 +394,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleClose}>
+    <Modal visible={visible} animationType="none" presentationStyle="fullScreen" onRequestClose={handleClose}>
       <View style={styles.root} testID="messenger-camera-modal">
         <View ref={videoHostRef} style={styles.viewfinder} />
 
@@ -298,7 +415,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
             </View>
           )}
           <TouchableOpacity
-            onPress={() => { if (!recording) setFacing(prev => prev === "environment" ? "user" : "environment"); }}
+            onPress={() => { void switchCamera(); }}
             disabled={recording}
             style={[styles.topBtn, recording && styles.disabled]}
             accessibilityRole="button"
@@ -310,9 +427,9 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
         </View>
 
         {starting && !error && (
-          <View style={styles.centerOverlay}>
-            <ActivityIndicator size="large" color="#fff" />
-            <Text style={styles.overlayText}>Ouverture de la caméra…</Text>
+          <View style={styles.loadingPill} pointerEvents="none" testID="messenger-camera-loading">
+            <View style={styles.loadingDot} />
+            <Text style={styles.loadingText}>Connexion à la caméra…</Text>
           </View>
         )}
 
@@ -330,11 +447,16 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
             </TouchableOpacity>
           </View>
         )}
+        {!!notice && !error && (
+          <View style={styles.noticePill} pointerEvents="none">
+            <Text style={styles.noticeText}>{notice}</Text>
+          </View>
+        )}
 
         <View style={styles.bottomBar}>
           <View style={styles.modeSwitch}>
             <TouchableOpacity
-              onPress={() => { if (!recording) setMode("photo"); }}
+              onPress={() => changeMode("photo")}
               disabled={recording}
               style={[styles.modePill, mode === "photo" && styles.modePillActive]}
               testID="messenger-camera-mode-photo"
@@ -342,7 +464,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
               <Text style={[styles.modeText, mode === "photo" && styles.modeTextActive]}>Photo</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => { if (!recording) setMode("video"); }}
+              onPress={() => changeMode("video")}
               disabled={recording}
               style={[styles.modePill, mode === "video" && styles.modePillActive]}
               testID="messenger-camera-mode-video"
@@ -363,7 +485,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
             <TouchableOpacity
               onPress={handleShutter}
-              disabled={starting || !!error || capturing}
+              disabled={starting || !!error || capturing || !streamRef.current}
               style={[styles.shutterOuter, (starting || !!error) && styles.disabled]}
               accessibilityRole="button"
               accessibilityLabel={mode === "photo" ? "Prendre la photo" : recording ? "Arrêter la vidéo" : "Démarrer la vidéo"}
@@ -407,7 +529,18 @@ const styles = StyleSheet.create({
     position: "absolute", top: 0, left: 24, right: 24, bottom: 0,
     alignItems: "center", justifyContent: "center", gap: 14, zIndex: 5,
   },
-  overlayText: { color: "#fff", fontSize: 14, fontWeight: "600" },
+  loadingPill: {
+    position: "absolute", top: 72, alignSelf: "center", zIndex: 8,
+    flexDirection: "row", alignItems: "center", gap: 7,
+    backgroundColor: "rgba(0,0,0,0.48)", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999,
+  },
+  loadingDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#fff", opacity: 0.85 },
+  loadingText: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  noticePill: {
+    position: "absolute", top: 124, left: 24, right: 24, alignSelf: "center", zIndex: 8,
+    alignItems: "center", backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14,
+  },
+  noticeText: { color: "#fff", fontSize: 13, fontWeight: "600", textAlign: "center" },
   errorText: { color: "#fff", fontSize: 14, textAlign: "center", lineHeight: 20, maxWidth: 320 },
   fallbackBtn: {
     flexDirection: "row", alignItems: "center", gap: 8,
