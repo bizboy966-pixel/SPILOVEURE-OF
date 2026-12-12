@@ -232,3 +232,22 @@ test("canvas preview and export place drawings and text using the same normalize
   assert.equal(text2[2], text[2] * 2);
   assert.equal(text2[3], text[3] * 2);
 });
+
+test("Chat composer integrates direct camera capture for photos and videos with clean stream teardown", () => {
+  const thread = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
+  const camera = fs.readFileSync(path.join(__dirname, "../src/messenger/ChatCameraModal.tsx"), "utf8");
+
+  assert.match(thread, /import ChatCameraModal from "\.\/ChatCameraModal"/);
+  assert.match(thread, /testID="messenger-camera-open"/);
+  assert.match(thread, /testID="messenger-action-camera"/);
+  assert.match(thread, /<ChatCameraModal[\s\S]{0,120}onCapture=\{handleCameraCapture\}/);
+  assert.match(thread, /handleCameraCapture[\s\S]{0,240}setPendingMedia\(\[normalized\]\)/);
+
+  assert.match(camera, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(camera, /testID="messenger-camera-mode-photo"/);
+  assert.match(camera, /testID="messenger-camera-mode-video"/);
+  assert.match(camera, /testID="messenger-camera-flip"/);
+  assert.match(camera, /testID="messenger-camera-shutter"/);
+  assert.match(camera, /stream\.getTracks\(\)\.forEach\(track =>/);
+  assert.match(camera, /input\.setAttribute\("capture"/);
+});
