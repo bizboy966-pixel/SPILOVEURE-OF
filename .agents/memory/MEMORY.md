@@ -17,6 +17,7 @@
 - [Notifications du Chat](chat-notifications-policy.md) — web d’abord ; distinguer sons locaux, push et sonneries Android ; marquer non lu ne révoque pas les lectures.
 - [Récupération du mot de passe](password-recovery-policy.md) — révoquer les accès antérieurs sans bloquer une reconnexion immédiate ni contourner l’activation.
 - [Compatibilité native du Chat](chat-native-compatibility.md) — window existe aussi dans React Native ; les événements DOM exigent une garde web explicite.
+- [Bascule caméra mobile](camera-switching.md) — sur mobile, réouvrir l’appareil exact; un flux canvas stable permet de changer de caméra sans arrêter la vidéo.
 - [Nouvelle APK Android officielle](apk-expo-native.md) — Capacitor remplace Expo après une désinstallation unique ; garder la nouvelle clé pour toutes les mises à jour.
 - [Identifiants natifs de téléchargement](capacitor-download-ids.md) — Capacitor peut décoder un petit nombre JavaScript en Integer ; ne pas supposer que PluginCall.getLong le récupère.
 - [Front embarqué Capacitor](capacitor-prototype-policy.md) — embarquer l’interface, garder l’API sur le VPS et préserver une origine compatible avec les cookies du Chat.

@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useBackLayer } from "./useBackNavigation";
+import { openCameraForFacing } from "./cameraDevices";
 
 type Props = {
   visible: boolean;
@@ -48,6 +49,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
+  const [switchingCamera, setSwitchingCamera] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [audioStarting, setAudioStarting] = useState(false);
@@ -58,12 +60,67 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   const streamRef = useRef<MediaStream | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasStreamRef = useRef<MediaStream | null>(null);
+  const canvasFrameRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const openGeneration = useRef(0);
   const discardRecordingRef = useRef(false);
   const audioRequestIdRef = useRef(0);
   const modeRef = useRef<CameraMode>("photo");
+  const facingRef = useRef<Facing>("environment");
+
+  const stopRecordingCanvas = () => {
+    if (canvasFrameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+      cancelAnimationFrame(canvasFrameRef.current);
+      canvasFrameRef.current = null;
+    }
+    const stream = canvasStreamRef.current;
+    canvasStreamRef.current = null;
+    stream?.getTracks().forEach(track => {
+      try { track.stop(); } catch { /* ignore */ }
+    });
+    recordingCanvasRef.current = null;
+  };
+
+  const createRecordingVideoStream = (): MediaStream => {
+    const video = videoElRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight || typeof document === "undefined") {
+      throw new Error("La caméra n’est pas encore prête.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const stream = canvas.captureStream(30);
+    canvasStreamRef.current = stream;
+    recordingCanvasRef.current = canvas;
+
+    const drawFrame = () => {
+      const currentVideo = videoElRef.current;
+      const currentCanvas = recordingCanvasRef.current;
+      const context = currentCanvas?.getContext("2d");
+      if (currentVideo && currentCanvas && context && currentVideo.videoWidth && currentVideo.videoHeight) {
+        if (currentCanvas.width !== currentVideo.videoWidth || currentCanvas.height !== currentVideo.videoHeight) {
+          currentCanvas.width = currentVideo.videoWidth;
+          currentCanvas.height = currentVideo.videoHeight;
+        }
+        context.save();
+        context.clearRect(0, 0, currentCanvas.width, currentCanvas.height);
+        if (facingRef.current === "user") {
+          context.translate(currentCanvas.width, 0);
+          context.scale(-1, 1);
+        }
+        context.drawImage(currentVideo, 0, 0, currentCanvas.width, currentCanvas.height);
+        context.restore();
+      }
+      if (recordingCanvasRef.current && typeof requestAnimationFrame !== "undefined") {
+        canvasFrameRef.current = requestAnimationFrame(drawFrame);
+      }
+    };
+    drawFrame();
+    return stream;
+  };
 
   const stopAudioStream = () => {
     const stream = audioStreamRef.current;
@@ -90,6 +147,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
   const stopStream = () => {
     stopRecorder(true);
+    stopRecordingCanvas();
     stopAudioStream();
     const stream = streamRef.current;
     streamRef.current = null;
@@ -116,6 +174,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
     setNotice("");
     setCapturing(false);
     setAudioStarting(false);
+    setSwitchingCamera(false);
     onClose();
   };
 
@@ -143,6 +202,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       setError("");
       setNotice("");
       setCapturing(false);
+      setSwitchingCamera(false);
       return;
     }
     if (Platform.OS !== "web" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -152,6 +212,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
     const gen = ++openGeneration.current;
     let active = true;
+    facingRef.current = facing;
     setStarting(true);
     setError("");
 
@@ -218,49 +279,51 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   }, [visible]);
 
   const switchCamera = async () => {
-    if (recording) return;
-    const nextFacing: Facing = facing === "environment" ? "user" : "environment";
-    setFacing(nextFacing);
-    const stream = streamRef.current;
-    const track = stream?.getVideoTracks()[0];
-    if (!track) return;
+    if (switchingCamera || starting || !streamRef.current || !videoElRef.current) return;
+    const previousFacing = facingRef.current;
+    const nextFacing: Facing = previousFacing === "environment" ? "user" : "environment";
+    const generation = openGeneration.current;
+    const currentStream = streamRef.current;
+    setSwitchingCamera(true);
+    setNotice("");
+
+    // Stop the active camera before requesting the other physical camera.
+    // The recorder uses a stable canvas stream, so changing this source does
+    // not add/remove tracks from MediaRecorder while a video is being recorded.
+    currentStream.getTracks().forEach(track => {
+      try { track.stop(); } catch { /* ignore */ }
+    });
+    streamRef.current = null;
+
+    const attachStream = async (stream: MediaStream, streamFacing: Facing) => {
+      if (generation !== openGeneration.current || !videoElRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
+      streamRef.current = stream;
+      videoElRef.current.srcObject = stream;
+      videoElRef.current.style.transform = streamFacing === "user" ? "scaleX(-1)" : "none";
+      await videoElRef.current.play().catch(() => undefined);
+      return true;
+    };
 
     try {
-      await track.applyConstraints({ facingMode: { ideal: nextFacing } });
-      if (videoElRef.current) {
-        videoElRef.current.style.transform = nextFacing === "user" ? "scaleX(-1)" : "none";
+      const nextStream = await openCameraForFacing(navigator.mediaDevices, nextFacing);
+      if (await attachStream(nextStream, nextFacing)) {
+        facingRef.current = nextFacing;
+        setFacing(nextFacing);
       }
     } catch {
-      // A few mobile browsers cannot switch the active camera in-place.
-      // Replace only the video track as a fallback; do not touch mode state.
-      const generation = openGeneration.current;
-      setStarting(true);
+      if (generation !== openGeneration.current) return;
       try {
-        const replacementStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: nextFacing }, width: { ideal: 720 }, height: { ideal: 1280 } },
-          audio: false,
-        });
-        if (generation !== openGeneration.current || !streamRef.current) {
-          replacementStream.getTracks().forEach(nextTrack => nextTrack.stop());
-          return;
-        }
-        const replacementTrack = replacementStream.getVideoTracks()[0];
-        if (!replacementTrack) throw new Error("Caméra indisponible");
-        stream.removeTrack(track);
-        track.stop();
-        stream.addTrack(replacementTrack);
-        replacementStream.getAudioTracks().forEach(nextTrack => nextTrack.stop());
-        if (videoElRef.current) {
-          videoElRef.current.srcObject = stream;
-          videoElRef.current.style.transform = nextFacing === "user" ? "scaleX(-1)" : "none";
-          await videoElRef.current.play().catch(() => undefined);
-        }
+        const restoredStream = await openCameraForFacing(navigator.mediaDevices, previousFacing);
+        await attachStream(restoredStream, previousFacing);
+        setNotice("Cette caméra n’est pas disponible sur l’appareil.");
       } catch {
-        setFacing(prev => prev === "environment" ? "user" : "environment");
-        setNotice("Impossible de changer de caméra.");
-      } finally {
-        if (generation === openGeneration.current) setStarting(false);
+        setError("Impossible de changer de caméra. Fermez puis rouvrez la caméra.");
       }
+    } finally {
+      if (generation === openGeneration.current) setSwitchingCamera(false);
     }
   };
 
@@ -274,7 +337,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       canvas.height = video.videoHeight;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Canvas indisponible");
-      if (facing === "user") {
+      if (facingRef.current === "user") {
         ctx.translate(canvas.width, 0);
         ctx.scale(-1, 1);
       }
@@ -318,7 +381,12 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
       chunksRef.current = [];
       setError("");
       setNotice("");
-      const beginRecording = (recordingStream: MediaStream) => {
+      const beginRecording = (audioStream: MediaStream) => {
+        const videoStream = createRecordingVideoStream();
+        const recordingStream = new MediaStream([
+          ...videoStream.getVideoTracks(),
+          ...audioStream.getAudioTracks(),
+        ]);
         const recorder = mimeType ? new MediaRecorder(recordingStream, { mimeType }) : new MediaRecorder(recordingStream);
         recorder.ondataavailable = event => {
           if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
@@ -327,6 +395,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           const shouldDiscard = discardRecordingRef.current;
           const chunks = chunksRef.current;
           chunksRef.current = [];
+          stopRecordingCanvas();
           stopAudioStream();
           if (shouldDiscard || !chunks.length) return;
           const resolvedType = recorder.mimeType || mimeType || "video/webm";
@@ -356,13 +425,10 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           audioStream.getTracks().forEach(track => track.stop());
           return;
         }
-        const recordingStream = new MediaStream([
-          ...stream.getVideoTracks(),
-          ...audioStream.getAudioTracks(),
-        ]);
         audioStreamRef.current = audioStream;
-        beginRecording(recordingStream);
+        beginRecording(audioStream);
       }).catch((err: any) => {
+        stopRecordingCanvas();
         stopAudioStream();
         if (requestId !== audioRequestIdRef.current) return;
         const name = String(err?.name || "");
@@ -416,13 +482,13 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           )}
           <TouchableOpacity
             onPress={() => { void switchCamera(); }}
-            disabled={recording}
-            style={[styles.topBtn, recording && styles.disabled]}
+            disabled={switchingCamera || starting || !!error}
+            style={[styles.topBtn, (switchingCamera || starting || !!error) && styles.disabled]}
             accessibilityRole="button"
             accessibilityLabel="Changer de caméra"
             testID="messenger-camera-flip"
           >
-            <Ionicons name="camera-reverse-outline" size={23} color="#fff" />
+              <Ionicons name="camera-reverse-outline" size={23} color="#fff" />
           </TouchableOpacity>
         </View>
 
@@ -485,7 +551,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
 
             <TouchableOpacity
               onPress={handleShutter}
-              disabled={starting || !!error || capturing || !streamRef.current}
+              disabled={starting || !!error || capturing || (!streamRef.current && !recording)}
               style={[styles.shutterOuter, (starting || !!error) && styles.disabled]}
               accessibilityRole="button"
               accessibilityLabel={mode === "photo" ? "Prendre la photo" : recording ? "Arrêter la vidéo" : "Démarrer la vidéo"}
