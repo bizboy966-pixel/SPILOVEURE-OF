@@ -61,6 +61,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const [recordingReply, setRecordingReply] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [statusVoiceRecording, setStatusVoiceRecording] = useState(false);
+  const [statusVoicePaused, setStatusVoicePaused] = useState(false);
   const [statusVoiceSeconds, setStatusVoiceSeconds] = useState(0);
   const [statusVoiceBlob, setStatusVoiceBlob] = useState<Blob | null>(null);
   const [statusVoiceUrl, setStatusVoiceUrl] = useState("");
@@ -81,6 +82,9 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const statusVoiceChunks = useRef<BlobPart[]>([]);
   const statusVoiceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const statusVoiceStartedAt = useRef(0);
+  const statusVoiceActiveMs = useRef(0);
+  const statusVoiceSegmentStartedAt = useRef(0);
+  const statusVoicePausedRef = useRef(false);
   const statusVoicePointerActive = useRef(false);
   const statusVoiceDiscard = useRef(false);
   const statusVoiceReturnToText = useRef(false);
@@ -601,6 +605,10 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       statusVoiceRecorder.current = recorder;
       statusVoiceDiscard.current = false;
       statusVoiceStartedAt.current = Date.now();
+      statusVoiceActiveMs.current = 0;
+      statusVoiceSegmentStartedAt.current = statusVoiceStartedAt.current;
+      statusVoicePausedRef.current = false;
+      setStatusVoicePaused(false);
 
       try {
         const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
@@ -620,8 +628,15 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       recorder.onerror = () => setError("L’enregistrement vocal a échoué.");
       recorder.onstop = () => {
         const blob = voiceRecordingBlob(chunks, recorder.mimeType || capture.mimeType || "");
-        const seconds = Math.min(30, Math.max(1, Math.round((Date.now() - statusVoiceStartedAt.current) / 1000)));
+        const elapsedMs = statusVoiceActiveMs.current
+          + (statusVoiceSegmentStartedAt.current
+            ? Date.now() - statusVoiceSegmentStartedAt.current
+            : 0);
+        const seconds = Math.min(30, Math.max(1, Math.round(elapsedMs / 1000)));
         const shouldDiscard = statusVoiceDiscard.current;
+        statusVoiceActiveMs.current = 0;
+        statusVoiceSegmentStartedAt.current = 0;
+        statusVoicePausedRef.current = false;
         statusVoiceRecorder.current = null;
         stopVoiceStream(statusVoiceStream.current);
         statusVoiceStream.current = null;
@@ -632,6 +647,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
         if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
         statusVoiceTimer.current = null;
         setStatusVoiceRecording(false);
+        setStatusVoicePaused(false);
 
         if (shouldDiscard) {
           setStatusVoiceSeconds(0);
@@ -657,11 +673,15 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       setStatusVoiceRecording(true);
       recorder.start(100);
       statusVoiceTimer.current = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - statusVoiceStartedAt.current) / 1000);
+        const elapsedMs = statusVoiceActiveMs.current
+          + (statusVoicePausedRef.current || !statusVoiceSegmentStartedAt.current
+            ? 0
+            : Date.now() - statusVoiceSegmentStartedAt.current);
+        const elapsed = Math.floor(elapsedMs / 1000);
         const next = Math.min(30, elapsed);
         setStatusVoiceSeconds(next);
         const analyser = statusVoiceAnalyser.current;
-        if (analyser) {
+        if (analyser && !statusVoicePausedRef.current) {
           const samples = new Uint8Array(analyser.fftSize);
           analyser.getByteTimeDomainData(samples);
           const rms = Math.sqrt(samples.reduce((sum, value) => sum + (value - 128) ** 2, 0) / samples.length) / 128;
@@ -689,6 +709,8 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     setStatusVoiceBlob(null);
     setStatusVoiceUrl("");
     setStatusVoiceSeconds(0);
+    setStatusVoicePaused(false);
+    statusVoicePausedRef.current = false;
     statusVoicePointerActive.current = true;
     statusVoiceDiscard.current = false;
     void startStatusVoiceRecording();
@@ -700,6 +722,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     if (!recorder || recorder.state === "inactive") {
       if (cancel) {
         setStatusVoiceRecording(false);
+        setStatusVoicePaused(false);
         setStatusVoiceSeconds(0);
       }
       return;
@@ -709,6 +732,23 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       recorder.stop();
     } catch {
       setError("Impossible d’arrêter l’enregistrement vocal.");
+    }
+  };
+
+  const toggleStatusVoicePause = () => {
+    const recorder = statusVoiceRecorder.current;
+    if (!recorder) return;
+    if (recorder.state === "recording") {
+      statusVoiceActiveMs.current += Math.max(0, Date.now() - statusVoiceSegmentStartedAt.current);
+      statusVoiceSegmentStartedAt.current = 0;
+      statusVoicePausedRef.current = true;
+      recorder.pause();
+      setStatusVoicePaused(true);
+    } else if (recorder.state === "paused") {
+      statusVoiceSegmentStartedAt.current = Date.now();
+      statusVoicePausedRef.current = false;
+      recorder.resume();
+      setStatusVoicePaused(false);
     }
   };
 
@@ -1024,6 +1064,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       avatarUrl={ownStatuses[0]?.author_avatar || userPhoto || ""}
       background={statusVoiceBackground}
       recording={statusVoiceRecording}
+      paused={statusVoicePaused}
       seconds={statusVoiceSeconds}
       waveform={statusVoiceWaveform}
       audioUrl={statusVoiceUrl}
@@ -1034,7 +1075,8 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       onBackgroundChange={setStatusVoiceBackground}
       onStart={beginStatusVoiceRecording}
       onFinish={finishStatusVoiceRecording}
-      onDelete={deleteStatusVoice}
+      onTogglePause={toggleStatusVoicePause}
+      onDelete={() => statusVoiceRecording ? finishStatusVoiceRecording(true) : deleteStatusVoice()}
       onTogglePlay={() => setStatusVoicePlaying(value => !value)}
       onPublish={() => void publishStatusVoice()}
       onPhoto={() => chooseStatusMode("photo")}
