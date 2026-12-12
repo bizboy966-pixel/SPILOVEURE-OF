@@ -250,4 +250,9 @@ test("Chat composer integrates direct camera capture for photos and videos with 
   assert.match(camera, /testID="messenger-camera-shutter"/);
   assert.match(camera, /stream\.getTracks\(\)\.forEach\(track =>/);
   assert.match(camera, /input\.setAttribute\("capture"/);
+  assert.match(camera, /animationType="none"/);
+  assert.match(camera, /testID="messenger-camera-loading"/);
+  assert.match(camera, /Keep camera mode changes immediate/);
+  assert.match(camera, /useEffect\([\s\S]*?\}, \[visible\]\);/);
+  assert.doesNotMatch(camera, /ActivityIndicator/);
 });
