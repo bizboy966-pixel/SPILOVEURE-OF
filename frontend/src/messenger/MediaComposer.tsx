@@ -159,6 +159,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const previewHost = useRef<View | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingHost = useRef<View | null>(null);
+  const drawingOptionsRef = useRef({ color: "#ffffff", width: 0.009, style: "medium" as BrushStyle, index: 0 });
   const spectrumHost = useRef<View | null>(null);
   const drawSpectrumHost = useRef<View | null>(null);
   const stickerDrag = useRef<{ key: string; startX: number; startY: number; clientX: number; clientY: number; moved: boolean } | null>(null);
@@ -192,7 +193,10 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
 
   const currentFile = composerFiles[index];
   const currentEdit = useMemo(() => edits[index] || blankEdit(), [edits, index]);
-  const isImage = !!currentFile?.type.startsWith("image/");
+  const isImage = Boolean(
+    currentFile?.type.startsWith("image/")
+    || (!currentFile?.type && /\.(jpe?g|png|gif|webp|bmp|heic|heif|avif)$/i.test(currentFile?.name || "")),
+  );
   const isVideo = !!currentFile?.type.startsWith("video/");
   const canUseViewOnce = allowViewOnce && composerFiles.length > 0
     && composerFiles.every(file => file.type.startsWith("image/") || file.type.startsWith("audio/"));
@@ -272,25 +276,54 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
 
   useEffect(() => {
     setPreviewImage(null);
-    if (!visible || !isImage || Platform.OS !== "web" || !fileObjectUrl) return;
+    if (!visible || !isImage || Platform.OS !== "web" || !currentFile) return;
     let alive = true;
-    const image = new window.Image();
-    image.onload = () => {
+    const loadSrc = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new window.Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("load-failed"));
+      img.src = src;
+    });
+    const loadWithFallback = async () => {
+      if (fileObjectUrl) {
+        try { return await loadSrc(fileObjectUrl); } catch { /* try next loader */ }
+      }
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("empty"));
+          reader.onerror = () => reject(new Error("reader-failed"));
+          reader.readAsDataURL(currentFile);
+        });
+        return await loadSrc(dataUrl);
+      } catch { /* try bitmap fallback */ }
+      if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(currentFile);
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0);
+            return await loadSrc(canvas.toDataURL("image/jpeg", 0.92));
+          }
+        } finally {
+          bitmap.close?.();
+        }
+      }
+      throw new Error("Impossible de lire cette image.");
+    };
+    void loadWithFallback().then(image => {
       if (!alive) return;
       setPreviewImage(image);
       setImageAspect(image.naturalWidth / Math.max(1, image.naturalHeight));
       setError("");
-    };
-    image.onerror = () => {
+    }).catch(() => {
       if (alive) setError("Impossible de lire cette image.");
-    };
-    image.src = fileObjectUrl;
-    return () => {
-      alive = false;
-      image.onload = null;
-      image.onerror = null;
-    };
-  }, [visible, isImage, fileObjectUrl]);
+    });
+    return () => { alive = false; };
+  }, [visible, isImage, currentFile, fileObjectUrl]);
 
   useEffect(() => {
     const host = videoHost.current as unknown as HTMLElement | null;
@@ -386,6 +419,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     );
   }, [visible, isImage, previewImage, currentEdit, activeTool, stageSize, stickerImages]);
 
+  drawingOptionsRef.current = { color: drawingColor, width: drawingSize, style: brushStyle, index };
+
   useEffect(() => {
     const host = drawingHost.current as unknown as HTMLElement | null;
     if (!visible || activeTool !== "draw" || !isImage || Platform.OS !== "web" || !host) return;
@@ -415,17 +450,18 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     };
     const down = (event: PointerEvent) => {
       event.preventDefault();
-      canvas.setPointerCapture(event.pointerId);
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore unsupported capture */ }
+      const options = drawingOptionsRef.current;
       const point = getPoint(event);
-      activeStroke = { color: drawingColor, width: drawingSize, style: brushStyle, points: [point] };
+      activeStroke = { color: options.color, width: options.width, style: options.style, points: [point] };
       context.save();
       context.beginPath();
       context.moveTo(point.x * bounds.width, point.y * bounds.height);
-      context.lineWidth = Math.max(1, bounds.width * drawingSize);
+      context.lineWidth = Math.max(1, bounds.width * options.width);
       context.lineCap = "round";
       context.lineJoin = "round";
-      context.strokeStyle = brushStyle === "blur" ? "rgba(210,222,238,0.55)" : drawingColor;
-      if (brushStyle === "thick") context.globalAlpha = 0.82;
+      context.strokeStyle = options.style === "blur" ? "rgba(210,222,238,0.55)" : options.color;
+      if (options.style === "thick") context.globalAlpha = 0.82;
     };
     const move = (event: PointerEvent) => {
       if (!activeStroke) return;
@@ -436,14 +472,32 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       context.stroke();
     };
     const finish = () => {
-      if (activeStroke) context.restore();
-      if (activeStroke && activeStroke.points.length > 1) {
-        const stroke = activeStroke;
-        setEdits(previous => previous.map((edit, itemIndex) => itemIndex === index
-          ? { ...edit, strokes: [...edit.strokes, stroke] }
-          : edit));
-      }
+      if (!activeStroke) return;
+      context.restore();
+      const stroke = activeStroke;
       activeStroke = null;
+      if (stroke.points.length === 1) {
+        const p = stroke.points[0];
+        stroke.points.push({ x: Math.min(1, p.x + 0.002), y: Math.min(1, p.y + 0.002) });
+      }
+      const targetIndex = drawingOptionsRef.current.index;
+      setEdits(previous => {
+        setEditHistory(history => [
+          ...history.slice(-19),
+          previous.map(item => ({
+            ...item,
+            crop: { ...item.crop },
+            strokes: [...item.strokes],
+            stickers: [...(item.stickers || [])],
+          })),
+        ]);
+        return previous.map((edit, itemIndex) => itemIndex === targetIndex
+          ? { ...edit, strokes: [...edit.strokes, stroke] }
+          : edit);
+      });
+      requestAnimationFrame(() => {
+        context.clearRect(0, 0, bounds.width, bounds.height);
+      });
     };
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("pointermove", move);
@@ -456,7 +510,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       canvas.removeEventListener("pointercancel", finish);
       host.replaceChildren();
     };
-  }, [visible, activeTool, isImage, index, drawingColor, drawingSize, brushStyle, currentEdit.strokes, stageSize]);
+  }, [visible, activeTool, isImage, stageSize]);
 
   const pushEditHistory = () => {
     setEditHistory(previous => [

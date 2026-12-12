@@ -296,7 +296,14 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   assert.match(composer, /makeEditedImage\(/);
   assert.match(composer, /useState\(false\);\s*\n\s*const \[editHistory/);
   assert.match(composer, /testID="messenger-media-undo"/);
-  assert.match(composerStyles, /footerInputBar:\s*\{/);
+  assert.match(composer, /drawingOptionsRef\.current/);
+  assert.match(composer, /readAsDataURL/);
+  assert.match(composerStyles, /footerInputBar:\s*\{[^}]*minHeight:\s*48[^}]*borderRadius:\s*24/);
+  const screen = fs.readFileSync(path.join(__dirname, "../src/messenger/MessengerScreen.tsx"), "utf8");
+  const homeCapture = fs.readFileSync(path.join(__dirname, "../src/messenger/HomeCameraCaptureModal.tsx"), "utf8");
+  assert.match(screen, /testID="messenger-home-camera-fab"/);
+  assert.match(homeCapture, /testID="messenger-home-camera-save"/);
+  assert.match(homeCapture, /testID="messenger-home-camera-status"/);
   assert.match(composerStyles, /cropHandle:\s*\{[^}]*backgroundColor:\s*"transparent"/);
   assert.match(composerStyles, /cropCornerNW:\s*\{[^}]*borderTopWidth:\s*3,\s*borderLeftWidth:\s*3/);
   assert.match(composerStyles, /cropBottomBar:\s*\{/);
