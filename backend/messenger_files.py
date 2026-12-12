@@ -130,8 +130,8 @@ def _validated_metadata(name, size, client_mime, scope, duration_seconds, view_o
     mime = ALLOWED[suffix]
     if suffix == ".webm" and (client_mime or "").split(";")[0] == "audio/webm":
         mime = "audio/webm"
-    if view_once and (scope == "feed" or not mime.startswith("audio/")):
-        raise HTTPException(400, "L’écoute unique est réservée aux messages vocaux.")
+    if view_once and (scope == "feed" or not (mime.startswith("audio/") or mime.startswith("image/"))):
+        raise HTTPException(400, "La vue unique est réservée aux photos et aux messages vocaux.")
     if sticker and not mime.startswith("image/"):
         raise HTTPException(400, "Convertissez la vidéo en sticker animé avant l’envoi.")
     if duration_seconds is not None and (

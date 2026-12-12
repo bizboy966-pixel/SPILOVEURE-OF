@@ -162,6 +162,21 @@ test("an open contact menu raises its entire row above subsequent save buttons",
 });
 
 const editing = loadModule("mediaEditing.ts");
+const videoEditingExports = {};
+const videoEditingSource = fs.readFileSync(path.join(__dirname, "../src/messenger/videoEditing.ts"), "utf8");
+vm.runInNewContext(ts.transpileModule(videoEditingSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText, {
+  exports: videoEditingExports,
+  require: name => {
+    if (name === "./mediaEditing") return editing;
+    if (name === "./mediaFiles") return files;
+    throw new Error(`Unexpected module ${name}`);
+  },
+  File,
+  Blob,
+  URL,
+});
 const withinImage = rect => {
   assert.ok(rect.x >= -1e-8 && rect.y >= -1e-8);
   assert.ok(rect.width > 0 && rect.height > 0);
@@ -206,6 +221,21 @@ test("locked crop ratios survive each edge and cannot jump back to full size whe
   assert.ok(collapsed.width < .1, "A collapsed handle must stop at the minimum, not expand again");
 });
 
+test("crop pinch zoom stays within the image and preserves locked framing ratios", () => {
+  const freeCrop = { x: .2, y: .1, width: .6, height: .6 };
+  const zoomed = editing.zoomCropRect(freeCrop, 2, 2, undefined, .5, .4);
+  withinImage(zoomed);
+  assert.ok(Math.abs(zoomed.width - .3) < 1e-8);
+  assert.ok(Math.abs(zoomed.height - .3) < 1e-8);
+  assert.ok(Math.abs(zoomed.x - .35) < 1e-8);
+  assert.ok(Math.abs(zoomed.y - .25) < 1e-8);
+
+  const square = editing.cropForRatio(2, "square");
+  const squareZoomed = editing.zoomCropRect(square, 1.6, 2, 1);
+  withinImage(squareZoomed);
+  assert.ok(Math.abs(2 * squareZoomed.width / squareZoomed.height - 1) < 1e-8);
+});
+
 test("canvas preview and export place drawings and text using the same normalized positions", () => {
   function paint(width, height) {
     const operations = [];
@@ -232,6 +262,54 @@ test("canvas preview and export place drawings and text using the same normalize
   const text2 = exported.find(op => op[0] === "text");
   assert.equal(text2[2], text[2] * 2);
   assert.equal(text2[3], text[3] * 2);
+});
+
+test("photo edits paint selected stickers into the exported image", () => {
+  const operations = [];
+  const context = {
+    clearRect() {}, save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+    drawImage: (...args) => operations.push(args), beginPath() {}, moveTo() {}, lineTo() {},
+    stroke() {}, measureText: () => ({ width: 0 }), strokeText() {}, fillText() {},
+  };
+  editing.paintEditedCanvas(context, { naturalWidth: 200, naturalHeight: 100 }, {
+    rotation: 0, mirrored: false, filter: "none", strokes: [], overlayText: "", overlayColor: "#fff",
+    overlayX: .5, overlayY: .5, overlaySize: .075, overlayStyle: "classic", overlayAlign: "center",
+    overlayBackground: false, stickers: [{ key: "star", url: "blob:sticker", x: .5, y: .5, size: .25 }],
+  }, { x: 0, y: 0, width: 1, height: 1 }, 200, 100, true, {
+    star: { naturalWidth: 100, naturalHeight: 50 },
+  });
+  const stickerDraw = operations[operations.length - 1];
+  assert.equal(stickerDraw[0].naturalWidth, 100);
+  assert.deepEqual(stickerDraw.slice(1), [87.5, 43.75, 25, 12.5]);
+});
+
+test("media editor exposes full-screen tools, add/remove controls, and a bottom send action", () => {
+  const composer = fs.readFileSync(path.join(__dirname, "../src/messenger/MediaComposer.tsx"), "utf8");
+  for (const id of [
+    "messenger-media-download", "messenger-media-hd", "messenger-media-tool-crop",
+    "messenger-media-tool-stickers", "messenger-media-tool-text", "messenger-media-tool-draw",
+    "messenger-media-strip", "messenger-media-add", "messenger-media-remove-",
+    "messenger-media-add-footer", "messenger-media-confirm",
+  ]) assert.ok(composer.includes(id), `Expected editor control ${id}`);
+  assert.match(composer, /validateChatFiles\(nextFiles\)/);
+  assert.match(composer, /makeEditedImage\(file, edit, hdQuality\)/);
+});
+
+test("video export keeps untouched HD clips and re-encodes cropped or standard-quality clips", () => {
+  const edit = {
+    rotation: 0, mirrored: false, crop: { x: 0, y: 0, width: 1, height: 1 },
+  };
+  assert.equal(videoEditingExports.videoNeedsProcessing(edit, true), false);
+  assert.equal(videoEditingExports.videoNeedsProcessing(edit, false), true);
+  assert.equal(videoEditingExports.videoNeedsProcessing({
+    ...edit, crop: { x: .1, y: 0, width: .8, height: 1 },
+  }, true), true);
+
+  const composer = fs.readFileSync(path.join(__dirname, "../src/messenger/MediaComposer.tsx"), "utf8");
+  assert.match(composer, /accessibilityLabel=\{isVideo \? "Recadrer la vidéo"/);
+  assert.match(composer, /makeEditedVideo\(file, edit, hdQuality\)/);
+  assert.match(videoEditingSource, /captureStream\(30\)/);
+  assert.match(videoEditingSource, /createMediaElementSource\(video\)/);
 });
 
 test("Chat composer integrates direct camera capture for photos and videos with clean stream teardown", () => {

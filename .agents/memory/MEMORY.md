@@ -31,3 +31,4 @@
 - [Dates MongoDB et fuseaux horaires](mongodb-datetime-comparisons.md) — normaliser les dates relues sans fuseau avant toute comparaison avec une date UTC.
 - [Cache hors ligne du site](offline-site-content.md) — garder hors ligne uniquement les contenus non sensibles; exclure les données personnelles et financières.
 - [Statistiques financières admin](finance-statistics-policy.md) — séparer les nouveaux crédits; ancien solde d’abord puis prorata; bénéfice de 500 XOF par première activation payée L1.
+- [Recadrage des vidéos du Chat](chat-video-editing.md) — réencoder les vidéos recadrées, mais conserver l’original intact en HD sans modification.

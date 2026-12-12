@@ -1,6 +1,7 @@
 export type CropRect = { x: number; y: number; width: number; height: number };
 export type CropRatio = "original" | "square" | "portrait" | "wide" | "free";
 export type MediaStroke = { color: string; width: number; points: { x: number; y: number }[] };
+export type MediaSticker = { key: string; url: string; x: number; y: number; size: number };
 export type MediaEdit = {
   rotation: number;
   mirrored: boolean;
@@ -16,6 +17,7 @@ export type MediaEdit = {
   overlayStyle: "classic" | "serif" | "mono";
   overlayBackground: boolean;
   strokes: MediaStroke[];
+  stickers: MediaSticker[];
 };
 
 export const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
@@ -62,6 +64,43 @@ export function moveCropRect(crop: CropRect, dx: number, dy: number): CropRect {
     x: Math.max(0, Math.min(1 - crop.width, crop.x + dx)),
     y: Math.max(0, Math.min(1 - crop.height, crop.y + dy)),
   };
+}
+
+export function zoomCropRect(
+  crop: CropRect,
+  scale: number,
+  sourceAspect: number,
+  targetAspect?: number,
+  focusX = crop.x + crop.width / 2,
+  focusY = crop.y + crop.height / 2,
+): CropRect {
+  const minSize = 0.035;
+  const normalizedRatio = targetAspect ? targetAspect / Math.max(0.001, sourceAspect) : undefined;
+  let factor = 1 / Math.max(0.05, Math.min(20, scale));
+  const minFactor = Math.max(minSize / crop.width, minSize / crop.height);
+  const maxFactor = Math.min(1 / crop.width, 1 / crop.height);
+  factor = Math.max(minFactor, Math.min(maxFactor, factor));
+
+  let width = crop.width * factor;
+  let height = crop.height * factor;
+  if (normalizedRatio) {
+    if (width / height > normalizedRatio) width = height * normalizedRatio;
+    else height = width / normalizedRatio;
+    if (width > 1) {
+      width = 1;
+      height = 1 / normalizedRatio;
+    }
+    if (height > 1) {
+      height = 1;
+      width = normalizedRatio;
+    }
+  }
+
+  const relativeFocusX = (focusX - crop.x) / crop.width;
+  const relativeFocusY = (focusY - crop.y) / crop.height;
+  const x = Math.max(0, Math.min(1 - width, focusX - relativeFocusX * width));
+  const y = Math.max(0, Math.min(1 - height, focusY - relativeFocusY * height));
+  return { x, y, width, height };
 }
 
 export function resizeCropRect(
@@ -166,6 +205,7 @@ export function paintEditedCanvas(
   width: number,
   height: number,
   includeAnnotations: boolean,
+  stickerImages: Record<string, HTMLImageElement> = {},
 ): void {
   const sourceWidth = image.naturalWidth;
   const sourceHeight = image.naturalHeight;
@@ -199,55 +239,70 @@ export function paintEditedCanvas(
     context.stroke();
   });
 
-  if (!edit.overlayText.trim()) return;
-  const fontSize = Math.max(12, height * edit.overlaySize);
-  const fontFamily = edit.overlayStyle === "serif" ? "Georgia, serif"
-    : edit.overlayStyle === "mono" ? "ui-monospace, monospace"
-      : "system-ui, sans-serif";
-  context.font = `800 ${fontSize}px ${fontFamily}`;
-  context.textAlign = edit.overlayAlign;
-  context.textBaseline = "middle";
-  context.lineJoin = "round";
-  context.lineWidth = Math.max(1, fontSize * .11);
-  context.strokeStyle = "rgba(0,0,0,.76)";
-  context.fillStyle = edit.overlayColor;
-  const maxTextWidth = width * .84;
-  const lines = wrapText(context, edit.overlayText, maxTextWidth);
-  const lineHeight = fontSize * 1.18;
-  const centerY = edit.overlayY * height;
-  const anchorX = edit.overlayX * width;
-  if (edit.overlayBackground) {
-    const textWidth = Math.max(1, ...lines.map(line => context.measureText(line).width));
-    const paddingX = fontSize * .34;
-    const paddingY = fontSize * .18;
-    const backgroundWidth = Math.min(width * .92, textWidth + paddingX * 2);
-    const backgroundLeft = edit.overlayAlign === "center"
-      ? anchorX - backgroundWidth / 2
-      : edit.overlayAlign === "right" ? anchorX - backgroundWidth : anchorX;
-    const backgroundTop = centerY - ((lines.length - 1) * lineHeight) / 2 - fontSize / 2 - paddingY;
-    context.save();
-    context.fillStyle = "rgba(0,0,0,.56)";
-    context.beginPath();
-    if (typeof context.roundRect === "function") {
-      context.roundRect(backgroundLeft, backgroundTop, backgroundWidth, lineHeight * lines.length + paddingY * 2, fontSize * .16);
-    } else {
-      context.rect(backgroundLeft, backgroundTop, backgroundWidth, lineHeight * lines.length + paddingY * 2);
+  if (edit.overlayText.trim()) {
+    const fontSize = Math.max(12, height * edit.overlaySize);
+    const fontFamily = edit.overlayStyle === "serif" ? "Georgia, serif"
+      : edit.overlayStyle === "mono" ? "ui-monospace, monospace"
+        : "system-ui, sans-serif";
+    context.font = `800 ${fontSize}px ${fontFamily}`;
+    context.textAlign = edit.overlayAlign;
+    context.textBaseline = "middle";
+    context.lineJoin = "round";
+    context.lineWidth = Math.max(1, fontSize * .11);
+    context.strokeStyle = "rgba(0,0,0,.76)";
+    context.fillStyle = edit.overlayColor;
+    const maxTextWidth = width * .84;
+    const lines = wrapText(context, edit.overlayText, maxTextWidth);
+    const lineHeight = fontSize * 1.18;
+    const centerY = edit.overlayY * height;
+    const anchorX = edit.overlayX * width;
+    if (edit.overlayBackground) {
+      const textWidth = Math.max(1, ...lines.map(line => context.measureText(line).width));
+      const paddingX = fontSize * .34;
+      const paddingY = fontSize * .18;
+      const backgroundWidth = Math.min(width * .92, textWidth + paddingX * 2);
+      const backgroundLeft = edit.overlayAlign === "center"
+        ? anchorX - backgroundWidth / 2
+        : edit.overlayAlign === "right" ? anchorX - backgroundWidth : anchorX;
+      const backgroundTop = centerY - ((lines.length - 1) * lineHeight) / 2 - fontSize / 2 - paddingY;
+      context.save();
+      context.fillStyle = "rgba(0,0,0,.56)";
+      context.beginPath();
+      if (typeof context.roundRect === "function") {
+        context.roundRect(backgroundLeft, backgroundTop, backgroundWidth, lineHeight * lines.length + paddingY * 2, fontSize * .16);
+      } else {
+        context.rect(backgroundLeft, backgroundTop, backgroundWidth, lineHeight * lines.length + paddingY * 2);
+      }
+      context.fill();
+      context.restore();
     }
-    context.fill();
-    context.restore();
+    lines.forEach((line, index) => {
+      const y = centerY + (index - (lines.length - 1) / 2) * lineHeight;
+      context.strokeText(line, anchorX, y, maxTextWidth);
+      context.fillText(line, anchorX, y, maxTextWidth);
+    });
   }
-  lines.forEach((line, index) => {
-    const y = centerY + (index - (lines.length - 1) / 2) * lineHeight;
-    context.strokeText(line, anchorX, y, maxTextWidth);
-    context.fillText(line, anchorX, y, maxTextWidth);
+
+  (edit.stickers || []).forEach(sticker => {
+    const image = stickerImages[sticker.key];
+    if (!image?.naturalWidth || !image.naturalHeight) return;
+    const stickerWidth = Math.min(width, height) * sticker.size;
+    const stickerHeight = stickerWidth * image.naturalHeight / image.naturalWidth;
+    context.drawImage(
+      image,
+      sticker.x * width - stickerWidth / 2,
+      sticker.y * height - stickerHeight / 2,
+      stickerWidth,
+      stickerHeight,
+    );
   });
 }
 
-export async function makeEditedImage(file: File, edit: MediaEdit): Promise<File> {
+export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): Promise<File> {
   if (typeof document === "undefined") return file;
   const needsEdit = edit.rotation !== 0 || edit.mirrored || edit.crop.x !== 0 || edit.crop.y !== 0
     || edit.crop.width !== 1 || edit.crop.height !== 1 || edit.filter !== "none"
-    || !!edit.overlayText.trim() || edit.strokes.length > 0;
+    || !!edit.overlayText.trim() || edit.strokes.length > 0 || (edit.stickers || []).length > 0 || !hd;
   if (!needsEdit) return file;
 
   const sourceUrl = URL.createObjectURL(file);
@@ -261,7 +316,7 @@ export async function makeEditedImage(file: File, edit: MediaEdit): Promise<File
     const oriented = rotatedDimensions(image.naturalWidth, image.naturalHeight, edit.rotation);
     const outputWidth = edit.crop.width * oriented.width;
     const outputHeight = edit.crop.height * oriented.height;
-    const outputScale = Math.min(1, 2200 / Math.max(outputWidth, outputHeight));
+    const outputScale = Math.min(1, (hd ? 4096 : 1600) / Math.max(outputWidth, outputHeight));
     const width = Math.max(1, Math.round(outputWidth * outputScale));
     const height = Math.max(1, Math.round(outputHeight * outputScale));
     const canvas = document.createElement("canvas");
@@ -269,7 +324,17 @@ export async function makeEditedImage(file: File, edit: MediaEdit): Promise<File
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("L’éditeur d’image n’est pas disponible.");
-    paintEditedCanvas(context, image, edit, edit.crop, width, height, true);
+    const stickerImages = await Promise.all((edit.stickers || []).map(async sticker => {
+      const element = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const stickerImage = new window.Image();
+        stickerImage.crossOrigin = "anonymous";
+        stickerImage.onload = () => resolve(stickerImage);
+        stickerImage.onerror = () => reject(new Error("Impossible de charger un sticker."));
+        stickerImage.src = sticker.url;
+      });
+      return [sticker.key, element] as const;
+    }));
+    paintEditedCanvas(context, image, edit, edit.crop, width, height, true, Object.fromEntries(stickerImages));
     const mime = file.type === "image/png" ? "image/png" : "image/jpeg";
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(value => value ? resolve(value) : reject(new Error("Impossible d’exporter l’image.")), mime, .92);

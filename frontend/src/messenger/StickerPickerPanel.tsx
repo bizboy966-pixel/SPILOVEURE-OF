@@ -33,10 +33,11 @@ type Props = {
   darkMode: boolean;
   error?: string;
   onSelect: (file: Attachment) => void;
-  onCreate: () => void;
+  onCreate?: () => void;
+  showCreate?: boolean;
 };
 
-export default function StickerPickerPanel({ stickers, savedStickers, packStickers, builtinStickers, darkMode, error, onSelect, onCreate }: Props) {
+export default function StickerPickerPanel({ stickers, savedStickers, packStickers, builtinStickers, darkMode, error, onSelect, onCreate, showCreate = true }: Props) {
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLowerCase();
   const savedIds = new Set(savedStickers.map(file => file.id));
@@ -61,10 +62,10 @@ export default function StickerPickerPanel({ stickers, savedStickers, packSticke
       </View>
       <View style={styles.sectionHeading}>
         <Text style={[styles.sectionTitle, darkMode && styles.textDark]}>Stickers</Text>
-        <TouchableOpacity onPress={onCreate} style={styles.createButton} accessibilityRole="button" accessibilityLabel="Créer un sticker depuis une photo ou une vidéo" testID="messenger-create-sticker">
+          {showCreate && <TouchableOpacity onPress={onCreate} style={styles.createButton} accessibilityRole="button" accessibilityLabel="Créer un sticker depuis une photo ou une vidéo" testID="messenger-create-sticker">
           <Ionicons name="create-outline" size={17} color="#1769e8" />
           <Text style={styles.createText}>Créer un sticker</Text>
-        </TouchableOpacity>
+          </TouchableOpacity>}
       </View>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       <ScrollView contentContainerStyle={styles.grid} keyboardShouldPersistTaps="always">
@@ -92,12 +93,12 @@ export default function StickerPickerPanel({ stickers, savedStickers, packSticke
             <StickerThumbnail file={file} darkMode={darkMode} />
           </TouchableOpacity>
         ))}
-        <Text style={styles.attribution}>Twemoji © Twitter et contributeurs · CC BY 4.0{'\n'}github.com/twitter/twemoji · creativecommons.org/licenses/by/4.0/</Text>
-        <TouchableOpacity onPress={onCreate} style={[styles.createTile, darkMode && styles.tileDark]} accessibilityLabel="Créer un sticker" testID="messenger-create-sticker-tile">
+        {showCreate && <Text style={styles.attribution}>Twemoji © Twitter et contributeurs · CC BY 4.0{'\n'}github.com/twitter/twemoji · creativecommons.org/licenses/by/4.0/</Text>}
+        {showCreate && <TouchableOpacity onPress={onCreate} style={[styles.createTile, darkMode && styles.tileDark]} accessibilityLabel="Créer un sticker" testID="messenger-create-sticker-tile">
           <Ionicons name="add-circle-outline" size={28} color="#1769e8" />
           <Text style={styles.createTileText}>Créer</Text>
-        </TouchableOpacity>
-        {!shownRecent.length && !shownSaved.length && !shownUserPack.length && !shownBuiltin.length && <Text style={[styles.emptyText, darkMode && styles.textMutedDark]}>{query ? "Aucun sticker trouvé." : "Les stickers que vous créez apparaîtront ici."}</Text>}
+        </TouchableOpacity>}
+        {!shownRecent.length && !shownSaved.length && !shownUserPack.length && !shownBuiltin.length && <Text style={[styles.emptyText, darkMode && styles.textMutedDark]}>{query ? "Aucun sticker trouvé." : showCreate ? "Les stickers que vous créez apparaîtront ici." : "Aucun sticker disponible."}</Text>}
       </ScrollView>
     </View>
   );

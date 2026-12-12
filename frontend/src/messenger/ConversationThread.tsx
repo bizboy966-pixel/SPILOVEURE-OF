@@ -398,6 +398,13 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       .slice(0, 24),
     [messages, userId],
   );
+  const composerStickers = useMemo(
+    () => Array.from(new Map(
+      [...recentStickers, ...savedStickers, ...packStickers, ...builtinStickers]
+        .map(file => [file.id, file] as const),
+    ).values()),
+    [recentStickers, savedStickers, packStickers, builtinStickers],
+  );
   const clearFailedMessage = (clientId: string) => setFailedMessages(previous => {
     if (!previous[clientId]) return previous;
     const next = { ...previous };
@@ -2356,6 +2363,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       <MediaComposer
         visible={!!pendingMedia}
         files={pendingMedia || []}
+        stickerFiles={composerStickers}
         initialCaption={pendingStickerCreation ? "" : text}
         allowViewOnce={!pendingStickerCreation}
         onClose={() => { setPendingMedia(null); setPendingStickerCreation(false); }}
