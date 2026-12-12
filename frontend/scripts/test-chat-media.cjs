@@ -256,3 +256,25 @@ test("Chat composer integrates direct camera capture for photos and videos with 
   assert.match(camera, /useEffect\([\s\S]*?\}, \[visible\]\);/);
   assert.doesNotMatch(camera, /ActivityIndicator/);
 });
+
+test("Chat attachment sheet separates gallery, camera, location, contacts, and documents", () => {
+  const thread = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
+  const sheetStart = thread.indexOf('testID="messenger-attachment-sheet"');
+  const sheetEnd = thread.indexOf("</Modal>", sheetStart);
+  assert.ok(sheetStart >= 0 && sheetEnd > sheetStart, "attachment sheet is rendered");
+  const sheet = thread.slice(sheetStart, sheetEnd);
+
+  for (const id of [
+    "messenger-action-gallery",
+    "messenger-action-camera",
+    "messenger-action-location",
+    "messenger-action-contact",
+    "messenger-action-document",
+  ]) assert.ok(sheet.includes(`testID="${id}"`), `${id} action exists`);
+  assert.match(sheet, /attachFile\("image\/\*,video\/\*"\)/);
+  assert.match(sheet, /attachFile\("application\/pdf,audio\/\*/);
+  assert.match(thread, /navigator\.geolocation\.getCurrentPosition/);
+  assert.match(thread, /maps\.google\.com\/\?q=\$\{latitude\},\$\{longitude\}/);
+  assert.doesNotMatch(sheet, /Sondage|Événement|Images d’IA/);
+  assert.ok(sheet.includes('testID="messenger-silent-toggle"'), "silent sending remains available");
+});
