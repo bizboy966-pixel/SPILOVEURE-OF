@@ -376,6 +376,30 @@ test("status creation includes styled text, clipped audio, and multi-photo layou
   assert.equal(JSON.stringify(statusMediaTools.layoutCell("grid", 3, 4)), JSON.stringify({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 }));
 });
 
+test("status voice uses hold, left-swipe cancellation, a waveform preview, delete, and explicit publish", () => {
+  const voiceEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusVoiceEditor.tsx"), "utf8");
+  const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
+  for (const id of [
+    "status-voice-hold-button", "status-voice-wave-card", "status-voice-recording-footer",
+    "status-voice-review-footer", "status-voice-preview-play", "status-voice-delete",
+    "status-voice-publish", "status-voice-mode-photo", "status-voice-mode-message",
+  ]) assert.ok(voiceEditor.includes(id), `Expected status voice control ${id}`);
+  assert.match(voiceEditor, /onTouchStart=\{startTouch\}/);
+  assert.match(voiceEditor, /onTouchMove=\{moveTouch\}/);
+  assert.match(voiceEditor, /elapsedTouchX - x >= 84/);
+  assert.match(voiceEditor, /Faire glisser pour annuler/);
+  assert.match(voiceEditor, /Relâchez pour annuler/);
+  assert.match(statusStories, /statusVoiceDiscard\.current = cancel/);
+  assert.match(statusStories, /statusVoiceUrl/);
+  assert.match(statusStories, /onPublish=\{\(\) => void publishStatusVoice\(\)\}/);
+  const stopHandler = statusStories.slice(
+    statusStories.indexOf("recorder.onstop = () => {"),
+    statusStories.indexOf("setStatusVoiceRecording(true);", statusStories.indexOf("recorder.onstop = () => {")),
+  );
+  assert.match(stopHandler, /setStatusVoiceUrl/);
+  assert.doesNotMatch(stopHandler, /messengerApi\.feedFile/);
+});
+
 test("photo edits paint emoji stickers and blur brush strokes into exported images", () => {
   const filledRects = [];
   const texts = [];
