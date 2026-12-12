@@ -89,7 +89,7 @@ export default function StatusAddSheet({
               accessibilityLabel="Fermer"
               testID="status-add-close"
             >
-              <Ionicons name="close" size={24} color="#fff" />
+              <Ionicons name="close" size={24} color={chatVisual.brand} />
             </TouchableOpacity>
             <Text style={styles.title}>Ajouter un statut</Text>
             <View style={styles.headerSpacer} />
@@ -103,7 +103,7 @@ export default function StatusAddSheet({
               testID="status-add-text"
             >
               <View style={styles.actionCircle}>
-                <Ionicons name="pencil" size={22} color="#fff" />
+                <Ionicons name="pencil" size={22} color={chatVisual.brand} />
               </View>
               <Text style={styles.actionLabel}>Texte</Text>
             </TouchableOpacity>
@@ -115,7 +115,7 @@ export default function StatusAddSheet({
               testID="status-add-music"
             >
               <View style={styles.actionCircle}>
-                <Ionicons name="musical-notes" size={22} color="#fff" />
+                <Ionicons name="musical-notes" size={22} color={chatVisual.brand} />
               </View>
               <Text style={styles.actionLabel}>Musique</Text>
             </TouchableOpacity>
@@ -127,7 +127,7 @@ export default function StatusAddSheet({
               testID="status-add-layout"
             >
               <View style={styles.actionCircle}>
-                <Ionicons name="grid-outline" size={22} color="#fff" />
+                <Ionicons name="grid-outline" size={22} color={chatVisual.brand} />
               </View>
               <Text style={styles.actionLabel}>Composition</Text>
             </TouchableOpacity>
@@ -139,7 +139,7 @@ export default function StatusAddSheet({
               testID="status-add-voice"
             >
               <View style={styles.actionCircle}>
-                <Ionicons name="mic" size={22} color="#fff" />
+                <Ionicons name="mic" size={22} color={chatVisual.brand} />
               </View>
               <Text style={styles.actionLabel}>Vocal</Text>
             </TouchableOpacity>
@@ -153,7 +153,7 @@ export default function StatusAddSheet({
               testID="status-add-recents"
             >
               <Text style={styles.filterText}>{folderLabel}</Text>
-              <Ionicons name={folderMenuOpen ? "caret-up" : "caret-down"} size={14} color="#d6dfec" />
+              <Ionicons name={folderMenuOpen ? "caret-up" : "caret-down"} size={14} color="#64748b" />
             </TouchableOpacity>
           </View>
 
@@ -226,7 +226,7 @@ export default function StatusAddSheet({
                     >
                       {item.isVideo ? (
                         <View style={styles.videoThumb}>
-                          <Ionicons name="videocam" size={28} color="#dce6f5" />
+                          <Ionicons name="videocam" size={28} color={chatVisual.brand} />
                           <Text style={styles.videoThumbName} numberOfLines={1}>{item.file.name}</Text>
                         </View>
                       ) : (
@@ -268,7 +268,7 @@ export default function StatusAddSheet({
             accessibilityLabel="Parcourir les dossiers et la galerie"
             testID="status-add-browse"
           >
-            <Ionicons name="albums-outline" size={23} color="#fff" />
+              <Ionicons name="albums-outline" size={23} color="#fff" />
           </TouchableOpacity>
         </View>
       </View>
@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 620,
     height: "94%",
-    backgroundColor: "#111820",
+    backgroundColor: "#fff",
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     overflow: "hidden",
@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "rgba(255,255,255,.28)",
+    backgroundColor: "#cbd5e1",
   },
   header: {
     flexDirection: "row",
@@ -319,7 +319,7 @@ const styles = StyleSheet.create({
   },
   title: {
     flex: 1,
-    color: "#fff",
+    color: "#17304f",
     fontSize: 19,
     fontWeight: "700",
     textAlign: "center",
@@ -344,12 +344,12 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: "#232d37",
+    backgroundColor: "#eaf2ff",
     alignItems: "center",
     justifyContent: "center",
   },
   actionLabel: {
-    color: "#e6edf7",
+    color: "#25364b",
     fontSize: 12.5,
     fontWeight: "600",
     textAlign: "center",
@@ -368,7 +368,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   filterText: {
-    color: "#dce6f5",
+    color: "#26384f",
     fontSize: 16,
     fontWeight: "700",
   },
@@ -382,13 +382,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: "#1b2530",
+    backgroundColor: "#f1f5f9",
   },
   folderOptionActive: {
     backgroundColor: chatVisual.brand,
   },
   folderOptionText: {
-    color: "#b7c4d6",
+    color: "#58677b",
     fontSize: 12.5,
     fontWeight: "700",
   },
@@ -407,7 +407,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   tile: {
-    backgroundColor: "#19222c",
+    backgroundColor: "#fff",
     overflow: "hidden",
     position: "relative",
   },
@@ -415,10 +415,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#18212b",
+    backgroundColor: "#f0f6ff",
   },
   cameraLabel: {
-    color: "#c7d4e5",
+    color: "#25364b",
     fontSize: 14,
     fontWeight: "600",
   },
@@ -432,10 +432,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 8,
     gap: 6,
-    backgroundColor: "#1d2936",
+    backgroundColor: "#eef4fb",
   },
   videoThumbName: {
-    color: "#c7d4e5",
+    color: "#4b5b70",
     fontSize: 11,
     textAlign: "center",
   },
@@ -451,20 +451,22 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   permissionBanner: {
-    backgroundColor: "#16202b",
+    backgroundColor: "#f4f8ff",
+    borderWidth: 1,
+    borderColor: "#e1eaf5",
     padding: 14,
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   permissionTitle: {
-    color: "#fff",
+    color: "#17304f",
     fontSize: 14,
     fontWeight: "800",
     textAlign: "center",
   },
   permissionCopy: {
-    color: "#9eb0c7",
+    color: "#66758a",
     fontSize: 12,
     lineHeight: 16,
     textAlign: "center",
@@ -482,20 +484,20 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   emptyGalleryTile: {
-    backgroundColor: "#16202b",
+    backgroundColor: "#f7faff",
     padding: 14,
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   emptyGalleryTitle: {
-    color: "#e6edf7",
+    color: "#25364b",
     fontSize: 13.5,
     fontWeight: "700",
     textAlign: "center",
   },
   emptyGallerySub: {
-    color: "#8fa2b9",
+    color: "#718096",
     fontSize: 11.5,
     lineHeight: 16,
     textAlign: "center",
@@ -507,14 +509,14 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 16,
-    backgroundColor: "#232d37",
+    backgroundColor: chatVisual.brand,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,.12)",
+    borderColor: "#d8e7ff",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
+    shadowColor: chatVisual.brand,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: .35,
+    shadowOpacity: .2,
     shadowRadius: 8,
     elevation: 6,
   },
