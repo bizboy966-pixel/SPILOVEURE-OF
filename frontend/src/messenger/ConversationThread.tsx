@@ -1283,10 +1283,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       if (typeof window !== "undefined") window.alert(error?.detail || error?.message || "Impossible d’envoyer ce sticker.");
     }
   };
-  const attachFile = () => {
+  const attachFile = (accept = "image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt") => {
     if (!canSend || typeof document === "undefined") return;
     const input = document.createElement("input"); input.type = "file"; input.multiple = true;
-    input.accept = "image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt";
+    input.accept = accept;
     input.onchange = async () => {
       try {
         const files = Array.from(input.files || []).map(normalizeMediaFile);
@@ -1297,6 +1297,29 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       } catch (e: any) { window.alert(e?.detail || e.message || "Envoi du fichier impossible."); }
     };
     input.click();
+  };
+  const shareCurrentLocation = () => {
+    setComposerActionsOpen(false);
+    if (!canSend || typeof navigator === "undefined" || !navigator.geolocation) {
+      if (typeof window !== "undefined") window.alert("La localisation n’est pas disponible sur cet appareil.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        const latitude = position.coords.latitude;
+        const longitude = position.coords.longitude;
+        void send({ text: `Localisation : https://maps.google.com/?q=${latitude},${longitude}` });
+      },
+      error => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? "Autorisez l’accès à votre position pour la partager."
+          : error.code === error.TIMEOUT
+            ? "La récupération de votre position a pris trop de temps."
+            : "Impossible de récupérer votre position.";
+        if (typeof window !== "undefined") window.alert(message);
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
+    );
   };
   const handleCameraCapture = (rawFile: File) => {
     try {
@@ -2125,12 +2148,42 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       <Modal visible={composerActionsOpen} transparent animationType="fade" onRequestClose={() => setComposerActionsOpen(false)}>
         <View style={styles.composerActionsBackdrop}>
           <TouchableOpacity style={styles.composerActionsDismiss} onPress={() => setComposerActionsOpen(false)} accessibilityLabel="Fermer les options" />
-          <View style={styles.composerActionsSheet}>
-            <Text style={styles.actionsTitle}>Ajouter au message</Text>
-            <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); setCameraOpen(true); }} testID="messenger-action-camera"><Ionicons name="camera-outline" size={20} color={blue} /><Text style={styles.composerActionText}>Caméra directe (photo ou vidéo)</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); attachFile(); }}><Ionicons name="attach" size={20} color={blue} /><Text style={styles.composerActionText}>Photo, vidéo ou fichier</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); openContactShare(); }}><Ionicons name="person-add-outline" size={20} color={blue} /><Text style={styles.composerActionText}>Partager un contact</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.composerActionRow} onPress={() => { setSilent(value => !value); setComposerActionsOpen(false); }} accessibilityRole="checkbox" accessibilityState={{ checked: silent }} testID="messenger-silent-toggle"><Ionicons name={silent ? "notifications-off" : "notifications-outline"} size={20} color={blue} /><Text style={styles.composerActionText}>{silent ? "Désactiver l’envoi silencieux" : "Activer l’envoi silencieux"}</Text></TouchableOpacity>
+          <View style={[styles.composerActionsSheet, darkMode && styles.composerActionsSheetDark]} testID="messenger-attachment-sheet">
+            <View style={styles.composerSheetTop}>
+              <View style={styles.composerSheetHandle} />
+              <TouchableOpacity
+                onPress={() => setSilent(value => !value)}
+                style={styles.composerSilentToggle}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: silent }}
+                accessibilityLabel={silent ? "Désactiver l’envoi silencieux" : "Activer l’envoi silencieux"}
+                testID="messenger-silent-toggle"
+              >
+                <Ionicons name={silent ? "notifications-off" : "notifications-outline"} size={20} color={silent ? blue : muted} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.composerActionGrid}>
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); attachFile("image/*,video/*"); }} accessibilityRole="button" accessibilityLabel="Ouvrir la galerie photo et vidéo" testID="messenger-action-gallery">
+                <View style={[styles.composerActionIcon, styles.galleryActionIcon]}><Ionicons name="images-outline" size={23} color="#1976e8" /></View>
+                <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Galerie</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); setCameraOpen(true); }} accessibilityRole="button" testID="messenger-action-camera">
+                <View style={[styles.composerActionIcon, styles.cameraActionIcon]}><Ionicons name="camera-outline" size={23} color="#e83e8c" /></View>
+                <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Caméra</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.composerActionTile} onPress={shareCurrentLocation} accessibilityRole="button" testID="messenger-action-location">
+                <View style={[styles.composerActionIcon, styles.locationActionIcon]}><Ionicons name="location-outline" size={23} color="#13b88a" /></View>
+                <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Localisation</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); openContactShare(); }} accessibilityRole="button" testID="messenger-action-contact">
+                <View style={[styles.composerActionIcon, styles.contactActionIcon]}><Ionicons name="person-outline" size={23} color="#1689d9" /></View>
+                <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Contact</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); attachFile("application/pdf,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt"); }} accessibilityRole="button" testID="messenger-action-document">
+                <View style={[styles.composerActionIcon, styles.documentActionIcon]}><Ionicons name="document-text-outline" size={23} color="#7853df" /></View>
+                <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Document</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2400,7 +2453,23 @@ const styles = StyleSheet.create({
   composerInputBarDark: { backgroundColor: "#1b2635", borderColor: "#344153" },
   composerIcon: { width: 37, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 }, inputShell: { flex: 1, flexBasis: 0, flexShrink: 1, flexDirection: "row", alignItems: "flex-end", minWidth: 0, minHeight: 42, backgroundColor: "#f2f5f9", borderRadius: 21, paddingLeft: 11, paddingRight: 5 }, input: { flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, maxHeight: 176, minHeight: 42, borderRadius: 21, backgroundColor: "transparent", paddingHorizontal: 3, paddingTop: 10, paddingBottom: 8, color: ink, fontSize: 16, lineHeight: 22, outlineStyle: "none" as any }, inputAttach: { width: 36, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   sendButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }, recordButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0, shadowColor: blue, shadowOffset: { width: 0, height: 3 }, shadowOpacity: .24, shadowRadius: 6, elevation: 4 }, recordButtonWeb: { touchAction: "none" as any }, sendLogo: { width: 37, height: 37, borderRadius: 19, backgroundColor: "#fff" },
-  composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end", paddingHorizontal: 12, paddingBottom: 16 }, composerActionsDismiss: { flex: 1 }, composerActionsSheet: { backgroundColor: "#fff", borderRadius: 22, padding: 12 }, actionsTitle: { color: ink, fontSize: 16, fontWeight: "800", paddingHorizontal: 9, paddingBottom: 8 }, composerActionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 10, borderTopWidth: 1, borderColor: "#edf0f5" }, composerActionText: { color: ink, fontSize: 14, fontWeight: "600" },
+   composerActionsBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "flex-end" },
+   composerActionsDismiss: { flex: 1 },
+   composerActionsSheet: { backgroundColor: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 22 },
+   composerActionsSheetDark: { backgroundColor: "#111a24" },
+   composerSheetTop: { height: 30, alignItems: "center", justifyContent: "center" },
+   composerSheetHandle: { width: 40, height: 4, borderRadius: 3, backgroundColor: "#9aa4b2" },
+   composerSilentToggle: { position: "absolute", right: 8, top: 0, width: 34, height: 30, alignItems: "center", justifyContent: "center" },
+   composerActionGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-start" },
+   composerActionTile: { width: "25%", minHeight: 82, alignItems: "center", justifyContent: "flex-start", paddingTop: 5 },
+   composerActionIcon: { width: 58, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+   galleryActionIcon: { backgroundColor: "#f1f6ff", borderColor: "#dce8fa" },
+   cameraActionIcon: { backgroundColor: "#fff3f8", borderColor: "#f9dfeb" },
+   locationActionIcon: { backgroundColor: "#effbf7", borderColor: "#d4f2e8" },
+   contactActionIcon: { backgroundColor: "#eff8ff", borderColor: "#d7edfb" },
+   documentActionIcon: { backgroundColor: "#f5f1ff", borderColor: "#e4dafd" },
+   composerActionLabel: { color: ink, fontSize: 12, fontWeight: "600", textAlign: "center", marginTop: 6 },
+   composerActionLabelDark: { color: "#edf2f8" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,28,50,.35)", justifyContent: "center", alignItems: "center", padding: 20 }, forwardModal: { backgroundColor: "#fff", borderRadius: 18, padding: 18, width: "100%", maxWidth: 380 }, modalTitle: { fontSize: 18, fontWeight: "800", color: ink, marginBottom: 12 }, targetRow: { minHeight: 48, borderBottomWidth: 1, borderColor: "#edf0f4", flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, targetName: { color: ink, fontWeight: "700" }, deleteOption: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 11, borderBottomWidth: 1, borderColor: "#edf0f4" }, deleteCancel: { alignItems: "flex-end", paddingTop: 10 },
   copyToastWrap: { position: "absolute", bottom: 76, left: 0, right: 0, alignItems: "center", zIndex: 40 },
   copyToast: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(16,32,66,0.92)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
