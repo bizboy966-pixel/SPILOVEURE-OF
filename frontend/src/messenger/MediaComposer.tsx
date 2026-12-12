@@ -1346,7 +1346,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet} testID="messenger-media-composer">
-          {showTopChrome && <View style={[styles.header, !isCropMode && styles.headerFloating]}>
+          {showTopChrome && <View style={styles.header}>
             <TouchableOpacity
               onPress={onClose}
               disabled={sending || downloading}
@@ -1446,8 +1446,9 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               style={isCropMode ? styles.stageAreaCrop : styles.stageArea}
               onLayout={event => {
                 const { width, height } = event.nativeEvent.layout;
-                if (width > 1 && height > 1) {
-                  setStageBounds({ width, height });
+                const innerHeight = Math.max(1, height - 8);
+                if (width > 1 && innerHeight > 1) {
+                  setStageBounds({ width, height: innerHeight });
                 }
               }}
             >
@@ -1593,6 +1594,51 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                   <Text style={styles.fileSize}>{Math.max(1, Math.round(currentFile.size / 1024))} Ko · sera envoyé avec les médias</Text>
                 </View>
               )}
+              {activeTool === "view" && <View style={styles.mediaStripOverlay}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.mediaStrip}
+                  accessibilityLabel="Médias sélectionnés"
+                  testID="messenger-media-strip"
+                >
+                  {composerFiles.map((file, itemIndex) => (
+                    <View key={`${file.name}-${itemIndex}`} style={styles.mediaThumbWrap}>
+                      <TouchableOpacity
+                        onPress={() => changeFile(itemIndex)}
+                        style={[styles.mediaThumb, itemIndex === index && styles.mediaThumbSelected]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Ouvrir le média ${itemIndex + 1}`}
+                        testID={`messenger-media-item-${itemIndex}`}
+                      >
+                        {isImageFile(file) && objectUrls[itemIndex]
+                          ? <Image source={{ uri: objectUrls[itemIndex] }} resizeMode="cover" style={styles.mediaThumbImage} />
+                          : <View style={styles.mediaThumbPlaceholder}>
+                            <Ionicons name={file.type.startsWith("video/") ? "videocam-outline" : "document-outline"} size={21} color="#e1e8f3" />
+                          </View>}
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => removeFile(itemIndex)}
+                        style={styles.mediaThumbRemove}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Supprimer le média ${itemIndex + 1}`}
+                        testID={`messenger-media-remove-${itemIndex}`}
+                      >
+                        <Ionicons name="close" size={13} color="#fff" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                  <TouchableOpacity
+                    onPress={addFiles}
+                    style={styles.addMediaTile}
+                    accessibilityRole="button"
+                    accessibilityLabel="Ajouter des photos ou vidéos"
+                    testID="messenger-media-add"
+                  >
+                    <Ionicons name="add" size={23} color="#dce6f5" />
+                  </TouchableOpacity>
+                </ScrollView>
+              </View>}
             </View>
           )}
 
@@ -1630,49 +1676,6 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             >
               {videoPreviewError}
             </Text>}
-            {currentFile && <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.mediaStrip}
-              accessibilityLabel="Médias sélectionnés"
-              testID="messenger-media-strip"
-            >
-              {composerFiles.map((file, itemIndex) => (
-                <View key={`${file.name}-${itemIndex}`} style={styles.mediaThumbWrap}>
-                  <TouchableOpacity
-                    onPress={() => changeFile(itemIndex)}
-                    style={[styles.mediaThumb, itemIndex === index && styles.mediaThumbSelected]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Ouvrir le média ${itemIndex + 1}`}
-                    testID={`messenger-media-item-${itemIndex}`}
-                  >
-                    {isImageFile(file) && objectUrls[itemIndex]
-                      ? <Image source={{ uri: objectUrls[itemIndex] }} resizeMode="cover" style={styles.mediaThumbImage} />
-                      : <View style={styles.mediaThumbPlaceholder}>
-                        <Ionicons name={file.type.startsWith("video/") ? "videocam-outline" : "document-outline"} size={21} color="#e1e8f3" />
-                      </View>}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => removeFile(itemIndex)}
-                    style={styles.mediaThumbRemove}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Supprimer le média ${itemIndex + 1}`}
-                    testID={`messenger-media-remove-${itemIndex}`}
-                  >
-                    <Ionicons name="close" size={13} color="#fff" />
-                  </TouchableOpacity>
-                </View>
-              ))}
-              <TouchableOpacity
-                onPress={addFiles}
-                style={styles.addMediaTile}
-                accessibilityRole="button"
-                accessibilityLabel="Ajouter des photos ou vidéos"
-                testID="messenger-media-add"
-              >
-                <Ionicons name="add" size={23} color="#dce6f5" />
-              </TouchableOpacity>
-            </ScrollView>}
             {error ? <Text style={styles.error} accessibilityRole="alert" testID="messenger-media-error">{error}</Text> : null}
             <View style={styles.footer}>
               <View style={styles.footerInputBar}>
