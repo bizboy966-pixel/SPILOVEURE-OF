@@ -4,7 +4,7 @@ import android.webkit.PermissionRequest;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
 
-/** Only the bundled Chat can ask for the microphone; no camera permission. */
+/** Only the bundled Chat origin can ask for microphone and camera capture. */
 public class ChatChromeClient extends BridgeWebChromeClient {
     public ChatChromeClient(Bridge bridge) { super(bridge); }
 
@@ -15,7 +15,9 @@ public class ChatChromeClient extends BridgeWebChromeClient {
             return;
         }
         for (String resource : request.getResources()) {
-            if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+            boolean allowed = PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource);
+            if (!allowed) {
                 request.deny();
                 return;
             }

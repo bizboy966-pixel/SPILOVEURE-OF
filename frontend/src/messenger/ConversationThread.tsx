@@ -22,6 +22,7 @@ import { storage } from "@/src/utils/storage";
 import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
 import MediaComposer from "./MediaComposer";
+import ChatCameraModal from "./ChatCameraModal";
 import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import ReplyAttachmentPreview from "./ReplyAttachmentPreview";
@@ -356,6 +357,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingStickerCreation, setPendingStickerCreation] = useState(false);
   const [stickerVideo, setStickerVideo] = useState<File | null>(null);
   const [reply, setReply] = useState<Message | null>(null);
@@ -1296,6 +1298,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     };
     input.click();
   };
+  const handleCameraCapture = (rawFile: File) => {
+    try {
+      const normalized = normalizeMediaFile(rawFile);
+      validateChatFiles([normalized]);
+      setPendingStickerCreation(false);
+      setPendingMedia([normalized]);
+    } catch (e: any) {
+      if (typeof window !== "undefined") window.alert(e?.detail || e.message || "Capture caméra impossible.");
+    }
+  };
   const createSticker = () => {
     if (!canSend || typeof document === "undefined") return;
     const input = document.createElement("input");
@@ -2092,6 +2104,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
               scrollEnabled={composerInputHeight >= 176}
               style={[styles.input, { height: composerInputHeight }, !canSend && styles.readOnlyInput]}
             />
+            {canSend && !text.trim() && <TouchableOpacity onPress={() => { setEmojiPickerOpen(false); setCameraOpen(true); }} style={styles.inputAttach} accessibilityLabel="Ouvrir la caméra directe" testID="messenger-camera-open"><Ionicons name="camera-outline" size={23} color={blue} /></TouchableOpacity>}
             {canSend && <TouchableOpacity onPress={() => setComposerActionsOpen(true)} style={styles.inputAttach} accessibilityLabel="Pièce jointe et options" testID="messenger-composer-actions"><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
           </View>
         </View>
@@ -2114,6 +2127,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           <TouchableOpacity style={styles.composerActionsDismiss} onPress={() => setComposerActionsOpen(false)} accessibilityLabel="Fermer les options" />
           <View style={styles.composerActionsSheet}>
             <Text style={styles.actionsTitle}>Ajouter au message</Text>
+            <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); setCameraOpen(true); }} testID="messenger-action-camera"><Ionicons name="camera-outline" size={20} color={blue} /><Text style={styles.composerActionText}>Caméra directe (photo ou vidéo)</Text></TouchableOpacity>
             <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); attachFile(); }}><Ionicons name="attach" size={20} color={blue} /><Text style={styles.composerActionText}>Photo, vidéo ou fichier</Text></TouchableOpacity>
             <TouchableOpacity style={styles.composerActionRow} onPress={() => { setComposerActionsOpen(false); openContactShare(); }}><Ionicons name="person-add-outline" size={20} color={blue} /><Text style={styles.composerActionText}>Partager un contact</Text></TouchableOpacity>
             <TouchableOpacity style={styles.composerActionRow} onPress={() => { setSilent(value => !value); setComposerActionsOpen(false); }} accessibilityRole="checkbox" accessibilityState={{ checked: silent }} testID="messenger-silent-toggle"><Ionicons name={silent ? "notifications-off" : "notifications-outline"} size={20} color={blue} /><Text style={styles.composerActionText}>{silent ? "Désactiver l’envoi silencieux" : "Activer l’envoi silencieux"}</Text></TouchableOpacity>
@@ -2281,6 +2295,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           </View>
         </View>
       </Modal>
+      <ChatCameraModal
+        visible={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={handleCameraCapture}
+      />
       <MediaComposer
         visible={!!pendingMedia}
         files={pendingMedia || []}

@@ -293,10 +293,13 @@ test("back closes the conversation before navigating and asks before exiting", a
 test("native capabilities are scoped to media and official APK self-updates", () => {
   const manifest = local("android/app/src/main/AndroidManifest.xml");
   assert.match(manifest, /android\.permission\.RECORD_AUDIO/);
+  assert.match(manifest, /android\.permission\.CAMERA/);
   assert.match(manifest, /android\.permission\.REQUEST_INSTALL_PACKAGES/);
-  for (const forbidden of ["READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "CAMERA"]) {
+  for (const forbidden of ["READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"]) {
     assert.ok(!manifest.includes(forbidden), forbidden);
   }
+  const chromeClient = local("android/app/src/main/java/com/spilivere/app/ChatChromeClient.java");
+  assert.match(chromeClient, /RESOURCE_VIDEO_CAPTURE/);
   assert.match(manifest, /android:allowBackup="false"/);
   const media = local("android/app/src/main/java/com/spilivere/app/VpsMediaClient.java");
   assert.match(media, /getCookie\(uri\.toString\(\)\)/);
