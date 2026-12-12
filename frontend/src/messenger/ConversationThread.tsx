@@ -1564,8 +1564,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     resetVoiceButtonPosition();
   };
   const voice = async () => {
-    if (!canSend) return;
-    if (recording || voiceSending) return;
+    if (!canSend) {
+      resetFailedVoiceStart();
+      return;
+    }
+    if (recording || voiceSending) {
+      setVoiceStarting(false);
+      return;
+    }
     if (Platform.OS === "web" && typeof window !== "undefined" && (window as any).isSecureContext === false) {
       resetFailedVoiceStart();
       window.alert("Le microphone nécessite une connexion sécurisée HTTPS. Ouvrez le Chat depuis son adresse sécurisée puis réessayez.");
