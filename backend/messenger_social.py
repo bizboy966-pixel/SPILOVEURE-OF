@@ -451,8 +451,8 @@ async def publish_status(body: StatusIn, request: Request, user=Depends(chat_use
     db, uid = request.app.state.db, user["id"]
     if not body.text.strip() and not body.attachments:
         raise HTTPException(400, "Ajoutez un texte ou une photo.")
-    if any(not item.mime.startswith("image/") for item in body.attachments):
-        raise HTTPException(400, "Les statuts acceptent uniquement des photos, pas de vidéos.")
+    if any(not (item.mime.startswith("image/") or item.mime.startswith("video/")) for item in body.attachments):
+        raise HTTPException(400, "Les statuts acceptent uniquement des photos ou des vidéos.")
     await rate_limit(db, uid, "spv_statuses", 10)
     attachments = await attachments_checked(db, body.attachments, user, "feed")
     stamp = now()

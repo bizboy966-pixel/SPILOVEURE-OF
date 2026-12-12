@@ -14,6 +14,8 @@ import ConversationThread from "./ConversationThread";
 import ConversationDetails from "./ConversationDetails";
 import PublicChannelsModal from "./PublicChannelsModal";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
+import ChatCameraModal from "./ChatCameraModal";
+import HomeCameraCaptureModal from "./HomeCameraCaptureModal";
 import { ContactsPanel, FeedPanel, ProfilePanel } from "./CommunityPanels";
 import { useNavigationTransition } from "./NavigationTransition";
 import { useBackLayer } from "./useBackNavigation";
@@ -407,6 +409,8 @@ export default function MessengerScreen() {
   const [chosen, setChosen] = useState<Person[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [publicChannelsOpen, setPublicChannelsOpen] = useState(false);
+  const [homeCameraOpen, setHomeCameraOpen] = useState(false);
+  const [homeCapturedFile, setHomeCapturedFile] = useState<File | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   useBackLayer(detailsOpen, () => setDetailsOpen(false));
   useBackLayer(creationOpen, () => setCreationOpen(false));
@@ -883,6 +887,15 @@ export default function MessengerScreen() {
       : error && !items.length ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
           : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView ref={conversationListScrollRef} onScroll={saveConversationListScroll} scrollEventThrottle={120} onContentSizeChange={restoreConversationListScroll} contentContainerStyle={{ paddingBottom: 156 + bottomInset }} testID="messenger-conversation-list">{visible.map(item => renderConversation(item))}</ScrollView>
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
+    <TouchableOpacity
+      style={[styles.fab, { bottom: 160 + bottomInset }]}
+      onPress={() => setHomeCameraOpen(true)}
+      accessibilityRole="button"
+      accessibilityLabel="Ouvrir la caméra"
+      testID="messenger-home-camera-fab"
+    >
+      <Ionicons name="camera-outline" size={21} color="#fff" />
+    </TouchableOpacity>
     <TouchableOpacity style={[styles.fab, { bottom: 102 + bottomInset }]} onPress={() => openCreate()} accessibilityLabel="Nouvelle conversation"><Ionicons name="add" size={22} color="#fff" /></TouchableOpacity>
   </View>;
 
@@ -989,6 +1002,21 @@ export default function MessengerScreen() {
     </Modal>
     <PublicChannelsModal visible={publicChannelsOpen} onClose={() => setPublicChannelsOpen(false)} onJoined={openJoinedChannel} />
     <ProfilePhotoViewer photo={photoPreview} onClose={() => setPhotoPreview(null)} />
+    <ChatCameraModal
+      visible={homeCameraOpen}
+      onClose={() => setHomeCameraOpen(false)}
+      onCapture={file => {
+        setHomeCameraOpen(false);
+        setHomeCapturedFile(file);
+      }}
+    />
+    <HomeCameraCaptureModal
+      file={homeCapturedFile}
+      onClose={() => setHomeCapturedFile(null)}
+      onPublishedStatus={() => {
+        setTab("Actus");
+      }}
+    />
     <Modal visible={searchOpen} animationType="slide" onRequestClose={closeSearch}>
       <View style={styles.searchModalPage} testID="messenger-search-modal">
         <View style={styles.searchModalHeader}>
