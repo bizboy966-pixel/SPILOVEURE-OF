@@ -1,8 +1,16 @@
 export type CropRect = { x: number; y: number; width: number; height: number };
 export type CropRatio = "original" | "square" | "portrait" | "wide" | "free";
 export type OverlayTextStyle = "classic" | "light" | "italic" | "serif" | "mono" | "heavy" | "rounded";
-export type MediaStroke = { color: string; width: number; points: { x: number; y: number }[] };
-export type MediaSticker = { key: string; url: string; x: number; y: number; size: number };
+export type BrushStyle = "thin" | "medium" | "thick" | "blur";
+export type MediaStroke = { color: string; width: number; style?: BrushStyle; points: { x: number; y: number }[] };
+export type MediaSticker = { key: string; url?: string; emoji?: string; x: number; y: number; size: number };
+
+export const BRUSH_STYLES: { value: BrushStyle; label: string; width: number }[] = [
+  { value: "thin", label: "Fin", width: 0.004 },
+  { value: "medium", label: "Moyen", width: 0.009 },
+  { value: "thick", label: "Épais", width: 0.018 },
+  { value: "blur", label: "Flou", width: 0.034 },
+];
 export type MediaEdit = {
   rotation: number;
   mirrored: boolean;
@@ -273,6 +281,52 @@ export function paintEditedCanvas(
   if (!includeAnnotations) return;
   edit.strokes.forEach(stroke => {
     if (stroke.points.length < 2) return;
+    if (stroke.style === "blur") {
+      const cell = Math.max(6, Math.round(Math.min(width, height) * 0.022));
+      const radius = Math.max(cell, Math.round(width * stroke.width * 0.65));
+      const painted = new Set<string>();
+      const sample = (px: number, py: number) => {
+        const startX = Math.max(0, Math.floor((px - radius) / cell) * cell);
+        const endX = Math.min(width - 1, Math.floor((px + radius) / cell) * cell);
+        const startY = Math.max(0, Math.floor((py - radius) / cell) * cell);
+        const endY = Math.min(height - 1, Math.floor((py + radius) / cell) * cell);
+        for (let bx = startX; bx <= endX; bx += cell) {
+          for (let by = startY; by <= endY; by += cell) {
+            const dx = bx + cell / 2 - px;
+            const dy = by + cell / 2 - py;
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const cellKey = `${bx},${by}`;
+            if (painted.has(cellKey)) continue;
+            painted.add(cellKey);
+            let fill = "rgba(180,192,208,0.85)";
+            if (typeof context.getImageData === "function") {
+              try {
+                const pixel = context.getImageData(
+                  Math.min(width - 1, bx + Math.floor(cell / 2)),
+                  Math.min(height - 1, by + Math.floor(cell / 2)),
+                  1,
+                  1,
+                ).data;
+                fill = `rgb(${pixel[0]},${pixel[1]},${pixel[2]})`;
+              } catch { /* fallback color */ }
+            }
+            context.fillStyle = fill;
+            context.fillRect(bx, by, cell, cell);
+          }
+        }
+      };
+      for (let i = 1; i < stroke.points.length; i++) {
+        const a = stroke.points[i - 1];
+        const b = stroke.points[i];
+        const steps = Math.max(1, Math.ceil(Math.hypot((b.x - a.x) * width, (b.y - a.y) * height) / Math.max(4, cell / 2)));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          sample((a.x + (b.x - a.x) * t) * width, (a.y + (b.y - a.y) * t) * height);
+        }
+      }
+      return;
+    }
+    context.save();
     context.beginPath();
     context.moveTo(stroke.points[0].x * width, stroke.points[0].y * height);
     stroke.points.slice(1).forEach(point => context.lineTo(point.x * width, point.y * height));
@@ -280,7 +334,9 @@ export function paintEditedCanvas(
     context.lineCap = "round";
     context.lineJoin = "round";
     context.strokeStyle = stroke.color;
+    if (stroke.style === "thick") context.globalAlpha = 0.82;
     context.stroke();
+    context.restore();
   });
 
   if (includeText && edit.overlayText.trim()) {
@@ -326,6 +382,16 @@ export function paintEditedCanvas(
   }
 
   (edit.stickers || []).forEach(sticker => {
+    if (sticker.emoji) {
+      const emojiSize = Math.max(20, Math.min(width, height) * sticker.size);
+      context.save();
+      context.font = `${emojiSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(sticker.emoji, sticker.x * width, sticker.y * height);
+      context.restore();
+      return;
+    }
     const image = stickerImages[sticker.key];
     if (!image?.naturalWidth || !image.naturalHeight) return;
     const stickerWidth = Math.min(width, height) * sticker.size;
@@ -366,16 +432,18 @@ export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): P
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("L’éditeur d’image n’est pas disponible.");
-    const stickerImages = await Promise.all((edit.stickers || []).map(async sticker => {
-      const element = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const stickerImage = new window.Image();
-        stickerImage.crossOrigin = "anonymous";
-        stickerImage.onload = () => resolve(stickerImage);
-        stickerImage.onerror = () => reject(new Error("Impossible de charger un sticker."));
-        stickerImage.src = sticker.url;
-      });
-      return [sticker.key, element] as const;
-    }));
+    const stickerImages = await Promise.all((edit.stickers || [])
+      .filter((sticker): sticker is MediaSticker & { url: string } => Boolean(sticker.url))
+      .map(async sticker => {
+        const element = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const stickerImage = new window.Image();
+          stickerImage.crossOrigin = "anonymous";
+          stickerImage.onload = () => resolve(stickerImage);
+          stickerImage.onerror = () => reject(new Error("Impossible de charger un sticker."));
+          stickerImage.src = sticker.url;
+        });
+        return [sticker.key, element] as const;
+      }));
     paintEditedCanvas(context, image, edit, edit.crop, width, height, true, Object.fromEntries(stickerImages));
     const mime = file.type === "image/png" ? "image/png" : "image/jpeg";
     const blob = await new Promise<Blob>((resolve, reject) => {

@@ -7,7 +7,7 @@ Sur navigateur mobile, `MediaStreamTrack.applyConstraints` avec un `facingMode` 
 
 Pendant l’enregistrement, ne pas remplacer la piste source directement dans le flux de `MediaRecorder`, car le changement de pistes peut terminer l’enregistrement. Enregistrer le rendu vidéo depuis une piste stable `canvas.captureStream()` et dessiner la source caméra active dans ce canvas.
 
-Garder l’aperçu plein écran (`object-fit: cover`) comme l’utilisateur le demande; ne pas le convertir en boîte 16:9 ni en letterbox. Demander un zoom idéal de 1×, puis appliquer 1× si la caméra l’expose; sinon utiliser son zoom minimal disponible.
+Garder l’aperçu plein écran (`object-fit: cover`) comme l’utilisateur le demande; ne pas le convertir en boîte 16:9 ni en letterbox. Demander des dimensions capteur 4:3 naturelles (plutôt que portrait inversé) et un zoom idéal de 1×, puis lire `track.getCapabilities().zoom` comme un objet `{ min, max, step }` (format W3C sur Android Chrome) avant d’appliquer 1×. Le zoom manuel se fait au pincement à deux doigts.
 
 **Why:** Le bouton de bascule ne changeait pas d’appareil sur Android Chrome et restait désactivé pendant la vidéo. L’utilisateur a aussi précisé que la caméra doit rester plein écran, sans zoom automatique.
 

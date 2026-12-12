@@ -303,9 +303,57 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   assert.match(composer, /testID="messenger-media-text-background"/);
   assert.match(composer, /testID="messenger-media-text-color-slider"/);
   assert.match(composer, /testID="messenger-media-text-styles"/);
+  assert.match(composer, /testID="messenger-media-draw-editor"/);
+  assert.match(composer, /testID="messenger-media-draw-color-slider"/);
+  assert.match(composer, /testID="messenger-media-draw-styles"/);
+  assert.match(composer, /testID="messenger-media-sticker-sheet"/);
+  assert.match(composer, /testID="messenger-media-sticker-tab-emoji"/);
+  assert.match(composer, /testID="messenger-media-sticker-tab-stickers"/);
+  assert.match(composer, /messenger-media-sticker-overlay-/);
   assert.equal(editing.colorFromSpectrum(0), "#111111");
   assert.equal(editing.colorFromSpectrum(1), "#ff2d55");
   assert.equal(editing.overlayFontSpec("italic").italic, true);
+});
+
+test("photo edits paint emoji stickers and blur brush strokes into exported images", () => {
+  const filledRects = [];
+  const texts = [];
+  const context = {
+    clearRect() {}, save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+    drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+    measureText: () => ({ width: 0 }), strokeText() {},
+    fillText: (...args) => texts.push(args),
+    fillRect: (...args) => filledRects.push(args),
+    getImageData: () => ({ data: [120, 140, 160, 255] }),
+  };
+  editing.paintEditedCanvas(context, { naturalWidth: 200, naturalHeight: 200 }, {
+    rotation: 0, mirrored: false, filter: "none",
+    strokes: [{ color: "#fff", width: 0.034, style: "blur", points: [{ x: 0.2, y: 0.2 }, { x: 0.4, y: 0.4 }] }],
+    overlayText: "", overlayColor: "#fff", overlayX: 0.5, overlayY: 0.5, overlaySize: 0.075,
+    overlayStyle: "classic", overlayAlign: "center", overlayBackground: false,
+    stickers: [{ key: "heart", emoji: "💚", x: 0.7, y: 0.4, size: 0.2 }],
+  }, { x: 0, y: 0, width: 1, height: 1 }, 200, 200, true, {});
+  assert.ok(filledRects.length > 0, "Blur brush should paint mosaic blocks.");
+  assert.equal(texts.length, 1);
+  assert.equal(texts[0][0], "💚");
+});
+
+test("camera zoom range parses W3C MediaSettingsRange objects and resets to 1x", async () => {
+  let applied;
+  const stream = {
+    getVideoTracks: () => [{
+      getCapabilities: () => ({ zoom: { min: 1, max: 8, step: 0.1 } }),
+      applyConstraints: async constraints => { applied = constraints; },
+    }],
+  };
+  const range = cameraDevices.getCameraZoomRange(stream);
+  assert.deepEqual({ ...range }, { min: 1, max: 8, step: 0.1 });
+  const reset = await cameraDevices.resetCameraZoom(stream);
+  assert.equal(reset, 1);
+  assert.equal(applied.advanced[0].zoom, 1);
+  const zoomed = await cameraDevices.setCameraZoom(stream, 2.5);
+  assert.equal(zoomed, 2.5);
+  assert.equal(applied.advanced[0].zoom, 2.5);
 });
 
 test("video export keeps untouched HD clips and re-encodes cropped or standard-quality clips", () => {
