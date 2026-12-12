@@ -298,6 +298,12 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   assert.match(composer, /testID="messenger-media-undo"/);
   assert.match(composer, /drawingOptionsRef\.current/);
   assert.match(composer, /readAsDataURL/);
+  assert.match(composer, /numberOfLines=\{1\}/);
+  assert.match(composer, /captionHeightFor/);
+  assert.doesNotMatch(composer, /setStageBounds\(\{\s*width:\s*1,\s*height:\s*1\s*\}\)/);
+  assert.match(composerStyles, /stageArea:\s*\{[^}]*StyleSheet\.absoluteFillObject/);
+  assert.match(composerStyles, /headerFloating:\s*\{[^}]*position:\s*"absolute"/);
+  assert.match(composerStyles, /bottomDock:\s*\{[^}]*position:\s*"absolute"/);
   assert.match(composerStyles, /footerInputBar:\s*\{[^}]*minHeight:\s*48[^}]*borderRadius:\s*24/);
   const screen = fs.readFileSync(path.join(__dirname, "../src/messenger/MessengerScreen.tsx"), "utf8");
   const homeCapture = fs.readFileSync(path.join(__dirname, "../src/messenger/HomeCameraCaptureModal.tsx"), "utf8");
