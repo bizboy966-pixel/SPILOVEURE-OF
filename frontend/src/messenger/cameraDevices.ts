@@ -2,35 +2,88 @@ export type ChatCameraFacing = "environment" | "user";
 
 type CameraMediaDevices = Pick<MediaDevices, "getUserMedia" | "enumerateDevices">;
 
-export async function resetCameraZoom(stream: MediaStream): Promise<void> {
-  const track = stream.getVideoTracks()[0];
-  if (!track || typeof track.getCapabilities !== "function") return;
-  let capabilities: MediaTrackCapabilities & { zoom?: number[] };
-  try {
-    capabilities = track.getCapabilities() as MediaTrackCapabilities & { zoom?: number[] };
-  } catch {
-    return;
-  }
-  const range = capabilities.zoom;
-  if (!range || range.length < 2) return;
-  const min = Number(range[0]);
-  const max = Number(range[1]);
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+export type CameraZoomRange = { min: number; max: number; step: number };
 
-  // Prefer a true 1× view, or the least zoomed value the camera supports.
-  const zoom = Math.max(min, Math.min(1, max));
+type RawZoomCapability =
+  | number[]
+  | { min?: number; max?: number; step?: number };
+
+export function getCameraZoomRange(stream: MediaStream): CameraZoomRange | null {
+  const track = stream.getVideoTracks()[0];
+  if (!track || typeof track.getCapabilities !== "function") return null;
+  let capabilities: MediaTrackCapabilities & { zoom?: RawZoomCapability };
   try {
-    await track.applyConstraints({ advanced: [{ zoom } as MediaTrackConstraintSet] });
+    capabilities = track.getCapabilities() as MediaTrackCapabilities & { zoom?: RawZoomCapability };
   } catch {
-    // Many browsers do not expose hardware zoom; their native 1× view is fine.
+    return null;
   }
+  const raw = capabilities.zoom;
+  if (!raw) return null;
+
+  let min: number;
+  let max: number;
+  let step = 0.1;
+  if (Array.isArray(raw)) {
+    if (raw.length < 2) return null;
+    min = Number(raw[0]);
+    max = Number(raw[1]);
+  } else if (typeof raw === "object") {
+    min = Number(raw.min);
+    max = Number(raw.max);
+    if (Number.isFinite(Number(raw.step)) && Number(raw.step) > 0) {
+      step = Number(raw.step);
+    }
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return null;
+  return { min, max, step };
+}
+
+export async function setCameraZoom(stream: MediaStream, targetZoom: number): Promise<number> {
+  const track = stream.getVideoTracks()[0];
+  const range = getCameraZoomRange(stream);
+  if (!track || !range) return 1;
+  const clamped = Math.max(range.min, Math.min(range.max, targetZoom));
+  const rounded = Math.round(clamped * 100) / 100;
+  try {
+    await track.applyConstraints({ advanced: [{ zoom: rounded } as MediaTrackConstraintSet] });
+    return rounded;
+  } catch {
+    try {
+      await track.applyConstraints({ zoom: rounded } as MediaTrackConstraints);
+      return rounded;
+    } catch {
+      return 1;
+    }
+  }
+}
+
+export async function resetCameraZoom(stream: MediaStream): Promise<number> {
+  const range = getCameraZoomRange(stream);
+  if (!range) return 1;
+  // Prefer a true 1× view, or the least zoomed value the camera supports.
+  const normalZoom = Math.max(range.min, Math.min(1, range.max));
+  return setCameraZoom(stream, normalZoom);
+}
+
+export function defaultCameraVideoConstraints(facing: ChatCameraFacing): MediaTrackConstraints {
+  // Use natural 4:3 full-sensor dimensions instead of inverted portrait values
+  // so Android Chrome does not crop the sensor into a zoomed-in strip.
+  return {
+    facingMode: { ideal: facing },
+    width: { ideal: 1280 },
+    height: { ideal: 960 },
+    zoom: { ideal: 1 },
+  } as MediaTrackConstraints;
 }
 
 export async function openCameraForFacing(
   mediaDevices: CameraMediaDevices,
   facing: ChatCameraFacing,
 ): Promise<MediaStream> {
-  const dimensions = { width: { ideal: 720 }, height: { ideal: 1280 } };
+  const dimensions = { width: { ideal: 1280 }, height: { ideal: 960 } };
   try {
     const stream = await mediaDevices.getUserMedia({
       video: { ...dimensions, facingMode: { exact: facing }, zoom: { ideal: 1 } } as MediaTrackConstraints,

@@ -14,7 +14,9 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { createMemoryAdapter, EmojiKeyboard } from "@softwhere-uz/react-native-emoji-keyboard";
 import {
+  BRUSH_STYLES,
   CROP_RATIOS,
   FULL_CROP,
   TEXT_SPECTRUM_COLORS,
@@ -29,6 +31,7 @@ import {
   resizeCropRect,
   rotatedDimensions,
   zoomCropRect,
+  type BrushStyle,
   type CropHandle,
   type CropRatio,
   type MediaEdit,
@@ -50,6 +53,41 @@ type Props = {
   allowViewOnce?: boolean;
   onClose: () => void;
   onConfirm: (files: File[], caption: string, viewOnce?: boolean) => Promise<void>;
+};
+
+const composerEmojiStorage = createMemoryAdapter();
+const composerEmojiTheme = {
+  backdrop: "#0b1118",
+  knob: "#566377",
+  container: "#0b1118",
+  header: "#dce6f5",
+  skinTonesContainer: "#1a2433",
+  category: {
+    icon: "#8f9caf",
+    iconActive: "#ffffff",
+    container: "#0b1118",
+    containerActive: "#1769e8",
+  },
+  search: {
+    text: "#ffffff",
+    placeholder: "#8f9caf",
+    icon: "#8f9caf",
+    background: "#182230",
+  },
+};
+const composerEmojiTranslation = {
+  recently_used: "Récents",
+  favorites: "Favoris",
+  smileys_emotion: "Émojis et personnes",
+  people_body: "Personnes",
+  animals_nature: "Animaux et nature",
+  food_drink: "Nourriture",
+  travel_places: "Voyages",
+  activities: "Activités",
+  objects: "Objets",
+  symbols: "Symboles",
+  flags: "Drapeaux",
+  search: "Rechercher un emoji",
 };
 
 const cropHandles: Exclude<CropHandle, "move">[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -101,14 +139,18 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const [stageBounds, setStageBounds] = useState({ width: 1, height: 1 });
   const [stageSize, setStageSize] = useState({ width: 1, height: 1 });
   const [activeTool, setActiveTool] = useState<Tool>("view");
+  const [stickerTab, setStickerTab] = useState<"emoji" | "stickers">("emoji");
+  const [selectedStickerKey, setSelectedStickerKey] = useState<string | null>(null);
   const [spectrumRatio, setSpectrumRatio] = useState(0.1);
-  const maxStageHeight = activeTool === "text"
+  const [drawSpectrumRatio, setDrawSpectrumRatio] = useState(0.1);
+  const maxStageHeight = (activeTool === "text" || activeTool === "draw")
     ? Math.max(320, windowHeight - 16)
     : activeTool === "crop"
       ? Math.max(260, Math.min(640, windowHeight * 0.64))
       : Math.max(210, Math.min(560, windowHeight * 0.52));
   const [drawingColor, setDrawingColor] = useState("#ffffff");
-  const [drawingSize, setDrawingSize] = useState(0.007);
+  const [drawingSize, setDrawingSize] = useState(0.009);
+  const [brushStyle, setBrushStyle] = useState<BrushStyle>("medium");
   const [cropSnapshot, setCropSnapshot] = useState<Pick<MediaEdit, "crop" | "ratio" | "rotation" | "mirrored"> | null>(null);
   const videoHost = useRef<View | null>(null);
   const videoElement = useRef<HTMLVideoElement | null>(null);
@@ -116,6 +158,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const previewHost = useRef<View | null>(null);
   const drawingHost = useRef<View | null>(null);
   const spectrumHost = useRef<View | null>(null);
+  const drawSpectrumHost = useRef<View | null>(null);
+  const stickerDrag = useRef<{ key: string; startX: number; startY: number; clientX: number; clientY: number; moved: boolean } | null>(null);
   const cropDrag = useRef({ start: { ...FULL_CROP }, index: 0 });
   const cropGesture = useRef({
     index: 0,
@@ -204,6 +248,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     const images: HTMLImageElement[] = [];
     let alive = true;
     overlays.forEach(sticker => {
+      if (!sticker.url) return;
       const image = new window.Image();
       image.crossOrigin = "anonymous";
       image.onload = () => {
@@ -343,17 +388,6 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     const context = canvas.getContext("2d");
     if (!context) return () => host.replaceChildren();
     context.scale(pixelRatio, pixelRatio);
-    currentEdit.strokes.forEach(stroke => {
-      if (stroke.points.length < 2) return;
-      context.beginPath();
-      context.moveTo(stroke.points[0].x * bounds.width, stroke.points[0].y * bounds.height);
-      stroke.points.slice(1).forEach(point => context.lineTo(point.x * bounds.width, point.y * bounds.height));
-      context.lineWidth = Math.max(1, bounds.width * stroke.width);
-      context.lineCap = "round";
-      context.lineJoin = "round";
-      context.strokeStyle = stroke.color;
-      context.stroke();
-    });
     let activeStroke: MediaStroke | null = null;
     const getPoint = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -366,13 +400,15 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       event.preventDefault();
       canvas.setPointerCapture(event.pointerId);
       const point = getPoint(event);
-      activeStroke = { color: drawingColor, width: drawingSize, points: [point] };
+      activeStroke = { color: drawingColor, width: drawingSize, style: brushStyle, points: [point] };
+      context.save();
       context.beginPath();
       context.moveTo(point.x * bounds.width, point.y * bounds.height);
       context.lineWidth = Math.max(1, bounds.width * drawingSize);
       context.lineCap = "round";
       context.lineJoin = "round";
-      context.strokeStyle = drawingColor;
+      context.strokeStyle = brushStyle === "blur" ? "rgba(210,222,238,0.55)" : drawingColor;
+      if (brushStyle === "thick") context.globalAlpha = 0.82;
     };
     const move = (event: PointerEvent) => {
       if (!activeStroke) return;
@@ -383,6 +419,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       context.stroke();
     };
     const finish = () => {
+      if (activeStroke) context.restore();
       if (activeStroke && activeStroke.points.length > 1) {
         const stroke = activeStroke;
         setEdits(previous => previous.map((edit, itemIndex) => itemIndex === index
@@ -402,7 +439,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       canvas.removeEventListener("pointercancel", finish);
       host.replaceChildren();
     };
-  }, [visible, activeTool, isImage, index, drawingColor, drawingSize, currentEdit.strokes, stageSize]);
+  }, [visible, activeTool, isImage, index, drawingColor, drawingSize, brushStyle, currentEdit.strokes, stageSize]);
 
   const updateEdit = (patch: Partial<MediaEdit>) => {
     setEdits(previous => previous.map((edit, itemIndex) => itemIndex === index ? { ...edit, ...patch } : edit));
@@ -682,6 +719,26 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     setError("");
   };
 
+  const addEmojiSticker = (emoji: string) => {
+    const key = `emoji-${Date.now()}-${currentEdit.stickers.length}`;
+    const sticker = {
+      key,
+      emoji,
+      x: 0.5,
+      y: 0.48,
+      size: 0.2,
+    };
+    updateEdit({ stickers: [...currentEdit.stickers, sticker] });
+    setSelectedStickerKey(key);
+    setActiveTool("view");
+    setError("");
+  };
+
+  const removeSticker = (key: string) => {
+    updateEdit({ stickers: currentEdit.stickers.filter(item => item.key !== key) });
+    setSelectedStickerKey(current => current === key ? null : current);
+  };
+
   const addSticker = async (file: Attachment) => {
     try {
       const url = await protectedFileUrl(file.id, { cache: false });
@@ -691,11 +748,12 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       const sticker = {
         key,
         url,
-        x: 0.5 + (offset % 2 ? 0.13 : -0.08),
-        y: 0.48 + Math.floor(offset / 2) * 0.12,
+        x: 0.5 + (offset % 2 ? 0.1 : -0.06),
+        y: 0.48 + Math.floor(offset / 2) * 0.1,
         size: 0.24,
       };
       updateEdit({ stickers: [...currentEdit.stickers, sticker] });
+      setSelectedStickerKey(key);
       setActiveTool("view");
       setError("");
     } catch (e: any) {
@@ -982,11 +1040,192 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     </View>
   );
 
+  const pickDrawSpectrumColor = (event: any) => {
+    const host = drawSpectrumHost.current as unknown as HTMLElement | null;
+    let ratio = drawSpectrumRatio;
+    if (Platform.OS === "web" && host) {
+      const rect = host.getBoundingClientRect();
+      const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent;
+      const clientY = touch?.pageY !== undefined ? touch.pageY - window.scrollY : touch?.clientY;
+      if (typeof clientY === "number" && rect.height > 0) {
+        ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      }
+    } else if (typeof event?.nativeEvent?.locationY === "number") {
+      ratio = Math.max(0, Math.min(1, event.nativeEvent.locationY / 220));
+    }
+    setDrawSpectrumRatio(ratio);
+    setDrawingColor(colorFromSpectrum(ratio));
+  };
+
+  const drawSpectrumResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => pickDrawSpectrumColor(event),
+    onPanResponderMove: event => pickDrawSpectrumColor(event),
+  }), []);
+
+  const selectBrush = (style: BrushStyle) => {
+    const found = BRUSH_STYLES.find(item => item.value === style) || BRUSH_STYLES[1];
+    setBrushStyle(found.value);
+    setDrawingSize(found.width);
+  };
+
+  const drawEditorOverlay = activeTool === "draw" && isImage && (
+    <View pointerEvents="box-none" style={styles.drawOverlayRoot} testID="messenger-media-draw-editor">
+      <View pointerEvents="box-none" style={styles.textOverlayTopBar}>
+        <TouchableOpacity
+          onPress={() => setActiveTool("view")}
+          style={styles.textDonePill}
+          accessibilityRole="button"
+          accessibilityLabel="Terminer le dessin"
+          testID="messenger-media-draw-done"
+        >
+          <Text style={styles.textDonePillLabel}>Terminé</Text>
+        </TouchableOpacity>
+        <View style={styles.textTopCenterActions}>
+          {currentEdit.strokes.length > 0 && (
+            <TouchableOpacity
+              onPress={() => updateEdit({ strokes: currentEdit.strokes.slice(0, -1) })}
+              style={styles.textCircleAction}
+              accessibilityRole="button"
+              accessibilityLabel="Annuler le dernier trait"
+              testID="messenger-media-draw-undo"
+            >
+              <Ionicons name="arrow-undo-outline" size={20} color="#fff" />
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.drawActivePencilBadge}>
+          <Ionicons name="pencil" size={20} color="#fff" />
+        </View>
+      </View>
+
+      <View
+        ref={drawSpectrumHost}
+        {...drawSpectrumResponder.panHandlers}
+        style={styles.spectrumTouchArea}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Couleur du crayon"
+        testID="messenger-media-draw-color-slider"
+      >
+        <View pointerEvents="none" style={styles.spectrumTrack}>
+          {TEXT_SPECTRUM_COLORS.map((swatch, swatchIndex) => (
+            <View key={`draw-${swatch}-${swatchIndex}`} style={[styles.spectrumStop, { backgroundColor: swatch }]} />
+          ))}
+        </View>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.spectrumThumb,
+            { top: Math.max(0, Math.min(204, drawSpectrumRatio * 204)), backgroundColor: drawingColor },
+          ]}
+        />
+      </View>
+
+      <View pointerEvents="box-none" style={styles.drawBrushBar} testID="messenger-media-draw-styles">
+        {BRUSH_STYLES.map(item => {
+          const selected = brushStyle === item.value;
+          return (
+            <TouchableOpacity
+              key={item.value}
+              onPress={() => selectBrush(item.value)}
+              style={[styles.drawBrushButton, selected && styles.drawBrushButtonSelected]}
+              accessibilityRole="button"
+              accessibilityLabel={`Pinceau ${item.label}`}
+              accessibilityState={{ selected }}
+              testID={`messenger-media-draw-style-${item.value}`}
+            >
+              {item.value === "blur" ? (
+                <Ionicons name="grid-outline" size={22} color="#fff" />
+              ) : (
+                <View style={[
+                  styles.brushStrokePreview,
+                  item.value === "thin" && styles.brushStrokeThin,
+                  item.value === "medium" && styles.brushStrokeMedium,
+                  item.value === "thick" && styles.brushStrokeThick,
+                ]} />
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  const stickerPickerOverlay = activeTool === "stickers" && isImage && (
+    <View style={styles.stickerSheetRoot} testID="messenger-media-sticker-sheet">
+      <View style={styles.stickerSheetHeader}>
+        <TouchableOpacity
+          onPress={() => setActiveTool("view")}
+          style={styles.textCircleAction}
+          accessibilityRole="button"
+          accessibilityLabel="Fermer les stickers et emojis"
+          testID="messenger-media-sticker-close"
+        >
+          <Ionicons name="arrow-back" size={21} color="#fff" />
+        </TouchableOpacity>
+        <View style={styles.stickerTabSwitch}>
+          <TouchableOpacity
+            onPress={() => setStickerTab("emoji")}
+            style={[styles.stickerTabBtn, stickerTab === "emoji" && styles.stickerTabBtnActive]}
+            accessibilityRole="tab"
+            accessibilityLabel="Emojis"
+            accessibilityState={{ selected: stickerTab === "emoji" }}
+            testID="messenger-media-sticker-tab-emoji"
+          >
+            <Ionicons name="happy-outline" size={20} color={stickerTab === "emoji" ? "#fff" : "#8f9caf"} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setStickerTab("stickers")}
+            style={[styles.stickerTabBtn, stickerTab === "stickers" && styles.stickerTabBtnActive]}
+            accessibilityRole="tab"
+            accessibilityLabel="Stickers"
+            accessibilityState={{ selected: stickerTab === "stickers" }}
+            testID="messenger-media-sticker-tab-stickers"
+          >
+            <Ionicons name="albums-outline" size={20} color={stickerTab === "stickers" ? "#fff" : "#8f9caf"} />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.stickerHeaderSpacer} />
+      </View>
+
+      <View style={styles.stickerSheetBody}>
+        {stickerTab === "emoji" ? (
+          <EmojiKeyboard
+            onEmojiSelected={item => addEmojiSticker(item.emoji)}
+            enableRecentlyUsed
+            storage={composerEmojiStorage}
+            enableSearchBar
+            categoryPosition="bottom"
+            defaultHeight={Math.max(300, windowHeight - 110)}
+            hideHeader
+            disableSafeArea
+            colorScheme="dark"
+            translation={composerEmojiTranslation}
+            theme={composerEmojiTheme}
+          />
+        ) : (
+          <StickerPickerPanel
+            stickers={stickerFiles}
+            savedStickers={[]}
+            packStickers={[]}
+            builtinStickers={[]}
+            darkMode
+            showCreate={false}
+            onSelect={addSticker}
+          />
+        )}
+      </View>
+    </View>
+  );
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet} testID="messenger-media-composer">
-          {activeTool !== "text" && <View style={styles.header}>
+          {activeTool !== "text" && activeTool !== "draw" && activeTool !== "stickers" && <View style={styles.header}>
             <TouchableOpacity
               onPress={onClose}
               disabled={sending || downloading}
@@ -1034,11 +1273,11 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                 <Ionicons name="crop-outline" size={20} color="#fff" />
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => setActiveTool(activeTool === "stickers" ? "view" : "stickers")}
+                onPress={() => { setStickerTab("emoji"); setActiveTool("stickers"); }}
                 disabled={!isImage || sending || downloading}
-                style={[styles.toolbarButton, activeTool === "stickers" && styles.toolbarButtonSelected, !isImage && styles.toolbarButtonDisabled]}
+                style={[styles.toolbarButton, !isImage && styles.toolbarButtonDisabled]}
                 accessibilityRole="button"
-                accessibilityLabel="Ajouter un sticker à la photo"
+                accessibilityLabel="Ajouter un sticker ou un emoji à la photo"
                 testID="messenger-media-tool-stickers"
               >
                 <Ionicons name="happy-outline" size={21} color="#fff" />
@@ -1054,9 +1293,9 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                 <Text style={styles.aaText}>Aa</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => setActiveTool(activeTool === "draw" ? "view" : "draw")}
+                onPress={() => setActiveTool("draw")}
                 disabled={!isImage || sending || downloading}
-                style={[styles.toolbarButton, activeTool === "draw" && styles.toolbarButtonSelected, !isImage && styles.toolbarButtonDisabled]}
+                style={[styles.toolbarButton, !isImage && styles.toolbarButtonDisabled]}
                 accessibilityRole="button"
                 accessibilityLabel="Dessiner sur la photo"
                 testID="messenger-media-tool-draw"
@@ -1065,7 +1304,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               </TouchableOpacity>
             </View>
           </View>}
-          {activeTool !== "text" && qualityNotice ? <Text style={styles.qualityNotice} testID="messenger-media-quality-notice">{qualityNotice}</Text> : null}
+          {activeTool !== "text" && activeTool !== "draw" && activeTool !== "stickers" && qualityNotice ? <Text style={styles.qualityNotice} testID="messenger-media-quality-notice">{qualityNotice}</Text> : null}
 
           {currentFile && <>
             <View
@@ -1113,6 +1352,71 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                     testID="messenger-media-text-overlay"
                   />}
 
+                  {activeTool === "view" && (currentEdit.stickers || []).map((sticker, stickerIndex) => {
+                    const boxSize = Math.max(44, Math.min(stageSize.width, stageSize.height) * sticker.size);
+                    const left = Math.max(0, Math.min(stageSize.width - boxSize, sticker.x * stageSize.width - boxSize / 2));
+                    const top = Math.max(0, Math.min(stageSize.height - boxSize, sticker.y * stageSize.height - boxSize / 2));
+                    const isSelected = selectedStickerKey === sticker.key;
+                    return (
+                      <View
+                        key={sticker.key}
+                        onStartShouldSetResponder={() => true}
+                        onMoveShouldSetResponder={() => true}
+                        onResponderGrant={event => {
+                          const touch = event.nativeEvent;
+                          stickerDrag.current = {
+                            key: sticker.key,
+                            startX: sticker.x,
+                            startY: sticker.y,
+                            clientX: touch.pageX,
+                            clientY: touch.pageY,
+                            moved: false,
+                          };
+                          setSelectedStickerKey(sticker.key);
+                        }}
+                        onResponderMove={event => {
+                          const drag = stickerDrag.current;
+                          if (!drag || drag.key !== sticker.key) return;
+                          const dx = event.nativeEvent.pageX - drag.clientX;
+                          const dy = event.nativeEvent.pageY - drag.clientY;
+                          if (Math.hypot(dx, dy) > 3) drag.moved = true;
+                          const nextX = Math.max(0.06, Math.min(0.94, drag.startX + dx / Math.max(1, stageSize.width)));
+                          const nextY = Math.max(0.06, Math.min(0.94, drag.startY + dy / Math.max(1, stageSize.height)));
+                          setEdits(previous => previous.map((edit, itemIndex) => itemIndex === index
+                            ? {
+                              ...edit,
+                              stickers: edit.stickers.map(item => item.key === sticker.key
+                                ? { ...item, x: nextX, y: nextY }
+                                : item),
+                            }
+                            : edit));
+                        }}
+                        onResponderRelease={() => { stickerDrag.current = null; }}
+                        style={[
+                          styles.stickerDragTarget,
+                          isSelected && styles.stickerDragSelected,
+                          { left, top, width: boxSize, height: boxSize },
+                        ]}
+                        accessible
+                        accessibilityRole="adjustable"
+                        accessibilityLabel="Déplacer le sticker sur la photo"
+                        testID={`messenger-media-sticker-overlay-${stickerIndex}`}
+                      >
+                        {isSelected && (
+                          <TouchableOpacity
+                            onPress={() => removeSticker(sticker.key)}
+                            style={styles.stickerDeleteBadge}
+                            accessibilityRole="button"
+                            accessibilityLabel="Supprimer ce sticker"
+                            testID={`messenger-media-sticker-remove-${stickerIndex}`}
+                          >
+                            <Ionicons name="close" size={13} color="#fff" />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    );
+                  })}
+
                   <View
                     ref={drawingHost}
                     pointerEvents={activeTool === "draw" ? "auto" : "none"}
@@ -1151,7 +1455,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             >
               {videoPreviewError}
             </Text>}
-            {activeTool !== "crop" && activeTool !== "text" && <ScrollView
+            {activeTool === "view" && <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.mediaStrip}
@@ -1196,22 +1500,13 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             </ScrollView>}
           </>}
 
-          {activeTool !== "text" && <ScrollView
+          {(activeTool === "view" || activeTool === "crop") && <ScrollView
             style={[styles.editorScroll, activeTool === "crop" && styles.editorScrollCrop]}
             contentContainerStyle={styles.editorContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {activeTool === "stickers" && isImage && <StickerPickerPanel
-              stickers={stickerFiles}
-              savedStickers={[]}
-              packStickers={[]}
-              builtinStickers={[]}
-              darkMode
-              showCreate={false}
-              onSelect={addSticker}
-            />}
-            {(isImage && activeTool !== "stickers" || isVideo && activeTool === "crop") && <MediaEditorControls
+            {(isImage || isVideo && activeTool === "crop") && <MediaEditorControls
               tool={activeTool}
               currentEdit={currentEdit}
               drawingColor={drawingColor}
@@ -1231,7 +1526,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
 
           </ScrollView>}
           {error ? <Text style={styles.error} accessibilityRole="alert" testID="messenger-media-error">{error}</Text> : null}
-          {activeTool !== "crop" && activeTool !== "text" && <>
+          {activeTool === "view" && <>
             <View style={styles.footer}>
               <TouchableOpacity
                 onPress={addFiles}
@@ -1284,6 +1579,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             <Text style={styles.privacy}>Rien n’est envoyé avant d’appuyer sur « Envoyer ».</Text>
           </>}
           {textEditorOverlay}
+          {drawEditorOverlay}
+          {stickerPickerOverlay}
         </View>
       </View>
     </Modal>

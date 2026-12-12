@@ -95,43 +95,5 @@ export default function MediaEditorControls({
         <Text style={[styles.toolText, currentEdit.filter === item.css && styles.toolTextSelected]}>{item.label}</Text>
       </TouchableOpacity>)}
     </ScrollView>}
-
-    {tool === "draw" && <View style={styles.drawControls}>
-      <View style={styles.drawColors}>
-        {colors.map(color => <TouchableOpacity
-          key={color}
-          onPress={() => onDrawingColor(color)}
-          style={[styles.colorDot, { backgroundColor: color }, drawingColor === color && styles.colorDotSelected]}
-          accessibilityRole="button"
-          accessibilityLabel="Couleur du dessin"
-          testID={`messenger-media-draw-color-${color.slice(1)}`}
-        />)}
-      </View>
-      <View style={styles.drawSizes}>
-        <Text style={styles.toolText}>Trait</Text>
-        {[{ size: .004, label: "Fin" }, { size: .007, label: "Moyen" }, { size: .013, label: "Épais" }].map(item => <TouchableOpacity
-          key={item.label}
-          onPress={() => onDrawingSize(item.size)}
-          style={[styles.toolChip, drawingSize === item.size && styles.toolSelected]}
-          accessibilityRole="button"
-          accessibilityState={{ selected: drawingSize === item.size }}
-          testID={`messenger-media-draw-size-${item.label.toLowerCase()}`}
-        >
-          <Text style={styles.toolText}>{item.label}</Text>
-        </TouchableOpacity>)}
-        <TouchableOpacity
-          onPress={() => onUpdate({ strokes: currentEdit.strokes.slice(0, -1) })}
-          disabled={!currentEdit.strokes.length}
-          style={[styles.toolChip, !currentEdit.strokes.length && styles.disabled]}
-          accessibilityLabel="Annuler le dernier trait"
-          testID="messenger-media-draw-undo"
-        >
-          <Ionicons name="arrow-undo-outline" size={15} color="#dce6f5" /><Text style={styles.toolText}>Annuler</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onDrawDone} style={styles.doneAction} testID="messenger-media-draw-done">
-          <Text style={styles.doneActionText}>Terminé</Text>
-        </TouchableOpacity>
-      </View>
-    </View>}
   </React.Fragment>;
 }

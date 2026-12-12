@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
+  PanResponder,
   Platform,
   StyleSheet,
   Text,
@@ -9,7 +10,14 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useBackLayer } from "./useBackNavigation";
-import { openCameraForFacing, resetCameraZoom } from "./cameraDevices";
+import {
+  defaultCameraVideoConstraints,
+  getCameraZoomRange,
+  openCameraForFacing,
+  resetCameraZoom,
+  setCameraZoom,
+  type CameraZoomRange,
+} from "./cameraDevices";
 
 type Props = {
   visible: boolean;
@@ -54,6 +62,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   const [capturing, setCapturing] = useState(false);
   const [audioStarting, setAudioStarting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [zoomLevel, setZoomLevel] = useState(1);
 
   const videoHostRef = useRef<View | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
@@ -70,6 +79,65 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   const audioRequestIdRef = useRef(0);
   const modeRef = useRef<CameraMode>("photo");
   const facingRef = useRef<Facing>("environment");
+  const zoomRangeRef = useRef<CameraZoomRange | null>(null);
+  const zoomLevelRef = useRef(1);
+  const pinchStartRef = useRef<{ distance: number; zoom: number } | null>(null);
+
+  const applyVideoTransform = (streamFacing: Facing, zoom: number) => {
+    const video = videoElRef.current;
+    if (!video) return;
+    const digitalScale = zoomRangeRef.current ? 1 : zoom;
+    const parts: string[] = [];
+    if (streamFacing === "user") parts.push("scaleX(-1)");
+    if (digitalScale > 1.001) parts.push(`scale(${digitalScale.toFixed(3)})`);
+    video.style.transform = parts.length ? parts.join(" ") : "none";
+  };
+
+  const applyZoom = (requestedZoom: number) => {
+    const range = zoomRangeRef.current;
+    const min = range ? Math.min(range.min, 1) : 1;
+    const max = range ? Math.max(range.max, 1) : 4;
+    const clamped = Math.max(min, Math.min(max, requestedZoom));
+    const rounded = Math.round(clamped * 10) / 10;
+    zoomLevelRef.current = clamped;
+    setZoomLevel(rounded);
+    if (range && streamRef.current) {
+      void setCameraZoom(streamRef.current, clamped);
+    } else {
+      applyVideoTransform(facingRef.current, clamped);
+    }
+  };
+
+  const pinchResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: event => (event.nativeEvent.touches?.length || 0) >= 2,
+    onMoveShouldSetPanResponder: event => (event.nativeEvent.touches?.length || 0) >= 2,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => {
+      const touches = event.nativeEvent.touches;
+      if (!touches || touches.length < 2) return;
+      const dist = Math.hypot(
+        touches[1].pageX - touches[0].pageX,
+        touches[1].pageY - touches[0].pageY,
+      );
+      if (dist > 0) {
+        pinchStartRef.current = { distance: dist, zoom: zoomLevelRef.current };
+      }
+    },
+    onPanResponderMove: event => {
+      const touches = event.nativeEvent.touches;
+      const start = pinchStartRef.current;
+      if (!touches || touches.length < 2 || !start) return;
+      const dist = Math.hypot(
+        touches[1].pageX - touches[0].pageX,
+        touches[1].pageY - touches[0].pageY,
+      );
+      if (dist > 0) {
+        applyZoom(start.zoom * (dist / start.distance));
+      }
+    },
+    onPanResponderRelease: () => { pinchStartRef.current = null; },
+    onPanResponderTerminate: () => { pinchStartRef.current = null; },
+  }), []);
 
   const stopRecordingCanvas = () => {
     if (canvasFrameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
@@ -111,7 +179,12 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           context.translate(currentCanvas.width, 0);
           context.scale(-1, 1);
         }
-        context.drawImage(currentVideo, 0, 0, currentCanvas.width, currentCanvas.height);
+        const digitalScale = zoomRangeRef.current ? 1 : Math.max(1, zoomLevelRef.current);
+        const srcW = currentVideo.videoWidth / digitalScale;
+        const srcH = currentVideo.videoHeight / digitalScale;
+        const srcX = (currentVideo.videoWidth - srcW) / 2;
+        const srcY = (currentVideo.videoHeight - srcH) / 2;
+        context.drawImage(currentVideo, srcX, srcY, srcW, srcH, 0, 0, currentCanvas.width, currentCanvas.height);
         context.restore();
       }
       if (recordingCanvasRef.current && typeof requestAnimationFrame !== "undefined") {
@@ -219,12 +292,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
     const startCamera = async () => {
       try {
         const constraints: MediaStreamConstraints = {
-          video: {
-            facingMode: { ideal: facing },
-            width: { ideal: 720 },
-            height: { ideal: 1280 },
-            zoom: { ideal: 1 },
-          } as MediaTrackConstraints,
+          video: defaultCameraVideoConstraints(facing),
           audio: false,
         };
         let stream: MediaStream;
@@ -234,7 +302,10 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           // Retry with minimal constraints if ideal facingMode/audio fails.
           stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
-        await resetCameraZoom(stream);
+        zoomRangeRef.current = getCameraZoomRange(stream);
+        const appliedZoom = await resetCameraZoom(stream);
+        zoomLevelRef.current = appliedZoom;
+        setZoomLevel(Math.round(appliedZoom * 10) / 10);
         if (!active || gen !== openGeneration.current) {
           stream.getTracks().forEach(track => track.stop());
           return;
@@ -251,10 +322,10 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           video.style.width = "100%";
           video.style.height = "100%";
           video.style.objectFit = "cover";
-          video.style.transform = facing === "user" ? "scaleX(-1)" : "none";
           host.innerHTML = "";
           host.appendChild(video);
           videoElRef.current = video;
+          applyVideoTransform(facing, appliedZoom);
           await video.play().catch(() => undefined);
         }
       } catch (err: any) {
@@ -303,8 +374,11 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
         return false;
       }
       streamRef.current = stream;
+      zoomRangeRef.current = getCameraZoomRange(stream);
+      zoomLevelRef.current = 1;
+      setZoomLevel(1);
       videoElRef.current.srcObject = stream;
-      videoElRef.current.style.transform = streamFacing === "user" ? "scaleX(-1)" : "none";
+      applyVideoTransform(streamFacing, 1);
       await videoElRef.current.play().catch(() => undefined);
       return true;
     };
@@ -343,7 +417,12 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
         ctx.translate(canvas.width, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const digitalScale = zoomRangeRef.current ? 1 : Math.max(1, zoomLevelRef.current);
+      const srcW = video.videoWidth / digitalScale;
+      const srcH = video.videoHeight / digitalScale;
+      const srcX = (video.videoWidth - srcW) / 2;
+      const srcY = (video.videoHeight - srcH) / 2;
+      ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
       canvas.toBlob(blob => {
         setCapturing(false);
         if (!blob) {
@@ -464,7 +543,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
   return (
     <Modal visible={visible} animationType="none" presentationStyle="fullScreen" onRequestClose={handleClose}>
       <View style={styles.root} testID="messenger-camera-modal">
-        <View ref={videoHostRef} style={styles.viewfinder} />
+        <View ref={videoHostRef} {...pinchResponder.panHandlers} style={styles.viewfinder} />
 
         <View style={styles.topBar}>
           <TouchableOpacity
@@ -476,12 +555,22 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           >
             <Ionicons name="close" size={24} color="#fff" />
           </TouchableOpacity>
-          {recording && (
+          {recording ? (
             <View style={styles.recPill} testID="messenger-camera-timer">
               <View style={styles.recDot} />
               <Text style={styles.recText}>{formatTimer(seconds)}</Text>
             </View>
-          )}
+          ) : zoomLevel > 1.05 ? (
+            <TouchableOpacity
+              onPress={() => applyZoom(1)}
+              style={styles.zoomPill}
+              accessibilityRole="button"
+              accessibilityLabel="Revenir au zoom 1x"
+              testID="messenger-camera-zoom-reset"
+            >
+              <Text style={styles.zoomText}>{zoomLevel.toFixed(1)}×</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             onPress={() => { void switchCamera(); }}
             disabled={switchingCamera || starting || !!error}
@@ -593,6 +682,11 @@ const styles = StyleSheet.create({
   },
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#fff" },
   recText: { color: "#fff", fontSize: 13, fontWeight: "800" },
+  zoomPill: {
+    backgroundColor: "rgba(0,0,0,0.56)", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999,
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.28)",
+  },
+  zoomText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   centerOverlay: {
     position: "absolute", top: 0, left: 24, right: 24, bottom: 0,
     alignItems: "center", justifyContent: "center", gap: 14, zIndex: 5,
