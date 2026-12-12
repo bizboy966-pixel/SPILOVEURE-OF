@@ -250,7 +250,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           video.srcObject = stream;
           video.style.width = "100%";
           video.style.height = "100%";
-          video.style.objectFit = "contain";
+          video.style.objectFit = "cover";
           video.style.transform = facing === "user" ? "scaleX(-1)" : "none";
           host.innerHTML = "";
           host.appendChild(video);

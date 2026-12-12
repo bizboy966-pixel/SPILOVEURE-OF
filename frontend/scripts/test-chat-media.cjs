@@ -331,7 +331,7 @@ test("camera can switch during video recording without changing recorder tracks"
   assert.ok(switchStart >= 0 && switchEnd > switchStart);
   assert.doesNotMatch(switchCamera, /if\s*\(recording\)\s*return/);
   assert.match(camera, /canvas\.captureStream\(30\)/);
-  assert.match(camera, /video\.style\.objectFit = "contain"/);
+  assert.match(camera, /video\.style\.objectFit = "cover"/);
   assert.match(camera, /await resetCameraZoom\(stream\)/);
   assert.match(camera, /const recordingStream = new MediaStream\(\[[\s\S]*?videoStream\.getVideoTracks\(\)/);
   assert.match(flipButton, /onPress=\{\(\) => \{ void switchCamera\(\); \}\}/);
