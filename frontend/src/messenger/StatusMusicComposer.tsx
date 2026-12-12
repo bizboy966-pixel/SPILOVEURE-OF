@@ -162,7 +162,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
           <View style={styles.handle} />
           <View style={styles.header}>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Retourner aux options de statut">
-              <Ionicons name="close" size={23} color="#fff" />
+              <Ionicons name="close" size={23} color={chatVisual.brand} />
             </TouchableOpacity>
             <Text style={styles.headerTitle}>Ajouter une musique</Text>
             <TouchableOpacity
@@ -172,12 +172,12 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
               accessibilityRole="button"
               testID="status-music-publish"
             >
-              {busy ? <ActivityIndicator color="#121920" size="small" /> : <Text style={styles.doneText}>Terminé</Text>}
+              {busy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.doneText}>Terminé</Text>}
             </TouchableOpacity>
           </View>
 
           <View style={styles.search}>
-            <Ionicons name="search" size={20} color="#aeb9c7" />
+            <Ionicons name="search" size={20} color={chatVisual.brand} />
             <TextInput
               value={query}
               onChangeText={setQuery}
@@ -190,7 +190,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
           <Text style={styles.sourceHint}>Recherche dans les fichiers audio que tu choisis sur ton appareil.</Text>
           <View style={styles.sourceRow}>
             <TouchableOpacity style={styles.sourceButton} onPress={chooseFiles} testID="status-music-browse">
-              <Ionicons name="folder-open-outline" size={18} color="#dce6f5" />
+              <Ionicons name="folder-open-outline" size={18} color={chatVisual.brand} />
               <Text style={styles.sourceButtonText}>Choisir des fichiers audio</Text>
             </TouchableOpacity>
             {Platform.OS === "web" && (
@@ -225,7 +225,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
                 testID={`status-music-track-${index}`}
               >
                 <View style={styles.trackArtwork}>
-                  <Ionicons name="musical-notes" size={20} color="#dce6f5" />
+                  <Ionicons name="musical-notes" size={20} color={chatVisual.brand} />
                 </View>
                 <View style={styles.trackCopy}>
                   <Text style={styles.trackTitle} numberOfLines={1}>{file.name.replace(/\.[^.]+$/, "")}</Text>
@@ -283,7 +283,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
                     style={styles.clipStep}
                     accessibilityLabel="Reculer le début de l’extrait d’une seconde"
                   >
-                    <Ionicons name="remove" size={18} color="#fff" />
+                    <Ionicons name="remove" size={18} color={chatVisual.brand} />
                   </TouchableOpacity>
                   <Text style={styles.clipTime}>{Math.floor(startSeconds)} s / {Math.floor(sourceDuration)} s</Text>
                   <TouchableOpacity
@@ -291,7 +291,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
                     style={styles.clipStep}
                     accessibilityLabel="Avancer le début de l’extrait d’une seconde"
                   >
-                    <Ionicons name="add" size={18} color="#fff" />
+                    <Ionicons name="add" size={18} color={chatVisual.brand} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -304,7 +304,7 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
                     style={[styles.displayOption, display === option.value && styles.displayOptionActive]}
                     testID={`status-music-display-${option.value}`}
                   >
-                    <Ionicons name={option.icon} size={18} color={display === option.value ? "#fff" : "#abb8c8"} />
+                    <Ionicons name={option.icon} size={18} color={display === option.value ? "#fff" : "#64748b"} />
                     <Text style={[styles.displayLabel, display === option.value && styles.displayLabelActive]}>{option.label}</Text>
                   </TouchableOpacity>
                 ))}
@@ -320,51 +320,51 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,.65)", justifyContent: "flex-end", alignItems: "center" },
-  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: "#10171e", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden", paddingBottom: 8 },
-  handle: { alignSelf: "center", width: 38, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,.3)", marginTop: 10, marginBottom: 8 },
+  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden", paddingBottom: 8 },
+  handle: { alignSelf: "center", width: 38, height: 4, borderRadius: 2, backgroundColor: "#cbd5e1", marginTop: 10, marginBottom: 8 },
   header: { height: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12 },
   closeBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
-  headerTitle: { flex: 1, color: "#f4f7fb", fontSize: 18, fontWeight: "700", marginLeft: 6 },
-  doneButton: { minWidth: 78, height: 38, borderRadius: 20, backgroundColor: "#f5f7fa", alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  doneText: { color: "#151b22", fontSize: 14, fontWeight: "700" },
+  headerTitle: { flex: 1, color: "#17304f", fontSize: 18, fontWeight: "700", marginLeft: 6 },
+  doneButton: { minWidth: 78, height: 38, borderRadius: 20, backgroundColor: chatVisual.brand, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
+  doneText: { color: "#fff", fontSize: 14, fontWeight: "700" },
   disabled: { opacity: 0.4 },
-  search: { flexDirection: "row", alignItems: "center", gap: 10, height: 54, backgroundColor: "#1a222b", borderRadius: 28, marginHorizontal: 16, paddingHorizontal: 16 },
-  searchInput: { flex: 1, color: "#fff", fontSize: 15, outlineStyle: "none" as any },
-  sourceHint: { color: "#8f9cad", fontSize: 11, marginTop: 7, marginHorizontal: 20 },
+  search: { flexDirection: "row", alignItems: "center", gap: 10, height: 54, backgroundColor: "#f2f6fc", borderRadius: 28, marginHorizontal: 16, paddingHorizontal: 16 },
+  searchInput: { flex: 1, color: "#24364b", fontSize: 15, outlineStyle: "none" as any },
+  sourceHint: { color: "#68778b", fontSize: 11, marginTop: 7, marginHorizontal: 20 },
   sourceRow: { paddingHorizontal: 16, paddingTop: 8 },
-  sourceButton: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 18, backgroundColor: "#222d39" },
-  sourceButtonText: { color: "#dce6f5", fontSize: 12, fontWeight: "700" },
+  sourceButton: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 18, backgroundColor: "#eaf2ff" },
+  sourceButtonText: { color: "#234163", fontSize: 12, fontWeight: "700" },
   trackList: { flex: 1, minHeight: 100, marginTop: 8 },
   trackListContent: { paddingHorizontal: 16, paddingBottom: 8 },
   trackRow: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, borderRadius: 12 },
-  trackRowActive: { backgroundColor: "rgba(255,255,255,.08)" },
-  trackArtwork: { width: 44, height: 44, borderRadius: 8, backgroundColor: "#293542", alignItems: "center", justifyContent: "center" },
+  trackRowActive: { backgroundColor: "#edf4ff" },
+  trackArtwork: { width: 44, height: 44, borderRadius: 8, backgroundColor: "#eaf2ff", alignItems: "center", justifyContent: "center" },
   trackCopy: { flex: 1, minWidth: 0 },
-  trackTitle: { color: "#f1f4f8", fontSize: 14, fontWeight: "600" },
-  trackArtist: { color: "#9aa7b8", fontSize: 11, marginTop: 3 },
+  trackTitle: { color: "#25364b", fontSize: 14, fontWeight: "600" },
+  trackArtist: { color: "#718096", fontSize: 11, marginTop: 3 },
   empty: { alignItems: "center", justifyContent: "center", padding: 26, gap: 8 },
-  emptyTitle: { color: "#e4eaf2", fontSize: 15, fontWeight: "700" },
-  emptyText: { color: "#8794a4", fontSize: 12, textAlign: "center", lineHeight: 18 },
-  editPanel: { maxHeight: "48%", borderTopWidth: 1, borderTopColor: "#26313c" },
+  emptyTitle: { color: "#25364b", fontSize: 15, fontWeight: "700" },
+  emptyText: { color: "#718096", fontSize: 12, textAlign: "center", lineHeight: 18 },
+  editPanel: { maxHeight: "48%", borderTopWidth: 1, borderTopColor: "#e5ebf2" },
   editPanelContent: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
   audioHost: { minHeight: 42, justifyContent: "center" },
   metadataRow: { flexDirection: "row", gap: 8, marginTop: 9 },
-  metadataInput: { flex: 1, height: 40, borderRadius: 10, backgroundColor: "#1a222b", paddingHorizontal: 11, color: "#fff", fontSize: 13, outlineStyle: "none" as any },
-  lyricsInput: { minHeight: 58, borderRadius: 10, backgroundColor: "#1a222b", paddingHorizontal: 11, paddingVertical: 8, marginTop: 8, color: "#fff", fontSize: 13, outlineStyle: "none" as any },
-  sectionTitle: { color: "#e7edf5", fontSize: 12, fontWeight: "700", marginTop: 12 },
+  metadataInput: { flex: 1, height: 40, borderRadius: 10, backgroundColor: "#f2f6fc", paddingHorizontal: 11, color: "#24364b", fontSize: 13, outlineStyle: "none" as any },
+  lyricsInput: { minHeight: 58, borderRadius: 10, backgroundColor: "#f2f6fc", paddingHorizontal: 11, paddingVertical: 8, marginTop: 8, color: "#24364b", fontSize: 13, outlineStyle: "none" as any },
+  sectionTitle: { color: "#25364b", fontSize: 12, fontWeight: "700", marginTop: 12 },
   durationRow: { gap: 8, paddingTop: 8, paddingBottom: 2 },
-  durationChip: { minWidth: 54, height: 32, borderRadius: 16, backgroundColor: "#202a35", alignItems: "center", justifyContent: "center" },
+  durationChip: { minWidth: 54, height: 32, borderRadius: 16, backgroundColor: "#f1f5f9", alignItems: "center", justifyContent: "center" },
   durationChipActive: { backgroundColor: chatVisual.brand },
-  durationText: { color: "#b6c2d0", fontSize: 12, fontWeight: "700" },
+  durationText: { color: "#58677b", fontSize: 12, fontWeight: "700" },
   durationTextActive: { color: "#fff" },
   clipRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   clipControl: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 8 },
-  clipStep: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#27323f", alignItems: "center", justifyContent: "center" },
-  clipTime: { color: "#bdc8d6", fontSize: 12, minWidth: 75, textAlign: "center" },
+  clipStep: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#eaf2ff", alignItems: "center", justifyContent: "center" },
+  clipTime: { color: "#475569", fontSize: 12, minWidth: 75, textAlign: "center" },
   displayRow: { flexDirection: "row", gap: 8, marginTop: 8 },
-  displayOption: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: "#1b2530", alignItems: "center", justifyContent: "center", gap: 3 },
+  displayOption: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: "#f1f5f9", alignItems: "center", justifyContent: "center", gap: 3 },
   displayOptionActive: { backgroundColor: chatVisual.brand },
-  displayLabel: { color: "#aab7c7", fontSize: 11, fontWeight: "700" },
+  displayLabel: { color: "#58677b", fontSize: 11, fontWeight: "700" },
   displayLabelActive: { color: "#fff" },
-  error: { color: "#ffaaa6", fontSize: 12, textAlign: "center", paddingHorizontal: 16, paddingVertical: 7 },
+  error: { color: "#b42318", fontSize: 12, textAlign: "center", paddingHorizontal: 16, paddingVertical: 7 },
 });
