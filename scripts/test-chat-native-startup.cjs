@@ -134,7 +134,7 @@ for (const platform of ["android", "ios", "web"]) {
     const screen = h.load("frontend/src/messenger/MessengerScreen.tsx").default;
     const unmount = await h.mount(screen);
     if (platform === "web") {
-      assert.deepEqual(h.calls.added, ["spv-chat-mark-unread", "spv-chat-inbox-refresh"]);
+      assert.deepEqual(h.calls.added, ["spv-chat-mark-unread", "spv-chat-inbox-refresh", "spv-phone-open-chat"]);
       h.listeners.get("spv-chat-mark-unread")({ detail: { conversationId: "test-conversation" } });
       h.listeners.get("spv-chat-inbox-refresh")();
     } else {

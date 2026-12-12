@@ -110,7 +110,7 @@ async def chat_opened_user_ids(db, candidate_users: list[dict]) -> set[str]:
     needs_session_check: list[str] = []
     for u in eligible:
         uid = u["id"]
-        if u.get("chat_opened_at") or u.get("chat_username"):
+        if u.get("chat_opened_at"):
             opened.add(uid)
         else:
             needs_session_check.append(uid)

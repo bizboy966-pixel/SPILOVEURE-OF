@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ApkInstallerPlugin.class);
         registerPlugin(ScreenProtectionPlugin.class);
         registerPlugin(ChatNotificationsPlugin.class);
+        registerPlugin(PhoneContactsPlugin.class);
         super.onCreate(state);
         bridge.setWebViewClient(new VpsMediaClient(bridge));
         bridge.getWebView().setWebChromeClient(new ChatChromeClient(bridge));

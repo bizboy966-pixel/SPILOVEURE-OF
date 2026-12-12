@@ -195,6 +195,7 @@ def test_verification_opens_chat_without_activation_and_is_single_use(identity_a
     user = run(identity_app[0].state.db.users.find_one({"id": data["user"]["id"]}))
     assert user["email_verified"] is True and user["status"] == "pending"
     assert user["max_level"] == 0 and user["main_password_created"] is True
+    assert user["chat_opened_at"]
     row = run(identity_app[0].state.db.identity_email_codes.find_one({"id": challenge["challenge_id"]}))
     assert row["used"] and row["code_digest"] != code
     assert "code" not in row
