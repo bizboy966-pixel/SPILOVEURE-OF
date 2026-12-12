@@ -4,16 +4,14 @@ import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-nativ
 import { CROP_RATIOS, type CropRatio, type MediaEdit } from "./mediaEditing";
 import { mediaComposerStyles as styles } from "./mediaComposerStyles";
 
-export type Tool = "view" | "crop" | "text" | "draw";
+export type Tool = "view" | "crop" | "text" | "draw" | "stickers";
 
 type Props = {
   tool: Tool;
   currentEdit: MediaEdit;
   drawingColor: string;
   drawingSize: number;
-  onToolCrop: () => void;
-  onToolText: () => void;
-  onToolDraw: () => void;
+  allowTransformTools?: boolean;
   onUpdate: (patch: Partial<MediaEdit>) => void;
   onChooseRatio: (ratio: CropRatio) => void;
   onRotate: () => void;
@@ -39,9 +37,7 @@ export default function MediaEditorControls({
   currentEdit,
   drawingColor,
   drawingSize,
-  onToolCrop,
-  onToolText,
-  onToolDraw,
+  allowTransformTools = true,
   onUpdate,
   onChooseRatio,
   onRotate,
@@ -54,36 +50,6 @@ export default function MediaEditorControls({
   onDrawDone,
 }: Props) {
   return <React.Fragment>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
-      <TouchableOpacity
-        onPress={onToolCrop}
-        style={[styles.toolChip, tool === "crop" && styles.toolSelected]}
-        accessibilityRole="button"
-        accessibilityLabel="Recadrer la photo"
-        testID="messenger-media-tool-crop"
-      >
-        <Ionicons name="crop-outline" size={15} color="#fff" /><Text style={styles.toolText}>Recadrer</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        onPress={onToolText}
-        style={[styles.toolChip, tool === "text" && styles.toolSelected]}
-        accessibilityRole="button"
-        accessibilityLabel="Ajouter ou déplacer du texte"
-        testID="messenger-media-tool-text"
-      >
-        <Ionicons name="text-outline" size={15} color="#fff" /><Text style={styles.toolText}>Texte</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        onPress={onToolDraw}
-        style={[styles.toolChip, tool === "draw" && styles.toolSelected]}
-        accessibilityRole="button"
-        accessibilityLabel="Dessiner sur la photo"
-        testID="messenger-media-tool-draw"
-      >
-        <Ionicons name="brush-outline" size={15} color="#fff" /><Text style={styles.toolText}>Dessiner</Text>
-      </TouchableOpacity>
-    </ScrollView>
-
     {tool === "crop" && <>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
         {CROP_RATIOS.map(item => <TouchableOpacity
@@ -96,18 +62,20 @@ export default function MediaEditorControls({
         >
           <Text style={[styles.toolText, currentEdit.ratio === item.value && styles.toolTextSelected]}>{item.label}</Text>
         </TouchableOpacity>)}
-        <TouchableOpacity onPress={onRotate} style={styles.toolChip} accessibilityLabel="Tourner de 90 degrés" testID="messenger-media-rotate">
-          <Ionicons name="refresh-outline" size={15} color="#fff" /><Text style={styles.toolText}>Tourner</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => onUpdate({ mirrored: !currentEdit.mirrored })} style={[styles.toolChip, currentEdit.mirrored && styles.toolSelected]} accessibilityLabel="Retourner horizontalement" testID="messenger-media-mirror">
-          <Ionicons name="swap-horizontal-outline" size={15} color="#fff" /><Text style={styles.toolText}>Miroir</Text>
-        </TouchableOpacity>
+        {allowTransformTools && <>
+          <TouchableOpacity onPress={onRotate} style={styles.toolChip} accessibilityLabel="Tourner de 90 degrés" testID="messenger-media-rotate">
+            <Ionicons name="refresh-outline" size={15} color="#fff" /><Text style={styles.toolText}>Tourner</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => onUpdate({ mirrored: !currentEdit.mirrored })} style={[styles.toolChip, currentEdit.mirrored && styles.toolSelected]} accessibilityLabel="Retourner horizontalement" testID="messenger-media-mirror">
+            <Ionicons name="swap-horizontal-outline" size={15} color="#fff" /><Text style={styles.toolText}>Miroir</Text>
+          </TouchableOpacity>
+        </>}
       </ScrollView>
       <View style={styles.cropActions}>
         <TouchableOpacity onPress={onResetCrop} accessibilityRole="button" testID="messenger-media-crop-reset">
           <Text style={styles.actionText}>Réinitialiser</Text>
         </TouchableOpacity>
-        <Text style={styles.cropHint}>Le texte et les traits gardent leur place dans le cadre final.</Text>
+        <Text style={styles.cropHint}>Glissez les poignées ou pincez pour cadrer. Le texte et les traits restent dans le cadre final.</Text>
         <View style={styles.actionButtons}>
           <TouchableOpacity onPress={onCancelCrop} style={styles.secondaryAction} testID="messenger-media-crop-cancel">
             <Text style={styles.secondaryActionText}>Annuler</Text>
@@ -119,7 +87,7 @@ export default function MediaEditorControls({
       </View>
     </>}
 
-    {tool !== "crop" && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
+    {tool === "view" && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
       {filters.map(item => <TouchableOpacity
         key={item.value}
         onPress={() => onUpdate({ filter: item.css })}

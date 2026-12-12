@@ -406,6 +406,11 @@ test("View-once toggle and clear badge work across media, voices, and files", ()
 
   assert.match(composer, /testID="messenger-media-view-once"/);
   assert.match(composer, /Envoyer en vue unique/);
+  const footerStart = composer.indexOf('<View style={styles.footer}>');
+  const onceToggle = composer.indexOf('testID="messenger-media-view-once"');
+  const sendButton = composer.indexOf('testID="messenger-media-confirm"');
+  assert.ok(footerStart >= 0 && onceToggle > footerStart && onceToggle < sendButton, "View-once belongs beside the caption in the bottom bar.");
+  assert.match(composer, /composerFiles\.every\(file => file\.type\.startsWith\("image\/"\) \|\| file\.type\.startsWith\("audio\/"\)\)/);
   assert.match(media, /messenger-media-once-open-/);
   assert.match(media, /Ouvrable 1 seule fois/);
   assert.match(media, /① Vue unique/);

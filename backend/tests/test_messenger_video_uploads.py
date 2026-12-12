@@ -64,11 +64,36 @@ def test_view_once_voice_is_consumed_per_recipient(chat):
     assert chat[0].get(attachment["url"], headers=auth("eve")).status_code == 410
 
 
-def test_view_once_rejects_non_audio_uploads(chat):
+def test_view_once_photo_is_consumed_per_recipient(chat):
+    cid = conversation(chat)
+    uploaded = call(
+        chat, "post", f"/conversations/{cid}/files",
+        files={"file": ("photo.jpg", b"not-a-real-image", "image/jpeg")},
+        data={"view_once": "true"},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    attachment = uploaded.json()
+    assert attachment["view_once"] is True
+    assert message(chat, cid, attachments=[attachment]).status_code == 200
+
+    first_open = chat[0].get(attachment["url"], headers=auth("bob"))
+    assert first_open.status_code == 200
+    assert first_open.content == b"not-a-real-image"
+    assert chat[0].get(attachment["url"], headers=auth("bob")).status_code == 410
+    assert chat[0].get(attachment["url"], headers=auth("alice")).status_code == 200
+
+    bob_messages = call(chat, "get", f"/conversations/{cid}/messages", "bob").json()["items"]
+    assert bob_messages[-1]["attachments"][0]["view_once_opened"] is True
+
+
+@pytest.mark.parametrize("filename,mime", [
+    ("clip.mp4", "video/mp4"), ("document.pdf", "application/pdf"),
+])
+def test_view_once_rejects_video_and_documents(chat, filename, mime):
     cid = conversation(chat)
     response = call(
         chat, "post", f"/conversations/{cid}/files",
-        files={"file": ("photo.jpg", b"not-a-real-image", "image/jpeg")},
+        files={"file": (filename, b"not-eligible", mime)},
         data={"view_once": "true"},
     )
     assert response.status_code == 400

@@ -69,6 +69,12 @@ Les textes, conversations et métadonnées du Chat restent dans MongoDB sur le V
 
 **How to apply:** Ne pas déplacer les textes ni les métadonnées de MongoDB vers R2. Garder les clés R2 hors du code et des messages; préserver l’écoute unique via un accès protégé; conserver les fichiers locaux tant qu’une migration vers R2 n’a pas été vérifiée. La conversion vidéo des stickers peut utiliser un fichier temporaire sur le VPS, mais le sticker final est stocké dans R2.
 
+La vue unique du composeur doit être proposée pour les photos et rester disponible pour les vocaux pris en charge. La première ouverture consomme l’accès de ce destinataire par l’endpoint protégé; elle ne doit jamais mettre le média en cache.
+
+**Why:** L’utilisateur a demandé une vue unique pour les photos envoyées depuis l’éditeur.
+
+**How to apply:** Garder le consommateur par destinataire du backend, masquer l’option pour les types qui ne l’acceptent pas et préserver l’absence de cache pour ces médias.
+
 L’enregistrement vocal du composeur démarre seulement après un appui suivi d’un glissement vers le haut ; ce geste verrouille l’enregistrement. Un simple tap ne démarre pas de vocal. Garder le bouton micro visuellement séparé du champ et à sa place actuelle à droite. Après l’envoi ou l’annulation, le bouton micro revient à sa position de départ.
 
 **Why:** l’utilisateur a choisi le démarrage au glissement vers le haut plutôt qu’au simple appui, et a demandé que le bouton ne soit plus collé à la saisie.
