@@ -24,8 +24,6 @@ type Props = {
   visible: boolean;
   initialText?: string;
   publishing?: boolean;
-  voiceRecording?: boolean;
-  voiceSeconds?: number;
   error?: string;
   onBack: () => void;
   onPublish: (text: string, style: StatusTextStyle) => void;
@@ -53,8 +51,6 @@ export default function StatusTextEditor({
   visible,
   initialText = "",
   publishing = false,
-  voiceRecording = false,
-  voiceSeconds = 0,
   error = "",
   onBack,
   onPublish,
@@ -97,12 +93,6 @@ export default function StatusTextEditor({
             <Ionicons name="close" size={25} color="#fff" />
           </TouchableOpacity>
           <View style={styles.topSpacer} />
-          {voiceRecording && (
-            <View style={styles.recordingBadge} testID="status-text-voice-recording">
-              <View style={styles.recordingDot} />
-              <Text style={styles.recordingTime}>{voiceSeconds}s</Text>
-            </View>
-          )}
           <TouchableOpacity
             onPress={() => setFontIndex(index => (index + 1) % FONT_STYLES.length)}
             style={styles.circleButton}
@@ -172,13 +162,13 @@ export default function StatusTextEditor({
               <TouchableOpacity
                 key={mode}
                 onPress={() => mode === "message" ? undefined : onMediaMode(mode)}
-                style={[styles.modeButton, mode === "message" && styles.modeButtonActive, mode === "voice" && voiceRecording && styles.recordingMode]}
+                style={[styles.modeButton, mode === "message" && styles.modeButtonActive]}
                 accessibilityRole="button"
                 accessibilityLabel={labels[mode]}
                 testID={`status-text-mode-${mode}`}
               >
-                {mode !== "message" && <Ionicons name={mode === "voice" && voiceRecording ? "stop" : icons[mode]} size={16} color="#fff" />}
-                <Text style={styles.modeLabel}>{mode === "voice" && voiceRecording ? "Arrêter" : labels[mode]}</Text>
+                {mode !== "message" && <Ionicons name={icons[mode]} size={16} color="#fff" />}
+                <Text style={styles.modeLabel}>{labels[mode]}</Text>
               </TouchableOpacity>
             );
           })}
@@ -223,26 +213,6 @@ const styles = StyleSheet.create({
   },
   topSpacer: {
     flex: 1,
-  },
-  recordingBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 16,
-    backgroundColor: "rgba(0,0,0,.42)",
-  },
-  recordingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "#ff4858",
-  },
-  recordingTime: {
-    color: "#fff",
-    fontSize: 12,
-    fontWeight: "800",
   },
   aa: {
     color: "#fff",
@@ -323,9 +293,6 @@ const styles = StyleSheet.create({
   },
   modeButtonActive: {
     backgroundColor: "rgba(255,255,255,.16)",
-  },
-  recordingMode: {
-    backgroundColor: "rgba(216,50,67,.62)",
   },
   modeLabel: {
     color: "#fff",

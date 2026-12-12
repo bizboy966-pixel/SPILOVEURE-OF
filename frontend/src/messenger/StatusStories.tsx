@@ -14,26 +14,29 @@ import MediaPermissionModal, { hasMediaPermission, type MediaPermissionKind } fr
 import StatusAddSheet, { type StatusRecentMedia } from "./StatusAddSheet";
 import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import StatusTextEditor, { type StatusTextStyle } from "./StatusTextEditor";
+import StatusVoiceEditor from "./StatusVoiceEditor";
 import StatusMusicComposer, { type StatusMusicSelection } from "./StatusMusicComposer";
 import StatusCompositionComposer from "./StatusCompositionComposer";
 import { trimAudioSegment } from "./statusMediaTools";
+import { openVoiceCapture, stopVoiceStream, voiceRecordingBlob, voiceRecordingErrorMessage } from "./voiceRecording";
 
 const blue = chatVisual.brand;
 const ink = chatVisual.ink;
 const muted = chatVisual.muted;
 
 type Props = {
-  userId: string; version?: number; requestedAuthorId?: string | null; requestedStatusId?: string | null;
+  userId: string; userPhoto?: string; version?: number; requestedAuthorId?: string | null; requestedStatusId?: string | null;
   onRequestConsumed?: () => void; onViewerClose?: () => void;
   onReply?: (authorId: string, text: string, statusId: string, voice?: Blob) => Promise<void>;
 };
 
-export default function StatusStories({ userId, version = 0, requestedAuthorId, requestedStatusId, onRequestConsumed, onViewerClose, onReply }: Props) {
+export default function StatusStories({ userId, userPhoto, version = 0, requestedAuthorId, requestedStatusId, onRequestConsumed, onViewerClose, onReply }: Props) {
   const [items, setItems] = useState<ChatStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [compositionOpen, setCompositionOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -59,6 +62,11 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [statusVoiceRecording, setStatusVoiceRecording] = useState(false);
   const [statusVoiceSeconds, setStatusVoiceSeconds] = useState(0);
+  const [statusVoiceBlob, setStatusVoiceBlob] = useState<Blob | null>(null);
+  const [statusVoiceUrl, setStatusVoiceUrl] = useState("");
+  const [statusVoicePlaying, setStatusVoicePlaying] = useState(false);
+  const [statusVoiceWaveform, setStatusVoiceWaveform] = useState<number[]>(() => Array.from({ length: 34 }, (_, index) => index % 3 === 0 ? 5 : 3));
+  const [statusVoiceBackground, setStatusVoiceBackground] = useState("#55c2ed");
   const progressRef = useRef(0);
   const videoElement = useRef<HTMLVideoElement | null>(null);
   const audioElement = useRef<HTMLAudioElement | null>(null);
@@ -73,6 +81,11 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   const statusVoiceChunks = useRef<BlobPart[]>([]);
   const statusVoiceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const statusVoiceStartedAt = useRef(0);
+  const statusVoicePointerActive = useRef(false);
+  const statusVoiceDiscard = useRef(false);
+  const statusVoiceReturnToText = useRef(false);
+  const statusVoiceAnalyser = useRef<AnalyserNode | null>(null);
+  const statusVoiceAudioContext = useRef<AudioContext | null>(null);
   const discardReplyVoice = useRef(false);
   const sendVoiceOnStop = useRef(false);
   const touchStartX = useRef<number | null>(null);
@@ -92,6 +105,21 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     const timer = setInterval(() => { void load(); }, 60_000);
     return () => clearInterval(timer);
   }, [userId]);
+  useEffect(() => () => {
+    if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
+    if (statusVoiceRecorder.current?.state === "recording") {
+      try { statusVoiceRecorder.current.stop(); } catch { /* Stream cleanup still runs below. */ }
+    }
+    stopVoiceStream(statusVoiceStream.current);
+    const context = statusVoiceAudioContext.current;
+    if (context && context.state !== "closed") void context.close().catch(() => {});
+  }, []);
+  useEffect(() => {
+    const url = statusVoiceUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [statusVoiceUrl]);
 
   const groups = useMemo(() => {
     const map = new Map<string, ChatStatus[]>();
@@ -147,9 +175,6 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   useEffect(() => () => {
     replyRecorder.current?.state === "recording" && replyRecorder.current.stop();
     replyStream.current?.getTracks().forEach(track => track.stop());
-    statusVoiceRecorder.current?.state === "recording" && statusVoiceRecorder.current.stop();
-    statusVoiceStream.current?.getTracks().forEach(track => track.stop());
-    if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
     recentMediaRef.current.forEach(item => URL.revokeObjectURL(item.url));
   }, []);
 
@@ -528,76 +553,222 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     });
   };
 
-  const toggleStatusVoiceRecording = async () => {
-    if (statusVoiceRecorder.current?.state === "recording") {
-      statusVoiceRecorder.current.stop();
-      return;
+  const makeStatusVoiceWaveform = async (blob: Blob) => {
+    try {
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextCtor) return;
+      const context: AudioContext = new AudioContextCtor();
+      try {
+        const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+        const samples = buffer.getChannelData(0);
+        const bars = 34;
+        const next = Array.from({ length: bars }, (_, index) => {
+          const start = Math.floor(index * samples.length / bars);
+          const end = Math.max(start + 1, Math.floor((index + 1) * samples.length / bars));
+          let energy = 0;
+          for (let cursor = start; cursor < end; cursor += 1) energy += samples[cursor] ** 2;
+          const rms = Math.sqrt(energy / Math.max(1, end - start));
+          return Math.max(4, Math.min(34, Math.round(4 + rms * 70)));
+        });
+        setStatusVoiceWaveform(next);
+      } finally {
+        if (context.state !== "closed") await context.close().catch(() => {});
+      }
+    } catch {
+      // Keep the waveform sampled from the live microphone if this browser cannot decode the clip.
     }
-    if (Platform.OS !== "web" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+  };
+
+  const startStatusVoiceRecording = async () => {
+    if (!statusVoicePointerActive.current || statusVoiceRecorder.current) return;
+    if (Platform.OS !== "web" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setError("L’enregistrement vocal n’est pas pris en charge par ce navigateur.");
+      statusVoicePointerActive.current = false;
       return;
     }
     setError("");
+    setStatusVoiceSeconds(0);
+    setStatusVoiceWaveform(Array.from({ length: 34 }, () => 4));
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(type =>
-        MediaRecorder.isTypeSupported(type),
-      );
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const capture = await openVoiceCapture(navigator.mediaDevices, MediaRecorder);
+      if (!statusVoicePointerActive.current) {
+        stopVoiceStream(capture.stream);
+        return;
+      }
+      const { stream, recorder, chunks } = capture;
       statusVoiceStream.current = stream;
-      statusVoiceChunks.current = [];
+      statusVoiceChunks.current = chunks;
       statusVoiceRecorder.current = recorder;
+      statusVoiceDiscard.current = false;
       statusVoiceStartedAt.current = Date.now();
-      setStatusVoiceSeconds(0);
-      setStatusVoiceRecording(true);
-      recorder.ondataavailable = event => {
-        if (event.data?.size) statusVoiceChunks.current.push(event.data);
-      };
+
+      try {
+        const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioContextCtor) {
+          const context: AudioContext = new AudioContextCtor();
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 256;
+          context.createMediaStreamSource(stream).connect(analyser);
+          statusVoiceAudioContext.current = context;
+          statusVoiceAnalyser.current = analyser;
+          if (context.state === "suspended") void context.resume().catch(() => {});
+        }
+      } catch {
+        statusVoiceAnalyser.current = null;
+      }
+
       recorder.onerror = () => setError("L’enregistrement vocal a échoué.");
       recorder.onstop = () => {
-        const chunks = statusVoiceChunks.current.splice(0);
-        const seconds = Math.max(1, Math.round((Date.now() - statusVoiceStartedAt.current) / 1000));
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        const blob = voiceRecordingBlob(chunks, recorder.mimeType || capture.mimeType || "");
+        const seconds = Math.min(30, Math.max(1, Math.round((Date.now() - statusVoiceStartedAt.current) / 1000)));
+        const shouldDiscard = statusVoiceDiscard.current;
         statusVoiceRecorder.current = null;
-        statusVoiceStream.current?.getTracks().forEach(track => track.stop());
+        stopVoiceStream(statusVoiceStream.current);
         statusVoiceStream.current = null;
+        statusVoiceAnalyser.current = null;
+        const context = statusVoiceAudioContext.current;
+        statusVoiceAudioContext.current = null;
+        if (context && context.state !== "closed") void context.close().catch(() => {});
         if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
         statusVoiceTimer.current = null;
         setStatusVoiceRecording(false);
-        if (!blob.size) {
-          setError("L’enregistrement vocal est vide.");
+
+        if (shouldDiscard) {
+          setStatusVoiceSeconds(0);
+          setStatusVoiceWaveform(Array.from({ length: 34 }, (_, index) => index % 3 === 0 ? 5 : 3));
           return;
         }
-        const file = new File([blob], `message-vocal-${Date.now()}.webm`, {
-          type: blob.type || "audio/webm",
+        if (!blob.size) {
+          setError("Aucun son n’a été enregistré. Réessaie.");
+          setStatusVoiceSeconds(0);
+          return;
+        }
+        const nextUrl = URL.createObjectURL(blob);
+        setStatusVoiceBlob(blob);
+        setStatusVoiceUrl(previous => {
+          if (previous) URL.revokeObjectURL(previous);
+          return nextUrl;
         });
-        setUploading(true);
-        void messengerApi.feedFile(file).then(uploaded => api.post("/messenger/statuses", {
-          text: "",
-          attachments: [uploaded],
-          music_title: "Message vocal",
-          music_display: "title",
-          audio_clip_seconds: Math.min(30, seconds),
-        })).then(() => {
-          setComposeOpen(false);
-          setAddSheetOpen(false);
-          void load();
-        }).catch((e: any) => {
-          setError(messengerErrorMessage(e, "Publication du message vocal impossible."));
-        }).finally(() => setUploading(false));
+        setStatusVoiceSeconds(seconds);
+        setStatusVoicePlaying(false);
+        void makeStatusVoiceWaveform(blob);
       };
-      recorder.start();
+
+      setStatusVoiceRecording(true);
+      recorder.start(100);
       statusVoiceTimer.current = setInterval(() => {
-        const next = Math.floor((Date.now() - statusVoiceStartedAt.current) / 1000);
+        const elapsed = Math.floor((Date.now() - statusVoiceStartedAt.current) / 1000);
+        const next = Math.min(30, elapsed);
         setStatusVoiceSeconds(next);
-        if (next >= 30) statusVoiceRecorder.current?.stop();
-      }, 1000);
-    } catch (e: any) {
-      statusVoiceStream.current?.getTracks().forEach(track => track.stop());
-      statusVoiceStream.current = null;
+        const analyser = statusVoiceAnalyser.current;
+        if (analyser) {
+          const samples = new Uint8Array(analyser.fftSize);
+          analyser.getByteTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, value) => sum + (value - 128) ** 2, 0) / samples.length) / 128;
+          const height = Math.max(4, Math.min(34, Math.round(4 + rms * 80)));
+          setStatusVoiceWaveform(previous => [...previous.slice(1), height]);
+        }
+        if (next >= 30) {
+          statusVoicePointerActive.current = false;
+          if (statusVoiceRecorder.current?.state === "recording") statusVoiceRecorder.current.stop();
+        }
+      }, 100);
+    } catch (captureError) {
+      statusVoicePointerActive.current = false;
       statusVoiceRecorder.current = null;
+      stopVoiceStream(statusVoiceStream.current);
+      statusVoiceStream.current = null;
       setStatusVoiceRecording(false);
-      setError(e?.message || "Autorisez le microphone pour enregistrer un message vocal.");
+      setError(voiceRecordingErrorMessage(captureError));
+    }
+  };
+
+  const beginStatusVoiceRecording = () => {
+    if (statusVoicePlaying) setStatusVoicePlaying(false);
+    if (statusVoiceUrl) URL.revokeObjectURL(statusVoiceUrl);
+    setStatusVoiceBlob(null);
+    setStatusVoiceUrl("");
+    setStatusVoiceSeconds(0);
+    statusVoicePointerActive.current = true;
+    statusVoiceDiscard.current = false;
+    void startStatusVoiceRecording();
+  };
+
+  const finishStatusVoiceRecording = (cancel: boolean) => {
+    statusVoicePointerActive.current = false;
+    const recorder = statusVoiceRecorder.current;
+    if (!recorder || recorder.state === "inactive") {
+      if (cancel) {
+        setStatusVoiceRecording(false);
+        setStatusVoiceSeconds(0);
+      }
+      return;
+    }
+    statusVoiceDiscard.current = cancel;
+    try {
+      recorder.stop();
+    } catch {
+      setError("Impossible d’arrêter l’enregistrement vocal.");
+    }
+  };
+
+  const deleteStatusVoice = () => {
+    setStatusVoicePlaying(false);
+    if (statusVoiceUrl) URL.revokeObjectURL(statusVoiceUrl);
+    setStatusVoiceBlob(null);
+    setStatusVoiceUrl("");
+    setStatusVoiceSeconds(0);
+    setStatusVoiceWaveform(Array.from({ length: 34 }, (_, index) => index % 3 === 0 ? 5 : 3));
+  };
+
+  const openStatusVoiceEditor = (returnToText = false) => {
+    statusVoiceReturnToText.current = returnToText;
+    statusVoicePointerActive.current = false;
+    statusVoiceDiscard.current = true;
+    setError("");
+    setStatusVoiceRecording(false);
+    deleteStatusVoice();
+    setAddSheetOpen(false);
+    setComposeOpen(false);
+    setVoiceOpen(true);
+  };
+
+  const closeStatusVoiceEditor = () => {
+    statusVoicePointerActive.current = false;
+    if (statusVoiceRecorder.current?.state === "recording") finishStatusVoiceRecording(true);
+    deleteStatusVoice();
+    setVoiceOpen(false);
+    setStatusVoiceRecording(false);
+    setComposeOpen(statusVoiceReturnToText.current);
+    setAddSheetOpen(!statusVoiceReturnToText.current);
+    statusVoiceReturnToText.current = false;
+  };
+
+  const publishStatusVoice = async () => {
+    if (!statusVoiceBlob || !statusVoiceUrl) return;
+    setUploading(true);
+    setError("");
+    try {
+      const mime = statusVoiceBlob.type || "audio/webm";
+      const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+      const file = new File([statusVoiceBlob], `statut-vocal-${Date.now()}.${extension}`, { type: mime });
+      const uploaded = await messengerApi.feedFile(file);
+      await api.post("/messenger/statuses", {
+        text: "",
+        attachments: [uploaded],
+        music_title: "Message vocal",
+        music_display: "title",
+        background_color: statusVoiceBackground,
+        audio_clip_seconds: statusVoiceSeconds,
+      });
+      deleteStatusVoice();
+      setVoiceOpen(false);
+      setAddSheetOpen(false);
+      await load();
+    } catch (e: any) {
+      setError(messengerErrorMessage(e, "Publication du message vocal impossible."));
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -680,9 +851,10 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
 
   const chooseStatusMode = (mode: "video" | "photo" | "voice") => {
     if (mode === "voice") {
-      void toggleStatusVoiceRecording();
+      openStatusVoiceEditor();
       return;
     }
+    setVoiceOpen(false);
     setComposeOpen(false);
     browseStatusMedia(mode === "photo" ? "image/*" : "video/*", false, selected => {
       const file = selected.find(item => mode === "photo"
@@ -791,11 +963,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
       }}
       onSelectMusic={selectMusicForStatus}
       onSelectLayout={selectComposition}
-      onSelectVoice={() => {
-        setAddSheetOpen(false);
-        setComposeOpen(true);
-        void toggleStatusVoiceRecording();
-      }}
+       onSelectVoice={openStatusVoiceEditor}
       onOpenCamera={openCameraForStatus}
       onRequestGalleryAccess={() => {
         requestMediaAccess("gallery", () => {
@@ -836,15 +1004,45 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     <StatusTextEditor
       visible={composeOpen}
       publishing={publishing}
-      voiceRecording={statusVoiceRecording}
-      voiceSeconds={statusVoiceSeconds}
       error={error}
       onBack={() => {
         setComposeOpen(false);
         setAddSheetOpen(true);
       }}
       onPublish={publishStyledText}
-      onMediaMode={mode => mode === "voice" ? void toggleStatusVoiceRecording() : chooseStatusMode(mode)}
+      onMediaMode={mode => {
+        if (mode === "voice") {
+          openStatusVoiceEditor(true);
+        } else {
+          chooseStatusMode(mode);
+        }
+      }}
+    />
+
+    <StatusVoiceEditor
+      visible={voiceOpen}
+      avatarUrl={ownStatuses[0]?.author_avatar || userPhoto || ""}
+      background={statusVoiceBackground}
+      recording={statusVoiceRecording}
+      seconds={statusVoiceSeconds}
+      waveform={statusVoiceWaveform}
+      audioUrl={statusVoiceUrl}
+      playing={statusVoicePlaying}
+      publishing={uploading}
+      error={error}
+      onClose={closeStatusVoiceEditor}
+      onBackgroundChange={setStatusVoiceBackground}
+      onStart={beginStatusVoiceRecording}
+      onFinish={finishStatusVoiceRecording}
+      onDelete={deleteStatusVoice}
+      onTogglePlay={() => setStatusVoicePlaying(value => !value)}
+      onPublish={() => void publishStatusVoice()}
+      onPhoto={() => chooseStatusMode("photo")}
+      onText={() => {
+        statusVoiceReturnToText.current = true;
+        setVoiceOpen(false);
+        setComposeOpen(true);
+      }}
     />
 
     <StatusMusicComposer
