@@ -310,6 +310,17 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   assert.match(screen, /testID="messenger-home-camera-fab"/);
   assert.match(homeCapture, /testID="messenger-home-camera-save"/);
   assert.match(homeCapture, /testID="messenger-home-camera-status"/);
+  const statusAdd = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusAddSheet.tsx"), "utf8");
+  const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
+  const thread = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
+  for (const id of [
+    "status-add-sheet", "status-add-text", "status-add-music", "status-add-layout",
+    "status-add-voice", "status-add-recents", "status-add-camera", "status-add-browse",
+  ]) assert.ok(statusAdd.includes(id), `Expected status add control ${id}`);
+  assert.match(statusStories, /<StatusAddSheet/);
+  assert.match(statusStories, /<MediaPermissionModal/);
+  assert.match(thread, /<MediaPermissionModal/);
+  assert.match(screen, /<MediaPermissionModal/);
   assert.match(composerStyles, /cropHandle:\s*\{[^}]*backgroundColor:\s*"transparent"/);
   assert.match(composerStyles, /cropCornerNW:\s*\{[^}]*borderTopWidth:\s*3,\s*borderLeftWidth:\s*3/);
   assert.match(composerStyles, /cropBottomBar:\s*\{/);

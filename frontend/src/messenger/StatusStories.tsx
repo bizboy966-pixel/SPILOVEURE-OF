@@ -8,6 +8,11 @@ import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import type { Attachment, ChatStatus } from "./types";
 import { chatVisual } from "./chatVisualTokens";
+import ChatCameraModal from "./ChatCameraModal";
+import MediaComposer from "./MediaComposer";
+import MediaPermissionModal, { hasMediaPermission, type MediaPermissionKind } from "./MediaPermissionModal";
+import StatusAddSheet, { type StatusRecentMedia } from "./StatusAddSheet";
+import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 
 const blue = chatVisual.brand;
 const ink = chatVisual.ink;
@@ -23,7 +28,15 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   const [items, setItems] = useState<ChatStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [statusComposerFiles, setStatusComposerFiles] = useState<File[]>([]);
+  const [recentMedia, setRecentMedia] = useState<StatusRecentMedia[]>([]);
+  const [galleryGranted, setGalleryGranted] = useState(() => hasMediaPermission("gallery"));
+  const [permissionKind, setPermissionKind] = useState<MediaPermissionKind | null>(null);
+  const pendingPermissionAction = useRef<(() => void) | null>(null);
+  const recentMediaRef = useRef<StatusRecentMedia[]>([]);
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -101,6 +114,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   useEffect(() => () => {
     replyRecorder.current?.state === "recording" && replyRecorder.current.stop();
     replyStream.current?.getTracks().forEach(track => track.stop());
+    recentMediaRef.current.forEach(item => URL.revokeObjectURL(item.url));
   }, []);
 
   useEffect(() => {
@@ -352,28 +366,130 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     setStoryProgress(0);
   };
 
-  const chooseMedia = () => {
+  const requestMediaAccess = (kind: MediaPermissionKind, action: () => void) => {
+    if (hasMediaPermission(kind)) {
+      if (kind === "gallery") setGalleryGranted(true);
+      action();
+      return;
+    }
+    pendingPermissionAction.current = action;
+    setPermissionKind(kind);
+  };
+
+  const addFilesToRecents = (files: File[]) => {
+    if (Platform.OS !== "web") return;
+    const entries: StatusRecentMedia[] = files.map((file, idx) => ({
+      id: `${Date.now()}-${idx}-${file.name}`,
+      file,
+      url: URL.createObjectURL(file),
+      isVideo: file.type.startsWith("video/"),
+    }));
+    setRecentMedia(previous => {
+      const next = [...entries, ...previous].slice(0, 24);
+      recentMediaRef.current = next;
+      return next;
+    });
+  };
+
+  const openDeviceMediaPicker = (accept: string, multiple: boolean, onPicked: (files: File[]) => void) => {
     if (Platform.OS !== "web" || typeof document === "undefined") {
-      setError("L’ajout de photo est disponible depuis la version web.");
+      setError("La sélection de fichiers est disponible depuis la version web.");
       return;
     }
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "image/*";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      if (!file.type.startsWith("image/")) { setError("Les statuts vidéo ne sont pas encore disponibles."); return; }
-      if (file.size > 20 * 1024 * 1024) { setError("La photo dépasse 20 Mo."); return; }
-      setUploading(true);
-      setError("");
+    input.accept = accept;
+    input.multiple = multiple;
+    input.onchange = () => {
+      const selected = Array.from(input.files || []).map(normalizeMediaFile);
+      if (!selected.length) return;
       try {
-        const uploaded = await messengerApi.feedFile(file);
-        setAttachment(uploaded);
-      } catch (e: any) { setError(messengerErrorMessage(e, "Ajout du média impossible.")); }
-      finally { setUploading(false); }
+        validateChatFiles(selected);
+      } catch (e: any) {
+        setError(e?.message || "Fichier invalide.");
+        return;
+      }
+      onPicked(selected);
     };
     input.click();
+  };
+
+  const browseGalleryForStatus = (accept = "image/*,video/*") => {
+    requestMediaAccess("gallery", () => {
+      setGalleryGranted(true);
+      openDeviceMediaPicker(accept, true, selected => {
+        const mediaFiles = selected.filter(file => file.type.startsWith("image/") || file.type.startsWith("video/"));
+        if (mediaFiles.length) {
+          addFilesToRecents(mediaFiles);
+          setAddSheetOpen(false);
+          setStatusComposerFiles(mediaFiles);
+        } else {
+          setError("Sélectionnez une photo ou une vidéo.");
+        }
+      });
+    });
+  };
+
+  const openCameraForStatus = () => {
+    requestMediaAccess("camera", () => {
+      setAddSheetOpen(false);
+      setCameraOpen(true);
+    });
+  };
+
+  const selectMusicForStatus = () => {
+    requestMediaAccess("gallery", () => {
+      setGalleryGranted(true);
+      openDeviceMediaPicker("audio/*", false, async selected => {
+        const audio = selected[0];
+        if (!audio) return;
+        setUploading(true);
+        setError("");
+        try {
+          const uploaded = await messengerApi.feedFile(audio);
+          await api.post("/messenger/statuses", {
+            text: audio.name.replace(/\.[^.]+$/, ""),
+            attachments: [uploaded],
+          });
+          setAddSheetOpen(false);
+          await load();
+        } catch (e: any) {
+          setError(messengerErrorMessage(e, "Publication du statut audio impossible."));
+        } finally {
+          setUploading(false);
+        }
+      });
+    });
+  };
+
+  const publishStatusFiles = async (files: File[], caption: string) => {
+    setError("");
+    for (let i = 0; i < files.length; i += 1) {
+      const uploaded = await messengerApi.feedFile(files[i]);
+      await api.post("/messenger/statuses", {
+        text: i === 0 ? caption.trim() : "",
+        attachments: [uploaded],
+      });
+    }
+    setStatusComposerFiles([]);
+    await load();
+  };
+
+  const chooseMedia = () => {
+    requestMediaAccess("gallery", () => {
+      setGalleryGranted(true);
+      openDeviceMediaPicker("image/*,video/*", false, async selected => {
+        const file = selected[0];
+        if (!file) return;
+        setUploading(true);
+        setError("");
+        try {
+          const uploaded = await messengerApi.feedFile(file);
+          setAttachment(uploaded);
+        } catch (e: any) { setError(messengerErrorMessage(e, "Ajout du média impossible.")); }
+        finally { setUploading(false); }
+      });
+    });
   };
 
   const publish = async () => {
@@ -447,7 +563,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     {!!error && <TouchableOpacity onPress={load} style={styles.error}><Text style={styles.errorText}>{error}</Text></TouchableOpacity>}
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.storyRow}>
       <View style={styles.storyPerson}>
-         <TouchableOpacity style={styles.storyRingWrap} onPress={() => ownStatuses.length ? openGroup(userId) : setComposeOpen(true)} testID="status-open-own">
+         <TouchableOpacity style={styles.storyRingWrap} onPress={() => ownStatuses.length ? openGroup(userId) : setAddSheetOpen(true)} testID="status-open-own">
            <View style={[styles.storyRing, ownStatuses.length > 0 && styles.storyRingSeen]}>
              <View style={styles.storyAvatar}>
                {ownStatuses[0]?.author_avatar ? <Image source={{ uri: ownStatuses[0].author_avatar }} style={styles.storyAvatarImage} /> : <Ionicons name="person" size={23} color={blue} />}
@@ -455,7 +571,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
           </View>
            {ownStatuses.length > 0 && <View style={styles.storyCount}><Text style={styles.storyCountText}>{ownStatuses.length > 9 ? "9+" : ownStatuses.length}</Text></View>}
         </TouchableOpacity>
-        <TouchableOpacity style={styles.addStatus} onPress={() => { setComposeOpen(true); setError(""); }} accessibilityLabel="Ajouter un statut"><Ionicons name="add" size={16} color="#fff" /></TouchableOpacity>
+        <TouchableOpacity style={styles.addStatus} onPress={() => { setAddSheetOpen(true); setError(""); }} accessibilityLabel="Ajouter un statut" testID="status-add-open"><Ionicons name="add" size={16} color="#fff" /></TouchableOpacity>
         <Text style={styles.storyName} numberOfLines={1}>Mon statut</Text>
       </View>
       {groups.filter(group => group.authorId !== userId).map(group => {
@@ -474,6 +590,75 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
       {loading && !items.length && <ActivityIndicator color={blue} style={{ marginHorizontal: 12 }} />}
       {!loading && !groups.length && <Text style={styles.empty}>Aucun statut de contact pour le moment.</Text>}
     </ScrollView>
+
+    <StatusAddSheet
+      visible={addSheetOpen}
+      galleryGranted={galleryGranted}
+      recentMedia={recentMedia}
+      onClose={() => setAddSheetOpen(false)}
+      onSelectText={() => {
+        setAddSheetOpen(false);
+        setComposeOpen(true);
+      }}
+      onSelectMusic={selectMusicForStatus}
+      onSelectLayout={() => browseGalleryForStatus("image/*")}
+      onSelectVoice={() => {
+        setAddSheetOpen(false);
+        setComposeOpen(true);
+      }}
+      onOpenCamera={openCameraForStatus}
+      onRequestGalleryAccess={() => {
+        requestMediaAccess("gallery", () => {
+          setGalleryGranted(true);
+          openDeviceMediaPicker("image/*,video/*", true, selected => {
+            const mediaFiles = selected.filter(file => file.type.startsWith("image/") || file.type.startsWith("video/"));
+            if (mediaFiles.length) addFilesToRecents(mediaFiles);
+          });
+        });
+      }}
+      onBrowseGallery={() => browseGalleryForStatus("image/*,video/*")}
+      onPickRecent={item => {
+        setAddSheetOpen(false);
+        setStatusComposerFiles([item.file]);
+      }}
+    />
+
+    <ChatCameraModal
+      visible={cameraOpen}
+      onClose={() => setCameraOpen(false)}
+      onCapture={file => {
+        setCameraOpen(false);
+        addFilesToRecents([file]);
+        setStatusComposerFiles([file]);
+      }}
+    />
+
+    <MediaComposer
+      files={statusComposerFiles}
+      visible={statusComposerFiles.length > 0}
+      allowViewOnce={false}
+      onClose={() => setStatusComposerFiles([])}
+      onConfirm={async (files, caption) => {
+        await publishStatusFiles(files, caption);
+      }}
+    />
+
+    <MediaPermissionModal
+      visible={permissionKind !== null}
+      kind={permissionKind}
+      onDeny={() => {
+        pendingPermissionAction.current = null;
+        setPermissionKind(null);
+      }}
+      onAllow={() => {
+        const next = pendingPermissionAction.current;
+        const kind = permissionKind;
+        pendingPermissionAction.current = null;
+        setPermissionKind(null);
+        if (kind === "gallery") setGalleryGranted(true);
+        next?.();
+      }}
+    />
 
     <Modal visible={composeOpen} transparent animationType="slide" onRequestClose={() => setComposeOpen(false)}>
       <View style={styles.modalBackdrop}><View style={styles.composeSheet}>

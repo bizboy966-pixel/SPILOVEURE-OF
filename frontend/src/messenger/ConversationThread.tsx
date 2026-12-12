@@ -23,6 +23,7 @@ import ScheduledMessages from "./ScheduledMessages";
 import { openProtectedAttachment, ProtectedAttachmentViewer, type AttachmentPreview } from "./ProtectedAttachmentViewer";
 import MediaComposer from "./MediaComposer";
 import ChatCameraModal from "./ChatCameraModal";
+import MediaPermissionModal, { hasMediaPermission, type MediaPermissionKind } from "./MediaPermissionModal";
 import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import ReplyAttachmentPreview from "./ReplyAttachmentPreview";
@@ -358,6 +359,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [mediaPermissionKind, setMediaPermissionKind] = useState<MediaPermissionKind | null>(null);
+  const pendingMediaPermissionAction = useRef<(() => void) | null>(null);
+  const requestMediaPermission = (kind: MediaPermissionKind, action: () => void) => {
+    if (hasMediaPermission(kind)) {
+      action();
+      return;
+    }
+    pendingMediaPermissionAction.current = action;
+    setMediaPermissionKind(kind);
+  };
   const [pendingStickerCreation, setPendingStickerCreation] = useState(false);
   const [stickerVideo, setStickerVideo] = useState<File | null>(null);
   const [reply, setReply] = useState<Message | null>(null);
@@ -2134,7 +2145,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
               scrollEnabled={composerInputHeight >= 176}
               style={[styles.input, { height: composerInputHeight }, !canSend && styles.readOnlyInput]}
             />
-            {canSend && !text.trim() && <TouchableOpacity onPress={() => { setEmojiPickerOpen(false); setCameraOpen(true); }} style={styles.inputAttach} accessibilityLabel="Ouvrir la caméra directe" testID="messenger-camera-open"><Ionicons name="camera-outline" size={23} color={blue} /></TouchableOpacity>}
+            {canSend && !text.trim() && <TouchableOpacity onPress={() => { setEmojiPickerOpen(false); requestMediaPermission("camera", () => setCameraOpen(true)); }} style={styles.inputAttach} accessibilityLabel="Ouvrir la caméra directe" testID="messenger-camera-open"><Ionicons name="camera-outline" size={23} color={blue} /></TouchableOpacity>}
             {canSend && <TouchableOpacity onPress={() => setComposerActionsOpen(true)} style={styles.inputAttach} accessibilityLabel="Pièce jointe et options" testID="messenger-composer-actions"><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
           </View>
         </View>
@@ -2170,11 +2181,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
               </TouchableOpacity>
             </View>
             <View style={styles.composerActionGrid}>
-              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); attachFile("image/*,video/*"); }} accessibilityRole="button" accessibilityLabel="Ouvrir la galerie photo et vidéo" testID="messenger-action-gallery">
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); requestMediaPermission("gallery", () => attachFile("image/*,video/*")); }} accessibilityRole="button" accessibilityLabel="Ouvrir la galerie photo et vidéo" testID="messenger-action-gallery">
                 <View style={[styles.composerActionIcon, styles.galleryActionIcon]}><Ionicons name="images-outline" size={23} color="#1976e8" /></View>
                 <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Galerie</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); setCameraOpen(true); }} accessibilityRole="button" testID="messenger-action-camera">
+              <TouchableOpacity style={styles.composerActionTile} onPress={() => { setComposerActionsOpen(false); requestMediaPermission("camera", () => setCameraOpen(true)); }} accessibilityRole="button" testID="messenger-action-camera">
                 <View style={[styles.composerActionIcon, styles.cameraActionIcon]}><Ionicons name="camera-outline" size={23} color="#e83e8c" /></View>
                 <Text style={[styles.composerActionLabel, darkMode && styles.composerActionLabelDark]}>Caméra</Text>
               </TouchableOpacity>
@@ -2359,6 +2370,20 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         visible={cameraOpen}
         onClose={() => setCameraOpen(false)}
         onCapture={handleCameraCapture}
+      />
+      <MediaPermissionModal
+        visible={mediaPermissionKind !== null}
+        kind={mediaPermissionKind}
+        onDeny={() => {
+          pendingMediaPermissionAction.current = null;
+          setMediaPermissionKind(null);
+        }}
+        onAllow={() => {
+          const next = pendingMediaPermissionAction.current;
+          pendingMediaPermissionAction.current = null;
+          setMediaPermissionKind(null);
+          next?.();
+        }}
       />
       <MediaComposer
         visible={!!pendingMedia}
