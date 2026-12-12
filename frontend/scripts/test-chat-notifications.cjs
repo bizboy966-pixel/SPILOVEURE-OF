@@ -94,7 +94,7 @@ test("voice recording starts only after an upward swipe and stays separate from 
   assert.match(thread, /onPanResponderGrant: \(\) => voiceHoldCallbacks\.current\.start\(\)/);
   assert.match(thread, /onPanResponderMove: \(_event, gesture\) => voiceHoldCallbacks\.current\.move\(gesture\.dy\)/);
   assert.match(thread, /voiceHoldMovement\(0, deltaY\)/);
-  assert.match(thread, /hold\.started = true;\s*hold\.locked = true;\s*setRecordingLocked\(true\);\s*void voice\(\);/);
+  assert.match(thread, /hold\.started = true;\s*hold\.locked = true;\s*setRecordingLocked\(true\);\s*setVoiceStarting\(true\);\s*void voice\(\);/);
   assert.doesNotMatch(thread, /onPressIn=\{startVoiceHold\}|onPressOut=\{finishVoiceHold\}/);
   assert.match(thread, /\{\.\.\.voiceHoldResponder\.panHandlers\}/);
   assert.match(thread, /transform: \[\{ translateY: voiceButtonTranslateY \}\]/);
@@ -105,8 +105,15 @@ test("voice recording starts only after an upward swipe and stays separate from 
   assert.match(thread, /width: 48, height: 48, borderRadius: 24/);
   assert.match(thread, /locked=\{recordingLocked\}/);
   assert.match(thread, /analyserRef=\{analyserRef\}/);
+  assert.match(thread, /setVoiceStarting\(true\)/);
+  assert.match(thread, /voiceCaptureGeneration\.current \+= 1/);
+  assert.match(thread, /context\.resume\(\)\.catch\(\(\) => \{\}\)/);
+  assert.match(thread, /setRecordSeconds\(Math\.floor\(elapsed \/ 1000\)\);\s*\}, 1000\)/);
+  assert.doesNotMatch(thread, /setRecordingWaveform/);
   assert.match(controls, /setInterval\(\(\) => \{/);
   assert.match(controls, /setWaveform\(previous => \[\.\.\.previous\.slice\(1\), height\]\)/);
+  assert.match(controls, /testID="messenger-voice-starting"/);
+  assert.match(controls, /testID="messenger-voice-start-cancel"/);
   assert.match(controls, /testID="messenger-voice-locked"/);
   assert.match(controls, /Enregistrement verrouillé/);
 });
