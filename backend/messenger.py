@@ -8,13 +8,17 @@ from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from messenger_core import (
     BroadcastIn, ChatListIn, ConversationIn, ConversationPatch, MemberIn, MessageIn, ReactionIn, TextIn,
     administrator, allowed_pair, attachments_checked, chat_user, clean, display_name, message_views,
     conversation_view, default_permissions, event, get_message, identifier, member, notify, now,
-    person, rate_limit, ticket,
+    people_views, person, rate_limit, ticket,
+)
+from phone_lookup import (
+    dial_code_for_user, is_phone_query, load_chat_phone_index, phone_digits, phone_match_keys,
 )
 
 api = APIRouter(prefix="/api/messenger", tags=["messenger"])
@@ -59,13 +63,135 @@ async def people(
             {"chat_username": {"$regex": username_pattern, "$options": "i"}},
         ]})
     rows = []
+    seen_ids: set[str] = set()
+    if query and offset == 0 and is_phone_query(query):
+        phone_index, _ = await load_chat_phone_index(request.app.state.db, blocked_ids)
+        default_dial = dial_code_for_user(user)
+        for key in phone_match_keys(query, default_dial):
+            matched = phone_index.get(key)
+            if matched and matched["id"] != user["id"] and matched["id"] not in seen_ids:
+                seen_ids.add(matched["id"])
+                rows.append(await person(request.app.state.db, matched))
     cursor = request.app.state.db.users.find(
         {"$and": conditions},
         {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1},
     ).sort("username", 1).skip(offset).limit(limit)
     async for row in cursor:
-        rows.append(await person(request.app.state.db, row))
+        if row["id"] not in seen_ids:
+            seen_ids.add(row["id"])
+            rows.append(await person(request.app.state.db, row))
     return rows
+
+
+class PhoneBatchIn(BaseModel):
+    phones: list[str] = Field(default_factory=list, max_length=500)
+
+
+async def _blocked_user_ids(db, uid: str) -> set[str]:
+    blocked = await db.spv_blocks.find(
+        {"$or": [{"user_id": uid}, {"peer_id": uid}]},
+        {"user_id": 1, "peer_id": 1},
+    ).to_list(2000)
+    return {
+        row["peer_id"] if row.get("user_id") == uid else row["user_id"]
+        for row in blocked
+    }
+
+
+@api.get("/phones/lookup")
+async def lookup_phone(
+    request: Request,
+    phone: str = Query(..., min_length=5, max_length=40),
+    user=Depends(chat_user),
+):
+    await rate_limit(f"phone_lookup:{user['id']}", 60, 60)
+    digits = phone_digits(phone)
+    if not digits:
+        raise HTTPException(400, "Numéro de téléphone invalide.")
+    db = request.app.state.db
+    blocked_ids = await _blocked_user_ids(db, user["id"])
+    default_dial = dial_code_for_user(user)
+    keys = phone_match_keys(phone, default_dial)
+    own_keys = phone_match_keys(user.get("phone"), default_dial)
+    if keys & own_keys:
+        return {
+            "on_chat": True,
+            "is_self": True,
+            "phone": phone.strip(),
+            "phone_digits": digits,
+            "person": None,
+        }
+    phone_index, _ = await load_chat_phone_index(db, blocked_ids)
+    matched = None
+    for key in keys:
+        candidate = phone_index.get(key)
+        if candidate and candidate["id"] != user["id"]:
+            matched = candidate
+            break
+    if not matched:
+        return {
+            "on_chat": False,
+            "is_self": False,
+            "phone": phone.strip(),
+            "phone_digits": digits,
+            "person": None,
+        }
+    return {
+        "on_chat": True,
+        "is_self": False,
+        "phone": phone.strip(),
+        "phone_digits": digits,
+        "person": await person(db, matched),
+    }
+
+
+@api.post("/phones/match")
+async def match_phones(
+    request: Request,
+    body: PhoneBatchIn,
+    user=Depends(chat_user),
+):
+    await rate_limit(f"phone_match:{user['id']}", 20, 60)
+    db = request.app.state.db
+    blocked_ids = await _blocked_user_ids(db, user["id"])
+    default_dial = dial_code_for_user(user)
+    own_keys = phone_match_keys(user.get("phone"), default_dial)
+    phone_index, _ = await load_chat_phone_index(db, blocked_ids)
+
+    matched_pairs: list[tuple[str, str, dict]] = []
+    matched_users_by_id: dict[str, dict] = {}
+    seen_inputs: set[str] = set()
+    for raw in body.phones[:500]:
+        cleaned = (raw or "").strip()
+        digits = phone_digits(cleaned)
+        if not digits or digits in seen_inputs:
+            continue
+        seen_inputs.add(digits)
+        keys = phone_match_keys(cleaned, default_dial)
+        if keys & own_keys:
+            continue
+        for key in keys:
+            candidate = phone_index.get(key)
+            if candidate and candidate["id"] != user["id"]:
+                matched_pairs.append((cleaned, digits, candidate))
+                matched_users_by_id[candidate["id"]] = candidate
+                break
+
+    views = {
+        view["id"]: view
+        for view in await people_views(db, list(matched_users_by_id.values()))
+    }
+    return {
+        "matches": [
+            {
+                "input_phone": cleaned,
+                "phone_digits": digits,
+                "person": views[candidate["id"]],
+            }
+            for cleaned, digits, candidate in matched_pairs
+            if candidate["id"] in views
+        ],
+    }
 
 
 @api.get("/conversations")

@@ -273,6 +273,11 @@ async def establish_chat(request, response: Response, user):
     if app_platform in ("android", "ios"):
         session["app_platform"] = app_platform
     await db.identity_chat_sessions.insert_one(session)
+    if not user.get("chat_opened_at"):
+        await db.users.update_one(
+            {"id": user["id"], "chat_opened_at": {"$exists": False}},
+            {"$set": {"chat_opened_at": timestamp.isoformat()}},
+        )
     response.set_cookie(COOKIE, secret, max_age=30 * 86400, httponly=True,
                         secure=cookie_secure(request), samesite="lax", path="/api/")
 
