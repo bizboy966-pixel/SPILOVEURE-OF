@@ -43,6 +43,10 @@ export type Post = {
 export type ChatStatus = {
   id: string; author_id: string; author_name: string; author_avatar?: string; text: string;
   attachments: Attachment[]; created_at: string; expires_at: string; viewed_by_me?: boolean;
+  background_color?: string; font_style?: "classic" | "serif" | "mono";
+  music_title?: string; music_artist?: string; music_lyrics?: string;
+  music_display?: "lyrics" | "vinyl" | "title";
+  audio_start_seconds?: number; audio_clip_seconds?: number;
   views_count?: number; viewed_by?: string[]; viewers?: Person[];
   likes_count?: number; liked_by_me?: boolean;
 };

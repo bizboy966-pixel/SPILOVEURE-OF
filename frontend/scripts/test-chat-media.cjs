@@ -16,6 +16,7 @@ function loadModule(name) {
 const files = loadModule("mediaFiles.ts");
 const voiceRecording = loadModule("voiceRecording.ts");
 const cameraDevices = loadModule("cameraDevices.ts");
+const statusMediaTools = loadModule("statusMediaTools.ts");
 const threadSource = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
 
 test("voice hold follows the finger and locks only at the upward threshold", () => {
@@ -340,6 +341,39 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   assert.equal(editing.colorFromSpectrum(0), "#111111");
   assert.equal(editing.colorFromSpectrum(1), "#ff2d55");
   assert.equal(editing.overlayFontSpec("italic").italic, true);
+});
+
+test("status creation includes styled text, clipped audio, and multi-photo layouts", () => {
+  const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
+  const textEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusTextEditor.tsx"), "utf8");
+  const musicEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusMusicComposer.tsx"), "utf8");
+  const compositionEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusCompositionComposer.tsx"), "utf8");
+  const backend = fs.readFileSync(path.join(__dirname, "../../backend/messenger_social.py"), "utf8");
+
+  for (const id of [
+    "status-text-back", "status-text-font", "status-text-background",
+    "status-text-mode-${mode}", "status-text-publish",
+  ]) assert.ok(textEditor.includes(id), `Expected text status control ${id}`);
+  for (const id of [
+    "status-music-search", "status-music-duration-${seconds}",
+    "status-music-display-${option.value}",
+    "status-music-publish",
+  ]) assert.ok(musicEditor.includes(id), `Expected music status control ${id}`);
+  for (const id of [
+    "status-composition-choose-photos", "status-composition-continue",
+    "status-composition-layout-${option.key}",
+    "status-composition-publish",
+  ]) assert.ok(compositionEditor.includes(id), `Expected composition control ${id}`);
+  assert.match(musicEditor, /trimAudioSegment|durationSeconds/);
+  assert.match(compositionEditor, /files\.slice\(0,\s*6\)/);
+  assert.match(backend, /audio_clip_seconds/);
+  assert.match(statusStories, /<StatusTextEditor/);
+  assert.match(statusStories, /<StatusMusicComposer/);
+  assert.match(statusStories, /<StatusCompositionComposer/);
+
+  assert.equal(JSON.stringify(statusMediaTools.layoutCell("side-by-side", 0, 2)), JSON.stringify({ x: 0, y: 0, width: 0.5, height: 1 }));
+  assert.equal(JSON.stringify(statusMediaTools.layoutCell("side-by-side", 1, 2)), JSON.stringify({ x: 0.5, y: 0, width: 0.5, height: 1 }));
+  assert.equal(JSON.stringify(statusMediaTools.layoutCell("grid", 3, 4)), JSON.stringify({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 }));
 });
 
 test("photo edits paint emoji stickers and blur brush strokes into exported images", () => {

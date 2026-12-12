@@ -172,15 +172,53 @@ def test_message_starts_as_delivered_when_peer_is_online(messenger_app):
     assert sent.json()["delivered_by"] == ["bob"]
 
 
-def test_video_statuses_are_rejected(messenger_app):
+def test_video_statuses_are_visible_to_contacts(messenger_app):
+    uploaded = call(
+        messenger_app, "post", "/feed/files",
+        files={"file": ("clip.mp4", b"synthetic-status-video", "video/mp4")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
     response = call(messenger_app, "post", "/statuses", json={
-        "text": "", "attachments": [{
-            "id": "not-uploaded", "name": "clip.mp4", "mime": "video/mp4",
-            "size": 12, "url": "",
-        }],
+        "text": "", "attachments": [uploaded.json()],
     })
-    assert response.status_code == 400
-    assert "pas de vidéos" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    status_id = response.json()["id"]
+    assert status_id in {
+        item["id"] for item in call(messenger_app, "get", "/statuses", "bob").json()
+    }
+
+
+def test_audio_status_keeps_music_style_and_clip_metadata(messenger_app):
+    uploaded = call(
+        messenger_app, "post", "/feed/files",
+        files={"file": ("song.wav", b"synthetic-status-audio", "audio/wav")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    response = call(messenger_app, "post", "/statuses", json={
+        "text": "Une ligne de paroles",
+        "attachments": [uploaded.json()],
+        "background_color": "#2877cf",
+        "font_style": "serif",
+        "music_title": "Titre local",
+        "music_artist": "Artiste local",
+        "music_lyrics": "Une ligne de paroles",
+        "music_display": "lyrics",
+        "audio_start_seconds": 12,
+        "audio_clip_seconds": 20,
+    })
+    assert response.status_code == 200, response.text
+    status_id = response.json()["id"]
+    stored = asyncio.run(messenger_app[1].spv_statuses.find_one({"id": status_id}))
+    assert stored["background_color"] == "#2877cf"
+    assert stored["font_style"] == "serif"
+    assert stored["music_title"] == "Titre local"
+    assert stored["music_artist"] == "Artiste local"
+    assert stored["music_display"] == "lyrics"
+    assert stored["audio_start_seconds"] == 12
+    assert stored["audio_clip_seconds"] == 20
+    visible = call(messenger_app, "get", "/statuses", "bob").json()
+    status = next(item for item in visible if item["id"] == status_id)
+    assert status["music_lyrics"] == "Une ligne de paroles"
 
 
 def test_preview_auto_replies_are_limited_to_local_test_user():

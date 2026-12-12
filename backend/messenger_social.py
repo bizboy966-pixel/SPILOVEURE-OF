@@ -259,6 +259,14 @@ class FeedReadIn(BaseModel):
 class StatusIn(BaseModel):
     text: str = Field(default="", max_length=800)
     attachments: list[Attachment] = Field(default_factory=list, max_length=1)
+    background_color: str = Field(default="#0b1220", pattern="^#[0-9a-fA-F]{6}$")
+    font_style: str = Field(default="classic", pattern="^(classic|serif|mono)$")
+    music_title: str = Field(default="", max_length=160)
+    music_artist: str = Field(default="", max_length=160)
+    music_lyrics: str = Field(default="", max_length=400)
+    music_display: str = Field(default="title", pattern="^(lyrics|vinyl|title)$")
+    audio_start_seconds: float = Field(default=0, ge=0, le=7200)
+    audio_clip_seconds: int = Field(default=0, ge=0, le=30)
 
 
 class ChatProfilePhotoIn(BaseModel):
@@ -462,6 +470,10 @@ async def publish_status(body: StatusIn, request: Request, user=Depends(chat_use
     row = {
         "id": identifier(), "author_id": uid, "sender_id": uid,
         "author_name": display_name(user), "text": body.text.strip(),
+        "background_color": body.background_color, "font_style": body.font_style,
+        "music_title": body.music_title.strip(), "music_artist": body.music_artist.strip(),
+        "music_lyrics": body.music_lyrics.strip(), "music_display": body.music_display,
+        "audio_start_seconds": body.audio_start_seconds, "audio_clip_seconds": body.audio_clip_seconds,
         "attachments": attachments, "created_at": stamp,
         "expires_at": datetime.now(timezone.utc) + timedelta(hours=24),
         "viewed_by": [], "liked_by": [],
