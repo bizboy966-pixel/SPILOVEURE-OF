@@ -17,10 +17,14 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   CROP_RATIOS,
   FULL_CROP,
+  TEXT_SPECTRUM_COLORS,
+  TEXT_STYLES,
+  colorFromSpectrum,
   cropAspect,
   cropForRatio,
   makeEditedImage,
   moveCropRect,
+  overlayFontSpec,
   paintEditedCanvas,
   resizeCropRect,
   rotatedDimensions,
@@ -68,7 +72,7 @@ const blankEdit = (): MediaEdit => ({
   overlayText: "",
   overlayColor: "#ffffff",
   overlayX: 0.5,
-  overlayY: 0.72,
+  overlayY: 0.5,
   overlaySize: 0.075,
   overlayAlign: "center",
   overlayStyle: "classic",
@@ -79,7 +83,6 @@ const blankEdit = (): MediaEdit => ({
 
 export default function MediaComposer({ files, stickerFiles = [], visible, initialCaption = "", allowViewOnce = true, onClose, onConfirm }: Props) {
   const { height: windowHeight } = useWindowDimensions();
-  const maxStageHeight = Math.max(210, Math.min(560, windowHeight * 0.52));
   const [composerFiles, setComposerFiles] = useState<File[]>(files);
   const [index, setIndex] = useState(0);
   const [edits, setEdits] = useState<MediaEdit[]>([]);
@@ -98,6 +101,12 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const [stageBounds, setStageBounds] = useState({ width: 1, height: 1 });
   const [stageSize, setStageSize] = useState({ width: 1, height: 1 });
   const [activeTool, setActiveTool] = useState<Tool>("view");
+  const [spectrumRatio, setSpectrumRatio] = useState(0.1);
+  const maxStageHeight = activeTool === "text"
+    ? Math.max(320, windowHeight - 16)
+    : activeTool === "crop"
+      ? Math.max(260, Math.min(640, windowHeight * 0.64))
+      : Math.max(210, Math.min(560, windowHeight * 0.52));
   const [drawingColor, setDrawingColor] = useState("#ffffff");
   const [drawingSize, setDrawingSize] = useState(0.007);
   const [cropSnapshot, setCropSnapshot] = useState<Pick<MediaEdit, "crop" | "ratio" | "rotation" | "mirrored"> | null>(null);
@@ -106,6 +115,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const stageHost = useRef<View | null>(null);
   const previewHost = useRef<View | null>(null);
   const drawingHost = useRef<View | null>(null);
+  const spectrumHost = useRef<View | null>(null);
   const cropDrag = useRef({ start: { ...FULL_CROP }, index: 0 });
   const cropGesture = useRef({
     index: 0,
@@ -309,6 +319,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       canvas.height,
       activeTool !== "crop",
       stickerImages,
+      activeTool !== "text",
     );
     return () => host.replaceChildren();
   }, [visible, isImage, previewImage, currentEdit, activeTool, stageSize, stickerImages]);
@@ -771,13 +782,21 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       <View pointerEvents="none" style={[styles.gridLineVertical, { left: "66.666%" }]} />
       <View pointerEvents="none" style={[styles.gridLineHorizontal, { top: "33.333%" }]} />
       <View pointerEvents="none" style={[styles.gridLineHorizontal, { top: "66.666%" }]} />
+      <View pointerEvents="none" style={[styles.cropCorner, styles.cropCornerNW]} />
+      <View pointerEvents="none" style={[styles.cropCorner, styles.cropCornerNE]} />
+      <View pointerEvents="none" style={[styles.cropCorner, styles.cropCornerSW]} />
+      <View pointerEvents="none" style={[styles.cropCorner, styles.cropCornerSE]} />
+      <View pointerEvents="none" style={[styles.cropEdgeH, styles.cropEdgeN]} />
+      <View pointerEvents="none" style={[styles.cropEdgeH, styles.cropEdgeS]} />
+      <View pointerEvents="none" style={[styles.cropEdgeV, styles.cropEdgeW]} />
+      <View pointerEvents="none" style={[styles.cropEdgeV, styles.cropEdgeE]} />
     </View>
     {cropHandles.map(handle => {
       const [centerX, centerY] = handlePosition[handle];
       const horizontal = handle === "e" || handle === "w";
       const vertical = handle === "n" || handle === "s";
-      const handleWidth = horizontal ? 18 : vertical ? 38 : 30;
-      const handleHeight = horizontal ? 38 : vertical ? 18 : 30;
+      const handleWidth = horizontal ? 24 : vertical ? 40 : 32;
+      const handleHeight = horizontal ? 40 : vertical ? 24 : 32;
       const left = Math.max(0, Math.min(stageSize.width - handleWidth, centerX - handleWidth / 2));
       const top = Math.max(0, Math.min(stageSize.height - handleHeight, centerY - handleHeight / 2));
       return <View
@@ -792,11 +811,182 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     })}
   </View>;
 
+  const pickSpectrumColor = (event: any) => {
+    const host = spectrumHost.current as unknown as HTMLElement | null;
+    let ratio = spectrumRatio;
+    if (Platform.OS === "web" && host) {
+      const rect = host.getBoundingClientRect();
+      const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent;
+      const clientY = touch?.pageY !== undefined ? touch.pageY - window.scrollY : touch?.clientY;
+      if (typeof clientY === "number" && rect.height > 0) {
+        ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      }
+    } else if (typeof event?.nativeEvent?.locationY === "number") {
+      ratio = Math.max(0, Math.min(1, event.nativeEvent.locationY / 220));
+    }
+    setSpectrumRatio(ratio);
+    updateEdit({ overlayColor: colorFromSpectrum(ratio) });
+  };
+
+  const spectrumResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => pickSpectrumColor(event),
+    onPanResponderMove: event => pickSpectrumColor(event),
+  }), [index]);
+
+  const cycleTextAlign = () => {
+    const next = currentEdit.overlayAlign === "center"
+      ? "left"
+      : currentEdit.overlayAlign === "left" ? "right" : "center";
+    updateEdit({ overlayAlign: next });
+  };
+
+  const activeFontSpec = overlayFontSpec(currentEdit.overlayStyle);
+
+  const textEditorOverlay = activeTool === "text" && isImage && (
+    <View style={styles.textOverlayRoot} testID="messenger-media-text-editor">
+      <View style={styles.textOverlayTopBar}>
+        <TouchableOpacity
+          onPress={() => setActiveTool("view")}
+          style={styles.textDonePill}
+          accessibilityRole="button"
+          accessibilityLabel="Terminer l’édition du texte"
+          testID="messenger-media-text-done"
+        >
+          <Text style={styles.textDonePillLabel}>Terminé</Text>
+        </TouchableOpacity>
+        <View style={styles.textTopCenterActions}>
+          <TouchableOpacity
+            onPress={cycleTextAlign}
+            style={styles.textCircleAction}
+            accessibilityRole="button"
+            accessibilityLabel={`Alignement du texte : ${currentEdit.overlayAlign}`}
+            testID="messenger-media-text-align"
+          >
+            <View style={[
+              styles.alignIconWrap,
+              currentEdit.overlayAlign === "left" && styles.alignIconLeft,
+              currentEdit.overlayAlign === "right" && styles.alignIconRight,
+            ]}>
+              <View style={[styles.alignBar, { width: 16 }]} />
+              <View style={[styles.alignBar, { width: 11 }]} />
+              <View style={[styles.alignBar, { width: 16 }]} />
+              <View style={[styles.alignBar, { width: 9 }]} />
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => updateEdit({ overlayBackground: !currentEdit.overlayBackground })}
+            style={[styles.textCircleAction, currentEdit.overlayBackground && styles.textCircleActionActive]}
+            accessibilityRole="button"
+            accessibilityLabel={currentEdit.overlayBackground ? "Retirer le fond du texte" : "Ajouter un fond au texte"}
+            accessibilityState={{ checked: currentEdit.overlayBackground }}
+            testID="messenger-media-text-background"
+          >
+            <View style={[styles.textBgGlyphBox, currentEdit.overlayBackground && styles.textBgGlyphBoxActive]}>
+              <Text style={[styles.textBgGlyph, currentEdit.overlayBackground && styles.textBgGlyphActive]}>A</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.textTopSpacer} />
+      </View>
+
+      <View style={styles.textOverlayCenter}>
+        <TextInput
+          value={currentEdit.overlayText}
+          onChangeText={overlayText => updateEdit({ overlayText })}
+          placeholder="Ajouter du texte"
+          placeholderTextColor="rgba(255,255,255,.66)"
+          multiline
+          autoFocus
+          maxLength={160}
+          style={[
+            styles.textInlineInput,
+            currentEdit.overlayBackground && styles.textInlineInputBg,
+            {
+              color: currentEdit.overlayColor,
+              textAlign: currentEdit.overlayAlign === "left" || currentEdit.overlayAlign === "right"
+                ? currentEdit.overlayAlign
+                : "center",
+              fontFamily: activeFontSpec.family,
+              fontWeight: activeFontSpec.weight,
+              fontStyle: activeFontSpec.italic ? "italic" : "normal",
+            },
+          ]}
+          testID="messenger-media-overlay-text"
+        />
+      </View>
+
+      <View
+        ref={spectrumHost}
+        {...spectrumResponder.panHandlers}
+        style={styles.spectrumTouchArea}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Couleur du texte"
+        testID="messenger-media-text-color-slider"
+      >
+        <View pointerEvents="none" style={styles.spectrumTrack}>
+          {TEXT_SPECTRUM_COLORS.map((swatch, swatchIndex) => (
+            <View key={`${swatch}-${swatchIndex}`} style={[styles.spectrumStop, { backgroundColor: swatch }]} />
+          ))}
+        </View>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.spectrumThumb,
+            { top: Math.max(0, Math.min(204, spectrumRatio * 204)), backgroundColor: currentEdit.overlayColor },
+          ]}
+        />
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="always"
+        style={styles.fontStripScroll}
+        contentContainerStyle={styles.fontStrip}
+        accessibilityLabel="Styles de police"
+        testID="messenger-media-text-styles"
+      >
+        {TEXT_STYLES.map(item => {
+          const selected = currentEdit.overlayStyle === item.value;
+          return (
+            <TouchableOpacity
+              key={item.value}
+              onPress={() => updateEdit({ overlayStyle: item.value })}
+              style={[styles.fontPill, selected && styles.fontPillSelected]}
+              accessibilityRole="button"
+              accessibilityLabel={`Style ${item.label}`}
+              accessibilityState={{ selected }}
+              testID={`messenger-media-text-style-${item.value}`}
+            >
+              <Text
+                style={[
+                  styles.fontPillText,
+                  selected && styles.fontPillTextSelected,
+                  {
+                    fontFamily: item.family,
+                    fontWeight: item.weight,
+                    fontStyle: item.italic ? "italic" : "normal",
+                  },
+                ]}
+              >
+                Aa
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet} testID="messenger-media-composer">
-          <View style={styles.header}>
+          {activeTool !== "text" && <View style={styles.header}>
             <TouchableOpacity
               onPress={onClose}
               disabled={sending || downloading}
@@ -854,9 +1044,9 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                 <Ionicons name="happy-outline" size={21} color="#fff" />
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => setActiveTool(activeTool === "text" ? "view" : "text")}
+                onPress={() => setActiveTool("text")}
                 disabled={!isImage || sending || downloading}
-                style={[styles.toolbarButton, activeTool === "text" && styles.toolbarButtonSelected, !isImage && styles.toolbarButtonDisabled]}
+                style={[styles.toolbarButton, !isImage && styles.toolbarButtonDisabled]}
                 accessibilityRole="button"
                 accessibilityLabel="Ajouter du texte à la photo"
                 testID="messenger-media-tool-text"
@@ -874,8 +1064,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                 <Ionicons name="brush-outline" size={21} color="#fff" />
               </TouchableOpacity>
             </View>
-          </View>
-          {qualityNotice ? <Text style={styles.qualityNotice} testID="messenger-media-quality-notice">{qualityNotice}</Text> : null}
+          </View>}
+          {activeTool !== "text" && qualityNotice ? <Text style={styles.qualityNotice} testID="messenger-media-quality-notice">{qualityNotice}</Text> : null}
 
           {currentFile && <>
             <View
@@ -961,7 +1151,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             >
               {videoPreviewError}
             </Text>}
-            <ScrollView
+            {activeTool !== "crop" && activeTool !== "text" && <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.mediaStrip}
@@ -1003,11 +1193,11 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               >
                 <Ionicons name="add" size={23} color="#dce6f5" />
               </TouchableOpacity>
-            </ScrollView>
+            </ScrollView>}
           </>}
 
-          <ScrollView
-            style={styles.editorScroll}
+          {activeTool !== "text" && <ScrollView
+            style={[styles.editorScroll, activeTool === "crop" && styles.editorScrollCrop]}
             contentContainerStyle={styles.editorContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -1039,58 +1229,61 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               onDrawDone={() => setActiveTool("view")}
             />}
 
-          </ScrollView>
+          </ScrollView>}
           {error ? <Text style={styles.error} accessibilityRole="alert" testID="messenger-media-error">{error}</Text> : null}
-          <View style={styles.footer}>
-            <TouchableOpacity
-              onPress={addFiles}
-              disabled={sending}
-              style={styles.footerAdd}
-              accessibilityRole="button"
-              accessibilityLabel="Ajouter un autre média"
-              testID="messenger-media-add-footer"
-            >
-              <Ionicons name="image-outline" size={23} color="#fff" />
-              <Ionicons name="add-circle" size={13} color="#fff" style={styles.addBadge} />
-            </TouchableOpacity>
-            <TextInput
-              value={caption}
-              onChangeText={setCaption}
-              placeholder="Ajouter une légende…"
-              placeholderTextColor="#a6afbd"
-              multiline
-              maxLength={1000}
-              style={styles.caption}
-              testID="messenger-media-caption"
-            />
-            {canUseViewOnce && <TouchableOpacity
-              onPress={() => setViewOnce(value => !value)}
-              disabled={sending || downloading}
-              style={[styles.viewOnceButton, viewOnce && styles.viewOnceButtonSelected]}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: viewOnce }}
-              accessibilityLabel={viewOnce ? "Désactiver la vue unique" : "Envoyer en vue unique"}
-              testID="messenger-media-view-once"
-            >
-              <Ionicons name="eye-outline" size={20} color={viewOnce ? "#fff" : "#d8e1ef"} />
-              <View style={[styles.viewOnceBadge, viewOnce && styles.viewOnceBadgeSelected]}>
-                <Text style={styles.viewOnceBadgeText}>1</Text>
-              </View>
-            </TouchableOpacity>}
-            <TouchableOpacity
-              onPress={confirm}
-              disabled={sending || downloading || !composerFiles.length}
-              style={[styles.sendButton, sending && styles.sendButtonDisabled]}
-              accessibilityRole="button"
-              accessibilityLabel="Envoyer les médias"
-              testID="messenger-media-confirm"
-            >
-              {sending
-                ? <ActivityIndicator color="#fff" size="small" />
-                : <Ionicons name="send" size={19} color="#fff" />}
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.privacy}>Rien n’est envoyé avant d’appuyer sur « Envoyer ».</Text>
+          {activeTool !== "crop" && activeTool !== "text" && <>
+            <View style={styles.footer}>
+              <TouchableOpacity
+                onPress={addFiles}
+                disabled={sending}
+                style={styles.footerAdd}
+                accessibilityRole="button"
+                accessibilityLabel="Ajouter un autre média"
+                testID="messenger-media-add-footer"
+              >
+                <Ionicons name="image-outline" size={23} color="#fff" />
+                <Ionicons name="add-circle" size={13} color="#fff" style={styles.addBadge} />
+              </TouchableOpacity>
+              <TextInput
+                value={caption}
+                onChangeText={setCaption}
+                placeholder="Ajouter une légende…"
+                placeholderTextColor="#a6afbd"
+                multiline
+                maxLength={1000}
+                style={styles.caption}
+                testID="messenger-media-caption"
+              />
+              {canUseViewOnce && <TouchableOpacity
+                onPress={() => setViewOnce(value => !value)}
+                disabled={sending || downloading}
+                style={[styles.viewOnceButton, viewOnce && styles.viewOnceButtonSelected]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: viewOnce }}
+                accessibilityLabel={viewOnce ? "Désactiver la vue unique" : "Envoyer en vue unique"}
+                testID="messenger-media-view-once"
+              >
+                <Ionicons name="eye-outline" size={20} color={viewOnce ? "#fff" : "#d8e1ef"} />
+                <View style={[styles.viewOnceBadge, viewOnce && styles.viewOnceBadgeSelected]}>
+                  <Text style={styles.viewOnceBadgeText}>1</Text>
+                </View>
+              </TouchableOpacity>}
+              <TouchableOpacity
+                onPress={confirm}
+                disabled={sending || downloading || !composerFiles.length}
+                style={[styles.sendButton, sending && styles.sendButtonDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel="Envoyer les médias"
+                testID="messenger-media-confirm"
+              >
+                {sending
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Ionicons name="send" size={19} color="#fff" />}
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.privacy}>Rien n’est envoyé avant d’appuyer sur « Envoyer ».</Text>
+          </>}
+          {textEditorOverlay}
         </View>
       </View>
     </Modal>
