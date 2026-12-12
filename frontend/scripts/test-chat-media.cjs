@@ -15,6 +15,7 @@ function loadModule(name) {
 }
 const files = loadModule("mediaFiles.ts");
 const voiceRecording = loadModule("voiceRecording.ts");
+const cameraDevices = loadModule("cameraDevices.ts");
 const threadSource = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
 
 test("voice hold follows the finger and locks only at the upward threshold", () => {
@@ -255,6 +256,63 @@ test("Chat composer integrates direct camera capture for photos and videos with 
   assert.match(camera, /Keep camera mode changes immediate/);
   assert.match(camera, /useEffect\([\s\S]*?\}, \[visible\]\);/);
   assert.doesNotMatch(camera, /ActivityIndicator/);
+});
+
+test("camera facing selection requests the exact front or rear device", async () => {
+  const stream = { getTracks: () => [] };
+  const calls = [];
+  const mediaDevices = {
+    getUserMedia: async constraints => {
+      calls.push(constraints);
+      return stream;
+    },
+    enumerateDevices: async () => [],
+  };
+
+  assert.equal(await cameraDevices.openCameraForFacing(mediaDevices, "user"), stream);
+  assert.equal(calls[0].video.facingMode.exact, "user");
+  assert.equal(calls[0].audio, false);
+  assert.equal(await cameraDevices.openCameraForFacing(mediaDevices, "environment"), stream);
+  assert.equal(calls[1].video.facingMode.exact, "environment");
+});
+
+test("camera facing selection falls back to the matching labeled camera device", async () => {
+  const stream = { getTracks: () => [] };
+  const calls = [];
+  const unsupportedFacing = new Error("facingMode constraints are unsupported");
+  const mediaDevices = {
+    getUserMedia: async constraints => {
+      calls.push(constraints);
+      if (calls.length === 1) throw unsupportedFacing;
+      return stream;
+    },
+    enumerateDevices: async () => [
+      { kind: "videoinput", deviceId: "rear-1", label: "Back camera" },
+      { kind: "videoinput", deviceId: "front-1", label: "Front camera" },
+    ],
+  };
+
+  assert.equal(await cameraDevices.openCameraForFacing(mediaDevices, "user"), stream);
+  assert.equal(calls[1].video.deviceId.exact, "front-1");
+});
+
+test("camera can switch during video recording without changing recorder tracks", () => {
+  const camera = fs.readFileSync(path.join(__dirname, "../src/messenger/ChatCameraModal.tsx"), "utf8");
+  const switchStart = camera.indexOf("const switchCamera = async () => {");
+  const switchEnd = camera.indexOf("const capturePhoto = () => {", switchStart);
+  const switchCamera = camera.slice(switchStart, switchEnd);
+  const flipButton = camera.slice(
+    camera.indexOf('accessibilityLabel="Changer de caméra"') - 350,
+    camera.indexOf('accessibilityLabel="Changer de caméra"') + 180,
+  );
+
+  assert.ok(switchStart >= 0 && switchEnd > switchStart);
+  assert.doesNotMatch(switchCamera, /if\s*\(recording\)\s*return/);
+  assert.match(camera, /canvas\.captureStream\(30\)/);
+  assert.match(camera, /const recordingStream = new MediaStream\(\[[\s\S]*?videoStream\.getVideoTracks\(\)/);
+  assert.match(flipButton, /onPress=\{\(\) => \{ void switchCamera\(\); \}\}/);
+  assert.match(flipButton, /disabled=\{switchingCamera \|\| starting \|\| !!error\}/);
+  assert.doesNotMatch(flipButton, /disabled=\{recording\}/);
 });
 
 test("Chat attachment sheet separates gallery, camera, location, contacts, and documents", () => {
