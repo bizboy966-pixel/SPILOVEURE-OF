@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  ActivityIndicator, Animated, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
-import type { Attachment, ChatStatus } from "./types";
+import type { ChatStatus } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 import ChatCameraModal from "./ChatCameraModal";
 import MediaComposer from "./MediaComposer";
 import MediaPermissionModal, { hasMediaPermission, type MediaPermissionKind } from "./MediaPermissionModal";
 import StatusAddSheet, { type StatusRecentMedia } from "./StatusAddSheet";
 import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
+import StatusTextEditor, { type StatusTextStyle } from "./StatusTextEditor";
+import StatusMusicComposer, { type StatusMusicSelection } from "./StatusMusicComposer";
+import StatusCompositionComposer from "./StatusCompositionComposer";
+import { trimAudioSegment } from "./statusMediaTools";
 
 const blue = chatVisual.brand;
 const ink = chatVisual.ink;
@@ -30,15 +34,16 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   const [error, setError] = useState("");
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [compositionOpen, setCompositionOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [statusComposerFiles, setStatusComposerFiles] = useState<File[]>([]);
+  const [compositionFiles, setCompositionFiles] = useState<File[]>([]);
   const [recentMedia, setRecentMedia] = useState<StatusRecentMedia[]>([]);
   const [galleryGranted, setGalleryGranted] = useState(() => hasMediaPermission("gallery"));
   const [permissionKind, setPermissionKind] = useState<MediaPermissionKind | null>(null);
   const pendingPermissionAction = useRef<(() => void) | null>(null);
   const recentMediaRef = useRef<StatusRecentMedia[]>([]);
-  const [text, setText] = useState("");
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [uploading, setUploading] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [openAuthorId, setOpenAuthorId] = useState<string | null>(null);
@@ -48,23 +53,33 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
   const [storyProgress, setStoryProgress] = useState(0);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
+  const vinylRotation = useRef(new Animated.Value(0)).current;
   const [replyBusy, setReplyBusy] = useState(false);
   const [recordingReply, setRecordingReply] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [statusVoiceRecording, setStatusVoiceRecording] = useState(false);
+  const [statusVoiceSeconds, setStatusVoiceSeconds] = useState(0);
   const progressRef = useRef(0);
   const videoElement = useRef<HTMLVideoElement | null>(null);
+  const audioElement = useRef<HTMLAudioElement | null>(null);
   const storyContentRef = useRef<View | null>(null);
   const heldStoryId = useRef<string | null>(null);
   const currentStoryId = useRef<string | null>(null);
   const replyRecorder = useRef<MediaRecorder | null>(null);
   const replyStream = useRef<MediaStream | null>(null);
   const replyChunks = useRef<BlobPart[]>([]);
+  const statusVoiceRecorder = useRef<MediaRecorder | null>(null);
+  const statusVoiceStream = useRef<MediaStream | null>(null);
+  const statusVoiceChunks = useRef<BlobPart[]>([]);
+  const statusVoiceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const statusVoiceStartedAt = useRef(0);
   const discardReplyVoice = useRef(false);
   const sendVoiceOnStop = useRef(false);
   const touchStartX = useRef<number | null>(null);
   const lastSwipeAt = useRef(0);
   const uploadInput = useRef<HTMLInputElement | null>(null);
   const videoHost = useRef<View | null>(null);
+  const audioHost = useRef<View | null>(null);
 
   const load = async () => {
     try { setItems(await api.get<ChatStatus[]>("/messenger/statuses")); setError(""); }
@@ -97,6 +112,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     heldStoryId.current = story.id;
     setPaused(true);
     videoElement.current?.pause();
+    audioElement.current?.pause();
   };
   const resumeStory = () => {
     const heldId = heldStoryId.current;
@@ -104,6 +120,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     if (!heldId || currentStoryId.current !== heldId) return;
     setPaused(false);
     if (videoElement.current) void videoElement.current.play().catch(() => undefined);
+    if (audioElement.current) void audioElement.current.play().catch(() => undefined);
   };
 
   useEffect(() => {
@@ -111,9 +128,28 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     const timer = setInterval(() => setRecordingSeconds(seconds => seconds + 1), 1000);
     return () => clearInterval(timer);
   }, [recordingReply]);
+  useEffect(() => {
+    if (!story || story.music_display !== "vinyl") {
+      vinylRotation.stopAnimation();
+      vinylRotation.setValue(0);
+      return;
+    }
+    const spin = Animated.loop(
+      Animated.timing(vinylRotation, {
+        toValue: 1,
+        duration: 4000,
+        useNativeDriver: true,
+      }),
+    );
+    if (!paused) spin.start();
+    return () => spin.stop();
+  }, [story?.id, story?.music_display, paused, vinylRotation]);
   useEffect(() => () => {
     replyRecorder.current?.state === "recording" && replyRecorder.current.stop();
     replyStream.current?.getTracks().forEach(track => track.stop());
+    statusVoiceRecorder.current?.state === "recording" && statusVoiceRecorder.current.stop();
+    statusVoiceStream.current?.getTracks().forEach(track => track.stop());
+    if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
     recentMediaRef.current.forEach(item => URL.revokeObjectURL(item.url));
   }, []);
 
@@ -172,6 +208,30 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
       video.pause();
       video.removeAttribute("src");
       video.load();
+      host.replaceChildren();
+    };
+  }, [story?.id, media?.mime, mediaUrl]);
+
+  useEffect(() => {
+    const host = audioHost.current as unknown as HTMLElement | null;
+    if (!story || !mediaUrl || !media?.mime.startsWith("audio/") || Platform.OS !== "web" || !host) return;
+    const audio = document.createElement("audio");
+    audioElement.current = audio;
+    audio.src = mediaUrl;
+    audio.controls = true;
+    audio.autoplay = true;
+    audio.preload = "metadata";
+    audio.style.width = "100%";
+    audio.onended = () => advance();
+    audio.onerror = () => setError("Impossible de lire l’audio de ce statut.");
+    host.replaceChildren(audio);
+    return () => {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      audio.onended = null;
+      audio.onerror = null;
+      if (audioElement.current === audio) audioElement.current = null;
       host.replaceChildren();
     };
   }, [story?.id, media?.mime, mediaUrl]);
@@ -341,7 +401,7 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     setStoryProgress(0);
   }, [story?.id]);
   useEffect(() => {
-    if (!story || !openAuthorId || paused || media?.mime.startsWith("video/")) return;
+    if (!story || !openAuthorId || paused || media?.mime.startsWith("video/") || media?.mime.startsWith("audio/")) return;
     const startedAt = Date.now() - progressRef.current * 6000;
     const timer = setInterval(() => {
       const next = Math.min(1, (Date.now() - startedAt) / 6000);
@@ -414,19 +474,50 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     input.click();
   };
 
-  const browseGalleryForStatus = (accept = "image/*,video/*") => {
+  const browseStatusMedia = (
+    accept: string,
+    multiple: boolean,
+    onPicked: (files: File[]) => void,
+  ) => {
     requestMediaAccess("gallery", () => {
       setGalleryGranted(true);
-      openDeviceMediaPicker(accept, true, selected => {
-        const mediaFiles = selected.filter(file => file.type.startsWith("image/") || file.type.startsWith("video/"));
-        if (mediaFiles.length) {
-          addFilesToRecents(mediaFiles);
-          setAddSheetOpen(false);
-          setStatusComposerFiles(mediaFiles);
-        } else {
-          setError("Sélectionnez une photo ou une vidéo.");
-        }
-      });
+      openDeviceMediaPicker(accept, multiple, onPicked);
+    });
+  };
+
+  const browseGalleryForStatus = (accept = "image/*,video/*") => {
+    browseStatusMedia(accept, true, selected => {
+      const mediaFiles = selected.filter(file => file.type.startsWith("image/") || file.type.startsWith("video/"));
+      if (mediaFiles.length) {
+        addFilesToRecents(mediaFiles);
+        setAddSheetOpen(false);
+        setStatusComposerFiles(mediaFiles);
+      } else {
+        setError("Sélectionnez une photo ou une vidéo.");
+      }
+    });
+  };
+
+  const selectComposition = () => {
+    setAddSheetOpen(false);
+    setCompositionFiles([]);
+    setCompositionOpen(true);
+    browseStatusMedia("image/*", true, selected => {
+      const photos = selected.filter(file => file.type.startsWith("image/")).slice(0, 6);
+      if (photos.length) {
+        addFilesToRecents(photos);
+        setCompositionFiles(photos);
+      } else {
+        setError("Sélectionnez au moins une photo pour la composition.");
+      }
+    });
+  };
+
+  const selectMusicForStatus = () => {
+    requestMediaAccess("gallery", () => {
+      setGalleryGranted(true);
+      setAddSheetOpen(false);
+      setMusicOpen(true);
     });
   };
 
@@ -437,29 +528,77 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     });
   };
 
-  const selectMusicForStatus = () => {
-    requestMediaAccess("gallery", () => {
-      setGalleryGranted(true);
-      openDeviceMediaPicker("audio/*", false, async selected => {
-        const audio = selected[0];
-        if (!audio) return;
-        setUploading(true);
-        setError("");
-        try {
-          const uploaded = await messengerApi.feedFile(audio);
-          await api.post("/messenger/statuses", {
-            text: audio.name.replace(/\.[^.]+$/, ""),
-            attachments: [uploaded],
-          });
-          setAddSheetOpen(false);
-          await load();
-        } catch (e: any) {
-          setError(messengerErrorMessage(e, "Publication du statut audio impossible."));
-        } finally {
-          setUploading(false);
+  const toggleStatusVoiceRecording = async () => {
+    if (statusVoiceRecorder.current?.state === "recording") {
+      statusVoiceRecorder.current.stop();
+      return;
+    }
+    if (Platform.OS !== "web" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("L’enregistrement vocal n’est pas pris en charge par ce navigateur.");
+      return;
+    }
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(type =>
+        MediaRecorder.isTypeSupported(type),
+      );
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      statusVoiceStream.current = stream;
+      statusVoiceChunks.current = [];
+      statusVoiceRecorder.current = recorder;
+      statusVoiceStartedAt.current = Date.now();
+      setStatusVoiceSeconds(0);
+      setStatusVoiceRecording(true);
+      recorder.ondataavailable = event => {
+        if (event.data?.size) statusVoiceChunks.current.push(event.data);
+      };
+      recorder.onerror = () => setError("L’enregistrement vocal a échoué.");
+      recorder.onstop = () => {
+        const chunks = statusVoiceChunks.current.splice(0);
+        const seconds = Math.max(1, Math.round((Date.now() - statusVoiceStartedAt.current) / 1000));
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        statusVoiceRecorder.current = null;
+        statusVoiceStream.current?.getTracks().forEach(track => track.stop());
+        statusVoiceStream.current = null;
+        if (statusVoiceTimer.current) clearInterval(statusVoiceTimer.current);
+        statusVoiceTimer.current = null;
+        setStatusVoiceRecording(false);
+        if (!blob.size) {
+          setError("L’enregistrement vocal est vide.");
+          return;
         }
-      });
-    });
+        const file = new File([blob], `message-vocal-${Date.now()}.webm`, {
+          type: blob.type || "audio/webm",
+        });
+        setUploading(true);
+        void messengerApi.feedFile(file).then(uploaded => api.post("/messenger/statuses", {
+          text: "",
+          attachments: [uploaded],
+          music_title: "Message vocal",
+          music_display: "title",
+          audio_clip_seconds: Math.min(30, seconds),
+        })).then(() => {
+          setComposeOpen(false);
+          setAddSheetOpen(false);
+          void load();
+        }).catch((e: any) => {
+          setError(messengerErrorMessage(e, "Publication du message vocal impossible."));
+        }).finally(() => setUploading(false));
+      };
+      recorder.start();
+      statusVoiceTimer.current = setInterval(() => {
+        const next = Math.floor((Date.now() - statusVoiceStartedAt.current) / 1000);
+        setStatusVoiceSeconds(next);
+        if (next >= 30) statusVoiceRecorder.current?.stop();
+      }, 1000);
+    } catch (e: any) {
+      statusVoiceStream.current?.getTracks().forEach(track => track.stop());
+      statusVoiceStream.current = null;
+      statusVoiceRecorder.current = null;
+      setStatusVoiceRecording(false);
+      setError(e?.message || "Autorisez le microphone pour enregistrer un message vocal.");
+    }
   };
 
   const publishStatusFiles = async (files: File[], caption: string) => {
@@ -475,37 +614,87 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
     await load();
   };
 
-  const chooseMedia = () => {
-    requestMediaAccess("gallery", () => {
-      setGalleryGranted(true);
-      openDeviceMediaPicker("image/*,video/*", false, async selected => {
-        const file = selected[0];
-        if (!file) return;
-        setUploading(true);
-        setError("");
-        try {
-          const uploaded = await messengerApi.feedFile(file);
-          setAttachment(uploaded);
-        } catch (e: any) { setError(messengerErrorMessage(e, "Ajout du média impossible.")); }
-        finally { setUploading(false); }
-      });
-    });
-  };
-
-  const publish = async () => {
-    if (!text.trim() && !attachment) return;
+  const publishStyledText = async (value: string, style: StatusTextStyle) => {
     setPublishing(true);
     setError("");
     try {
       await api.post("/messenger/statuses", {
-        text: text.trim(), attachments: attachment ? [attachment] : [],
+        text: value,
+        background_color: style.background.startsWith("#") ? style.background : "#2877cf",
+        font_style: style.font,
+        attachments: [],
       });
-      setText("");
-      setAttachment(null);
       setComposeOpen(false);
       await load();
-    } catch (e: any) { setError(e?.detail || "Publication du statut impossible."); }
-    finally { setPublishing(false); }
+    } catch (e: any) {
+      setError(e?.detail || "Publication du statut impossible.");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const publishMusic = async (selection: StatusMusicSelection) => {
+    setUploading(true);
+    setError("");
+    try {
+      const clipped = await trimAudioSegment(
+        selection.file,
+        selection.startSeconds,
+        selection.durationSeconds,
+      );
+      const uploaded = await messengerApi.feedFile(clipped);
+      await api.post("/messenger/statuses", {
+        text: selection.display === "lyrics" ? selection.lyrics : "",
+        attachments: [uploaded],
+        music_title: selection.title,
+        music_artist: selection.artist,
+        music_lyrics: selection.lyrics,
+        music_display: selection.display,
+        audio_start_seconds: selection.startSeconds,
+        audio_clip_seconds: selection.durationSeconds,
+      });
+      setMusicOpen(false);
+      await load();
+    } catch (e: any) {
+      throw new Error(messengerErrorMessage(e, "Publication du statut musical impossible."));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const publishComposition = async (file: File) => {
+    setUploading(true);
+    setError("");
+    try {
+      const uploaded = await messengerApi.feedFile(file);
+      await api.post("/messenger/statuses", { text: "", attachments: [uploaded] });
+      setCompositionOpen(false);
+      setCompositionFiles([]);
+      await load();
+    } catch (e: any) {
+      throw new Error(messengerErrorMessage(e, "Publication de la composition impossible."));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const chooseStatusMode = (mode: "video" | "photo" | "voice") => {
+    if (mode === "voice") {
+      void toggleStatusVoiceRecording();
+      return;
+    }
+    setComposeOpen(false);
+    browseStatusMedia(mode === "photo" ? "image/*" : "video/*", false, selected => {
+      const file = selected.find(item => mode === "photo"
+        ? item.type.startsWith("image/")
+        : item.type.startsWith("video/"));
+      if (!file) {
+        setError(mode === "photo" ? "Sélectionnez une photo." : "Sélectionnez une vidéo.");
+        return;
+      }
+      addFilesToRecents([file]);
+      setStatusComposerFiles([file]);
+    });
   };
 
   const toggleLike = async () => {
@@ -601,10 +790,11 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
         setComposeOpen(true);
       }}
       onSelectMusic={selectMusicForStatus}
-      onSelectLayout={() => browseGalleryForStatus("image/*")}
+      onSelectLayout={selectComposition}
       onSelectVoice={() => {
         setAddSheetOpen(false);
         setComposeOpen(true);
+        void toggleStatusVoiceRecording();
       }}
       onOpenCamera={openCameraForStatus}
       onRequestGalleryAccess={() => {
@@ -643,6 +833,52 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
       }}
     />
 
+    <StatusTextEditor
+      visible={composeOpen}
+      publishing={publishing}
+      voiceRecording={statusVoiceRecording}
+      voiceSeconds={statusVoiceSeconds}
+      error={error}
+      onBack={() => {
+        setComposeOpen(false);
+        setAddSheetOpen(true);
+      }}
+      onPublish={publishStyledText}
+      onMediaMode={mode => mode === "voice" ? void toggleStatusVoiceRecording() : chooseStatusMode(mode)}
+    />
+
+    <StatusMusicComposer
+      visible={musicOpen}
+      onClose={() => {
+        setMusicOpen(false);
+        setAddSheetOpen(true);
+      }}
+      onPublish={publishMusic}
+    />
+
+    <StatusCompositionComposer
+      visible={compositionOpen}
+      files={compositionFiles}
+      busy={uploading}
+      onClose={() => {
+        setCompositionOpen(false);
+        setCompositionFiles([]);
+        setAddSheetOpen(true);
+      }}
+      onChoosePhotos={() => browseStatusMedia("image/*", true, selected => {
+        const photos = selected.filter(file => file.type.startsWith("image/"));
+        if (photos.length > 6) setError("La composition accepte jusqu’à 6 photos. Les six premières ont été retenues.");
+        if (photos.length) {
+          const limited = photos.slice(0, 6);
+          addFilesToRecents(limited);
+          setCompositionFiles(limited);
+        } else {
+          setError("Sélectionnez au moins une photo.");
+        }
+      })}
+      onPublish={publishComposition}
+    />
+
     <MediaPermissionModal
       visible={permissionKind !== null}
       kind={permissionKind}
@@ -660,23 +896,8 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
       }}
     />
 
-    <Modal visible={composeOpen} transparent animationType="slide" onRequestClose={() => setComposeOpen(false)}>
-      <View style={styles.modalBackdrop}><View style={styles.composeSheet}>
-        <View style={styles.sheetHead}><Text style={styles.sheetTitle}>Nouveau statut</Text><TouchableOpacity onPress={() => setComposeOpen(false)}><Ionicons name="close" size={23} color={muted} /></TouchableOpacity></View>
-        <TextInput value={text} onChangeText={setText} placeholder="Écrivez un statut…" multiline maxLength={800} style={styles.statusInput} testID="status-text-input" />
-         {attachment && <View style={styles.attachmentRow}><Ionicons name="image" size={17} color={blue} /><Text style={styles.attachmentName} numberOfLines={1}>{attachment.name}</Text><TouchableOpacity onPress={() => setAttachment(null)}><Ionicons name="close-circle" size={19} color={muted} /></TouchableOpacity></View>}
-        <Text style={styles.privacy}>Partagé avec vos contacts pendant 24 heures.</Text>
-        <View style={styles.composeActions}>
-           <TouchableOpacity style={styles.mediaButton} onPress={chooseMedia} disabled={uploading}><Ionicons name="image-outline" size={18} color={blue} /><Text style={styles.mediaButtonText}>{uploading ? "Ajout…" : "Ajouter une photo"}</Text></TouchableOpacity>
-          <TouchableOpacity style={[styles.publishButton, (!text.trim() && !attachment || publishing) && styles.disabled]} onPress={publish} disabled={(!text.trim() && !attachment) || publishing} testID="status-publish">
-            {publishing ? <ActivityIndicator color="#fff" /> : <Text style={styles.publishText}>Publier</Text>}
-          </TouchableOpacity>
-        </View>
-      </View></View>
-    </Modal>
-
     <Modal visible={!!story} transparent animationType="fade" onRequestClose={closeViewer}>
-      <View style={styles.viewer}>
+      <View style={[styles.viewer, story?.background_color && { backgroundColor: story.background_color }]}>
         <View style={styles.viewerTop}>
           <View style={styles.progressRow}>{selectedGroup?.statuses.map((item, index) => <View key={item.id} style={styles.progressTrack}><View style={[styles.progressFill, { width: index < activeIndex ? "100%" : index === activeIndex ? `${storyProgress * 100}%` : "0%" }]} /></View>)}</View>
           <View style={styles.viewerHeader}>
@@ -695,7 +916,25 @@ export default function StatusStories({ userId, version = 0, requestedAuthorId, 
         >
           {media?.mime.startsWith("image/") && mediaUrl ? <Image source={{ uri: mediaUrl }} style={styles.storyMedia} resizeMode="contain" /> : null}
           {media?.mime.startsWith("video/") && <View ref={videoHost} style={styles.videoHost}>{!mediaUrl && <ActivityIndicator color="#fff" />}</View>}
-          {!media && <Text style={styles.storyText}>{story?.text}</Text>}
+          {media?.mime.startsWith("audio/") && <View style={styles.audioStory}>
+            {story?.music_display === "vinyl" && (
+              <Animated.View
+                style={[
+                  styles.vinyl,
+                  { transform: [{ rotate: vinylRotation.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] },
+                ]}
+              >
+                <Ionicons name="disc-outline" size={96} color="#eaf1fa" />
+              </Animated.View>
+            )}
+            <Text style={styles.audioTitle}>{story?.music_title || story?.attachments[0]?.name || "Message vocal"}</Text>
+            {!!story?.music_artist && <Text style={styles.audioArtist}>{story.music_artist}</Text>}
+            {story?.music_display === "lyrics" && !!story.music_lyrics && <Text style={styles.audioLyrics}>{story.music_lyrics}</Text>}
+            <View ref={audioHost} style={styles.audioHost}>{!mediaUrl && <ActivityIndicator color="#fff" />}</View>
+          </View>}
+          {!media && <Text style={[styles.storyText, {
+            fontFamily: story?.font_style === "serif" ? "serif" : story?.font_style === "mono" ? "monospace" : undefined,
+          }]}>{story?.text}</Text>}
           {!!story?.text && !!media && <Text style={styles.storyCaption}>{story.text}</Text>}
           <TouchableOpacity style={styles.leftTap} onPress={leftTap} accessibilityLabel="Statut précédent" />
           <TouchableOpacity style={styles.rightTap} onPress={rightTap} accessibilityLabel="Statut suivant" />
@@ -801,6 +1040,12 @@ const styles = StyleSheet.create({
   storyMedia: { width: "100%", height: "78%" }, videoHost: { width: "100%", alignItems: "center", justifyContent: "center" },
   storyText: { color: "#fff", fontSize: 27, lineHeight: 36, fontWeight: "800", textAlign: "center", paddingHorizontal: 24 },
   storyCaption: { color: "#fff", fontSize: 15, lineHeight: 21, textAlign: "center", paddingHorizontal: 12, paddingTop: 10 },
+  audioStory: { width: "100%", maxWidth: 380, alignItems: "center", justifyContent: "center", gap: 13, paddingHorizontal: 18 },
+  vinyl: { width: 132, height: 132, borderRadius: 66, backgroundColor: "#202a36", alignItems: "center", justifyContent: "center", borderWidth: 8, borderColor: "#394656" },
+  audioTitle: { color: "#fff", fontSize: 22, fontWeight: "800", textAlign: "center" },
+  audioArtist: { color: "#d4deeb", fontSize: 15, textAlign: "center", marginTop: -8 },
+  audioLyrics: { color: "#fff", fontSize: 18, lineHeight: 27, fontWeight: "600", textAlign: "center", paddingHorizontal: 8 },
+  audioHost: { width: "100%", minHeight: 42, justifyContent: "center" },
   leftTap: { position: "absolute", top: 0, bottom: 0, left: 0, width: "35%" }, rightTap: { position: "absolute", top: 0, bottom: 0, right: 0, width: "65%" },
   pauseMark: { position: "absolute", alignSelf: "center", top: "46%", width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(0,0,0,.48)", alignItems: "center", justifyContent: "center" },
   viewCount: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, alignSelf: "center", paddingHorizontal: 14, paddingBottom: 28 },
