@@ -20,17 +20,18 @@ const statusMediaTools = loadModule("statusMediaTools.ts");
 const threadSource = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
 
 test("voice hold follows the finger and locks only at the upward threshold", () => {
-  const atRest = voiceRecording.voiceHoldMovement(500, 500);
+  const atRest = voiceRecording.voiceHoldMovement(0, 0);
   assert.equal(atRest.translateY, 0);
   assert.equal(atRest.reachedLock, false);
-  const followingFinger = voiceRecording.voiceHoldMovement(500, 450);
-  assert.equal(followingFinger.translateY, -50);
+  const followingFinger = voiceRecording.voiceHoldMovement(0, -30);
+  assert.equal(followingFinger.translateY, -30);
   assert.equal(followingFinger.reachedLock, false);
-  const locked = voiceRecording.voiceHoldMovement(500, 428);
-  assert.equal(locked.translateY, -72);
+  assert.equal(voiceRecording.voiceHoldMovement(0, -47).reachedLock, false);
+  const locked = voiceRecording.voiceHoldMovement(0, -48);
+  assert.equal(locked.translateY, -48);
   assert.equal(locked.reachedLock, true);
-  assert.equal(voiceRecording.voiceHoldMovement(0, -72).reachedLock, true);
-  assert.equal(voiceRecording.voiceHoldMovement(500, 540).translateY, 0);
+  assert.equal(voiceRecording.voiceHoldMovement(0, -70).reachedLock, true);
+  assert.equal(voiceRecording.voiceHoldMovement(0, 20).translateY, 0);
 });
 
 test("voice hold button returns to its starting position after send or cancel", () => {
@@ -368,6 +369,10 @@ test("status creation includes styled text, clipped audio, and multi-photo layou
     "status-composition-publish",
   ]) assert.ok(compositionEditor.includes(id), `Expected composition control ${id}`);
   assert.match(musicEditor, /trimAudioSegment|durationSeconds/);
+  assert.match(musicEditor, /sheet: \{[^}]*backgroundColor: "#fff"/);
+  assert.match(compositionEditor, /sheet: \{[^}]*backgroundColor: "#fff"/);
+  assert.match(compositionEditor, /previewWrap: \{[^}]*backgroundColor: "#f5f8fc"/);
+  assert.match(statusMediaTools.createStatusComposition.toString(), /context\.fillStyle = "#ffffff"/);
   assert.match(compositionEditor, /files\.slice\(0,\s*6\)/);
   assert.match(backend, /audio_clip_seconds/);
   assert.match(statusStories, /<StatusTextEditor/);
@@ -388,9 +393,10 @@ test("status voice starts only after an upward lock gesture and exposes recordin
     "status-voice-review-footer", "status-voice-preview-play", "status-voice-delete",
     "status-voice-publish", "status-voice-mode-photo", "status-voice-mode-message",
   ]) assert.ok(voiceEditor.includes(id), `Expected status voice control ${id}`);
-  assert.match(voiceEditor, /onTouchStart=\{startTouch\}/);
-  assert.match(voiceEditor, /onTouchMove=\{moveTouch\}/);
-  assert.match(voiceEditor, /voiceHoldMovement\(startTouchY\.current, y\)/);
+  assert.match(voiceEditor, /PanResponder\.create\(/);
+  assert.match(voiceEditor, /onPanResponderMove: \(_event, gesture\) => touchHandlers\.current\.move\(gesture\.dy\)/);
+  assert.match(voiceEditor, /voiceHoldMovement\(0, deltaY\)/);
+  assert.match(voiceEditor, /touchAction: "none"/);
   assert.match(voiceEditor, /if \(!movement\.reachedLock\) return/);
   assert.match(voiceEditor, /lockedRef\.current = true/);
   const finishTouch = voiceEditor.slice(

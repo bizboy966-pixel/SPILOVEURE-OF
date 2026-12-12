@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Animated,
   ActivityIndicator,
   Image,
   Modal,
-  Pressable,
+  PanResponder,
   ScrollView,
   StyleSheet,
   Text,
@@ -70,15 +71,29 @@ export default function StatusVoiceEditor({
   const { height } = useWindowDimensions();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [locked, setLocked] = useState(false);
-  const [buttonTranslateY, setButtonTranslateY] = useState(0);
+  const buttonTranslateY = useRef(new Animated.Value(0)).current;
   const touchActive = useRef(false);
   const lockedRef = useRef(false);
   const wasRecordingRef = useRef(false);
-  const startTouchY = useRef<number | null>(null);
+  const touchHandlers = useRef<{ start: () => void; move: (deltaY: number) => void; finish: () => void }>({
+    start: () => {},
+    move: () => {},
+    finish: () => {},
+  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const togglePlayRef = useRef(onTogglePlay);
   togglePlayRef.current = onTogglePlay;
   const hasRecording = !!audioUrl;
+  const resetHoldButton = () => {
+    buttonTranslateY.stopAnimation();
+    Animated.spring(buttonTranslateY, {
+      toValue: 0,
+      damping: 18,
+      stiffness: 280,
+      mass: 0.55,
+      useNativeDriver: false,
+    }).start();
+  };
 
   useEffect(() => {
     if (!visible) {
@@ -86,6 +101,7 @@ export default function StatusVoiceEditor({
       setLocked(false);
       lockedRef.current = false;
       touchActive.current = false;
+      resetHoldButton();
     }
   }, [visible]);
 
@@ -93,7 +109,7 @@ export default function StatusVoiceEditor({
     if (error && !recording) {
       setLocked(false);
       lockedRef.current = false;
-      setButtonTranslateY(0);
+      resetHoldButton();
     }
   }, [error, recording]);
 
@@ -102,7 +118,7 @@ export default function StatusVoiceEditor({
       wasRecordingRef.current = false;
       setLocked(false);
       lockedRef.current = false;
-      setButtonTranslateY(0);
+      resetHoldButton();
       return;
     }
     if (recording) {
@@ -113,7 +129,7 @@ export default function StatusVoiceEditor({
       wasRecordingRef.current = false;
       setLocked(false);
       lockedRef.current = false;
-      setButtonTranslateY(0);
+      resetHoldButton();
     }
   }, [recording, hasRecording]);
 
@@ -139,23 +155,19 @@ export default function StatusVoiceEditor({
     else audio.pause();
   }, [playing, audioUrl]);
 
-  const startTouch = (event: any) => {
+  const startTouch = () => {
     if (recording || hasRecording || publishing) return;
-    const y = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
-    startTouchY.current = Number.isFinite(y) ? y : null;
     touchActive.current = true;
     lockedRef.current = false;
     setLocked(false);
-    setButtonTranslateY(0);
+    buttonTranslateY.stopAnimation();
+    buttonTranslateY.setValue(0);
   };
 
-  const moveTouch = (event: any) => {
-    if (!touchActive.current || lockedRef.current || startTouchY.current === null) return;
-    const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent?.changedTouches?.[0];
-    const y = Number(touch?.pageY ?? touch?.clientY ?? event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
-    if (!Number.isFinite(y)) return;
-    const movement = voiceHoldMovement(startTouchY.current, y);
-    setButtonTranslateY(movement.translateY);
+  const moveTouch = (deltaY: number) => {
+    if (!touchActive.current || lockedRef.current || !Number.isFinite(deltaY)) return;
+    const movement = voiceHoldMovement(0, deltaY);
+    buttonTranslateY.setValue(movement.translateY);
     if (!movement.reachedLock) return;
     lockedRef.current = true;
     setLocked(true);
@@ -165,10 +177,22 @@ export default function StatusVoiceEditor({
   const finishTouch = () => {
     if (!touchActive.current) return;
     touchActive.current = false;
-    startTouchY.current = null;
-    setButtonTranslateY(0);
+    resetHoldButton();
     if (!lockedRef.current) setLocked(false);
   };
+  touchHandlers.current = { start: startTouch, move: moveTouch, finish: finishTouch };
+  const voicePanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponderCapture: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderGrant: () => touchHandlers.current.start(),
+    onPanResponderMove: (_event, gesture) => touchHandlers.current.move(gesture.dy),
+    onPanResponderRelease: () => touchHandlers.current.finish(),
+    onPanResponderTerminate: () => touchHandlers.current.finish(),
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+  }), []);
 
   const visibleWaveform = waveform.length ? waveform : EMPTY_WAVEFORM;
 
@@ -177,9 +201,6 @@ export default function StatusVoiceEditor({
       <View
         style={[styles.root, { backgroundColor: background, minHeight: height }]}
         testID="status-voice-editor"
-        onTouchMove={moveTouch}
-        onTouchEnd={finishTouch}
-        onTouchCancel={finishTouch}
       >
         <View style={styles.topBar}>
           <TouchableOpacity
@@ -344,15 +365,15 @@ export default function StatusVoiceEditor({
               <View style={[styles.modeButton, styles.modeActive]} accessibilityRole="text">
                 <Text style={styles.modeText}>Vocal</Text>
               </View>
-              <Pressable
-                onTouchStart={startTouch}
-                style={[styles.recordButton, locked && styles.recordButtonLocked, { transform: [{ translateY: buttonTranslateY }] }]}
+              <Animated.View
+                {...voicePanResponder.panHandlers}
+                style={[styles.recordButton, styles.recordButtonGesture, locked && styles.recordButtonLocked, { transform: [{ translateY: buttonTranslateY }] }]}
                 accessibilityRole="button"
                 accessibilityLabel="Maintenir le micro et glisser vers le haut pour enregistrer"
                 testID="status-voice-hold-button"
               >
                 <Ionicons name={locked ? "lock-closed" : "mic"} size={27} color="#111820" />
-              </Pressable>
+              </Animated.View>
             </View>
             {locked && !recording && <Text style={styles.startingHint}>Ouverture du microphone…</Text>}
             {!locked && <Text style={styles.gestureHint}>Maintenez le micro puis glissez vers le haut pour verrouiller</Text>}
@@ -397,6 +418,7 @@ const styles = StyleSheet.create({
   modeActive: { backgroundColor: "rgba(255,255,255,.16)" },
   modeText: { color: "#fff", fontSize: 14, fontWeight: "600" },
   recordButton: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#f9fbfc", alignItems: "center", justifyContent: "center", marginLeft: 7 },
+  recordButtonGesture: { touchAction: "none", userSelect: "none" } as any,
   recordButtonLocked: { backgroundColor: "#cfeedd" },
   gestureHint: { color: "rgba(255,255,255,.82)", textAlign: "center", fontSize: 11, marginTop: -2, paddingBottom: 8 },
   startingHint: { color: "#fff", textAlign: "center", fontSize: 11, marginTop: -2, paddingBottom: 8 },

@@ -6,7 +6,7 @@ const VOICE_MIME_PREFERENCES = [
   "audio/ogg;codecs=opus",
 ] as const;
 
-export function voiceHoldMovement(startY: number, currentY: number, lockDistance = 72) {
+export function voiceHoldMovement(startY: number, currentY: number, lockDistance = 48) {
   if (!Number.isFinite(startY) || !Number.isFinite(currentY)) {
     return { translateY: 0, reachedLock: false };
   }

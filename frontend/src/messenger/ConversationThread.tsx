@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, AppState, Easing, Image, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, AppState, Easing, Image, Keyboard, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Svg, { Path } from "react-native-svg";
@@ -389,8 +389,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [recordingLocked, setRecordingLocked] = useState(false);
   const [recordingPaused, setRecordingPaused] = useState(false);
   const [recordingViewOnce, setRecordingViewOnce] = useState(false);
-  const [recordingWaveform, setRecordingWaveform] = useState<number[]>(() => Array.from({ length: 38 }, () => 5));
   const [voiceSending, setVoiceSending] = useState(false);
+  const [voiceStarting, setVoiceStarting] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const voiceButtonTranslateY = useRef(new Animated.Value(0)).current;
   const [failedIds, setFailedIds] = useState<string[]>([]);
@@ -440,7 +440,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     active: false,
     started: false,
     locked: false,
-    startY: null as number | null,
+  });
+  const voiceHoldCallbacks = useRef<{ start: () => void; move: (deltaY: number) => void; finish: () => void }>({
+    start: () => {},
+    move: () => {},
+    finish: () => {},
   });
   const localVoiceUrls = useRef(new Set<string>());
   const discardRecording = useRef(false);
@@ -748,18 +752,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           ? 0
           : now - recordingElapsed.current.segmentStartedAt);
       setRecordSeconds(Math.floor(elapsed / 1000));
-      const analyser = analyserRef.current;
-      if (!recordingPaused && analyser) {
-        const samples = new Uint8Array(analyser.fftSize);
-        analyser.getByteTimeDomainData(samples);
-        const rms = Math.sqrt(samples.reduce((sum, value) => sum + (value - 128) ** 2, 0) / samples.length) / 128;
-        const height = Math.max(4, Math.min(38, Math.round(4 + rms * 96)));
-        setRecordingWaveform(previous => [...previous.slice(1), height]);
-      } else if (!recordingPaused) {
-        const height = 5 + Math.round(Math.abs(Math.sin(now / 95)) * 17);
-        setRecordingWaveform(previous => [...previous.slice(1), height]);
-      }
-    }, 90);
+    }, 1000);
     return () => clearInterval(timer);
   }, [recording, recordingPaused]);
   useEffect(() => () => {
@@ -1500,6 +1493,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }).start();
   };
   const cancelVoiceRecording = () => {
+    voiceCaptureGeneration.current += 1;
     voiceHold.current.active = false;
     voiceHold.current.started = false;
     voiceHold.current.locked = false;
@@ -1517,7 +1511,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     setRecordingPaused(false);
     setRecordingViewOnce(false);
     setRecordSeconds(0);
-    setRecordingWaveform(Array.from({ length: 38 }, () => 5));
+    setVoiceStarting(false);
   };
   const toggleVoicePause = () => {
     const rec = recorder.current;
@@ -1566,6 +1560,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     voiceHold.current.locked = false;
     setRecordingLocked(false);
     setRecording(false);
+    setVoiceStarting(false);
     resetVoiceButtonPosition();
   };
   const voice = async () => {
@@ -1595,7 +1590,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       recordingViewOnceRef.current = false;
       setRecordingViewOnce(false);
       setRecordingPaused(false);
-      setRecordingWaveform(Array.from({ length: 38 }, () => 5));
       try {
         const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioContextCtor) {
@@ -1605,7 +1599,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           context.createMediaStreamSource(stream).connect(analyser);
           audioContextRef.current = context;
           analyserRef.current = analyser;
-          if (context.state === "suspended") await context.resume();
+          if (context.state === "suspended") void context.resume().catch(() => {});
         }
       } catch {
         analyserRef.current = null;
@@ -1639,6 +1633,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       recordingElapsed.current = { activeMs: 0, segmentStartedAt: Date.now() };
       setRecordSeconds(0);
       setRecordingLocked(voiceHold.current.locked);
+      setVoiceStarting(false);
       setRecording(true);
       rec.start(100);
     } catch (error) {
@@ -1654,28 +1649,25 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       if (typeof window !== "undefined") window.alert(voiceRecordingErrorMessage(error));
     }
   };
-  const startVoiceHold = (event: any) => {
-    if (recording || voiceSending) return;
+  const startVoiceHold = () => {
+    if (recording || voiceSending || voiceStarting) return;
     const hold = voiceHold.current;
     hold.active = true;
     hold.started = false;
     hold.locked = false;
-    const startY = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
-    hold.startY = Number.isFinite(startY) ? startY : null;
+    voiceButtonTranslateY.stopAnimation();
     voiceButtonTranslateY.setValue(0);
   };
-  const moveVoiceHold = (event: any) => {
+  const moveVoiceHold = (deltaY: number) => {
     const hold = voiceHold.current;
-    if (!hold.active || hold.started || hold.locked) return;
-    const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent?.changedTouches?.[0];
-    const currentY = Number(touch?.pageY ?? touch?.clientY ?? event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
-    if (hold.startY === null || !Number.isFinite(currentY)) return;
-    const movement = voiceHoldMovement(hold.startY, currentY);
+    if (!hold.active || hold.started || hold.locked || !Number.isFinite(deltaY)) return;
+    const movement = voiceHoldMovement(0, deltaY);
     voiceButtonTranslateY.setValue(movement.translateY);
     if (!movement.reachedLock) return;
     hold.started = true;
     hold.locked = true;
     setRecordingLocked(true);
+    setVoiceStarting(true);
     void voice();
   };
   const finishVoiceHold = () => {
@@ -1684,6 +1676,23 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     hold.active = false;
     if (!hold.started && !hold.locked) resetVoiceButtonPosition();
   };
+  voiceHoldCallbacks.current = {
+    start: startVoiceHold,
+    move: moveVoiceHold,
+    finish: finishVoiceHold,
+  };
+  const voiceHoldResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponderCapture: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderGrant: () => voiceHoldCallbacks.current.start(),
+    onPanResponderMove: (_event, gesture) => voiceHoldCallbacks.current.move(gesture.dy),
+    onPanResponderRelease: () => voiceHoldCallbacks.current.finish(),
+    onPanResponderTerminate: () => voiceHoldCallbacks.current.finish(),
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+  }), []);
   const forward = async (target: Conversation) => {
     if (!forwarding) return;
     try {
@@ -1856,12 +1865,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   return (
     <View
       style={[styles.thread, { backgroundColor: darkMode ? "#111827" : "#b9e3d9" }]}
-      onTouchMove={moveVoiceHold}
-      onTouchEnd={finishVoiceHold}
-      onTouchCancel={finishVoiceHold}
-      onPointerMove={Platform.OS === "web" ? moveVoiceHold : undefined}
-      onPointerUp={Platform.OS === "web" ? finishVoiceHold : undefined}
-      onPointerCancel={Platform.OS === "web" ? finishVoiceHold : undefined}
     >
       {!darkMode && <ChatWallpaper />}
       <View style={[styles.threadHead, darkMode && styles.threadHeadDark]}>
@@ -2109,14 +2112,15 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       </View>}
       {editing && <View style={styles.replyBanner}><Text style={styles.replyBannerText}>Modification du message</Text><TouchableOpacity onPress={() => { setEditing(null); changeDraft(""); }}><Ionicons name="close" size={19} color={blue} /></TouchableOpacity></View>}
       {!canSend && <View style={[styles.readOnly, { backgroundColor: chatSurface }]}><Ionicons name="eye-outline" size={17} color={muted} /><Text style={styles.readOnlyText}>Lecture seule · seuls les administrateurs peuvent publier dans ce canal.</Text></View>}
-      {canSend && (recording || voiceSending) ? <VoiceRecorderControls
+      {canSend && (recording || voiceSending || voiceStarting) ? <VoiceRecorderControls
         seconds={recordSeconds}
-        waveform={recordingWaveform}
+        analyserRef={analyserRef}
         locked={recordingLocked}
         paused={recordingPaused}
         viewOnce={recordingViewOnce}
         darkMode={darkMode}
         sending={voiceSending}
+        starting={voiceStarting}
         onCancel={cancelVoiceRecording}
         onTogglePause={toggleVoicePause}
         onToggleViewOnce={toggleRecordingViewOnce}
@@ -2156,17 +2160,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         </View>
         {canSend && (text.trim() || editing
             ? <TouchableOpacity style={styles.sendButton} onPress={() => editing ? action(editing, "edit", { text }).then(ok => { if (ok) { setEditing(null); changeDraft(""); } }) : send()} accessibilityLabel="Envoyer le message" testID="messenger-send"><Image source={logo} style={styles.sendLogo} resizeMode="contain" testID="messenger-send-brand" /></TouchableOpacity>
-            : <Animated.View style={{ transform: [{ translateY: voiceButtonTranslateY }] }}>
-              <TouchableOpacity
-                onPressIn={startVoiceHold}
-                onPressOut={finishVoiceHold}
-                style={[styles.recordButton, Platform.OS === "web" && styles.recordButtonWeb]}
+            : <Animated.View
+                {...voiceHoldResponder.panHandlers}
+                style={[styles.recordButton, Platform.OS === "web" && styles.recordButtonWeb, { transform: [{ translateY: voiceButtonTranslateY }] }]}
                 accessibilityRole="button"
                 accessibilityLabel="Glisser vers le haut pour démarrer et verrouiller l’enregistrement vocal"
                 accessibilityHint="Appuyez sur le micro et faites glisser votre doigt vers le haut."
                 testID="messenger-record-voice"
-              ><Ionicons name="mic" size={22} color="#fff" /></TouchableOpacity>
-            </Animated.View>)}
+              ><Ionicons name="mic" size={22} color="#fff" /></Animated.View>)}
       </View>}
       <Modal visible={composerActionsOpen} transparent animationType="fade" onRequestClose={() => setComposerActionsOpen(false)}>
         <View style={styles.composerActionsBackdrop}>

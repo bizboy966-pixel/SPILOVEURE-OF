@@ -1,16 +1,17 @@
-import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { formatVoiceDuration } from "./voiceDuration";
 
 type Props = {
   seconds: number;
-  waveform: number[];
   paused: boolean;
   viewOnce: boolean;
+  analyserRef: { current: AnalyserNode | null };
   locked?: boolean;
   darkMode?: boolean;
   sending?: boolean;
+  starting?: boolean;
   onCancel: () => void;
   onTogglePause: () => void;
   onToggleViewOnce: () => void;
@@ -18,9 +19,28 @@ type Props = {
 };
 
 export default function VoiceRecorderControls({
-  seconds, waveform, paused, viewOnce, locked = false, darkMode = false, sending = false,
+  seconds, paused, viewOnce, analyserRef, locked = false, darkMode = false, sending = false, starting = false,
   onCancel, onTogglePause, onToggleViewOnce, onSend,
 }: Props) {
+  const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 38 }, () => 5));
+  useEffect(() => {
+    if (sending || starting || paused) return;
+    const timer = setInterval(() => {
+      const analyser = analyserRef.current;
+      let height: number;
+      if (analyser) {
+        const samples = new Uint8Array(analyser.fftSize);
+        analyser.getByteTimeDomainData(samples);
+        const rms = Math.sqrt(samples.reduce((sum, value) => sum + (value - 128) ** 2, 0) / samples.length) / 128;
+        height = Math.max(4, Math.min(38, Math.round(4 + rms * 96)));
+      } else {
+        height = 5 + Math.round(Math.abs(Math.sin(Date.now() / 95)) * 17);
+      }
+      setWaveform(previous => [...previous.slice(1), height]);
+    }, 80);
+    return () => clearInterval(timer);
+  }, [analyserRef, paused, sending, starting]);
+
   return (
     <View
       style={[styles.shell, darkMode && styles.shellDark]}
@@ -31,6 +51,20 @@ export default function VoiceRecorderControls({
         <View style={styles.sendingRow}>
           <Ionicons name="cloud-upload-outline" size={20} color="#1769e8" />
           <Text style={[styles.sendingText, darkMode && styles.textDark]}>Envoi du vocal…</Text>
+        </View>
+      ) : starting ? (
+        <View style={styles.startingRow} testID="messenger-voice-starting">
+          <ActivityIndicator color="#1769e8" size="small" />
+          <Text style={[styles.sendingText, darkMode && styles.textDark]}>Ouverture du microphone…</Text>
+          <TouchableOpacity
+            onPress={onCancel}
+            style={styles.deleteButton}
+            accessibilityRole="button"
+            accessibilityLabel="Annuler l’ouverture du microphone"
+            testID="messenger-voice-start-cancel"
+          >
+            <Ionicons name="close" size={21} color="#fff" />
+          </TouchableOpacity>
         </View>
       ) : <>
         <View style={styles.waveRow}>
@@ -125,6 +159,7 @@ const styles = StyleSheet.create({
   pauseText: { color: "#202833", fontSize: 15, fontWeight: "700" },
   sendButton: { width: 54, height: 54, borderRadius: 27, backgroundColor: "#20c66a", alignItems: "center", justifyContent: "center" },
   sendingRow: { minHeight: 65, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
+  startingRow: { minHeight: 65, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
   sendingText: { color: "#202833", fontSize: 14, fontWeight: "700" },
   textDark: { color: "#f6f8fb" },
 });

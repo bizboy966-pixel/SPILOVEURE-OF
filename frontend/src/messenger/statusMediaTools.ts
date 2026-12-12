@@ -90,7 +90,7 @@ export async function createStatusComposition(
   canvas.height = 1920;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Impossible de préparer la composition.");
-  context.fillStyle = "#05080f";
+  context.fillStyle = "#ffffff";
   context.fillRect(0, 0, canvas.width, canvas.height);
 
   const selected = files.slice(0, 6);
@@ -118,7 +118,7 @@ export async function createStatusComposition(
       const sourceX = Math.max(0, Math.min(bitmap.width - sourceWidth, crop.x * bitmap.width - sourceWidth / 2));
       const sourceY = Math.max(0, Math.min(bitmap.height - sourceHeight, crop.y * bitmap.height - sourceHeight / 2));
       context.drawImage(bitmap, sourceX, sourceY, sourceWidth, sourceHeight, left, top, width, height);
-      context.strokeStyle = "#05080f";
+      context.strokeStyle = "#ffffff";
       context.lineWidth = 8;
       context.strokeRect(left, top, width, height);
     });
