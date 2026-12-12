@@ -314,6 +314,9 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   const statusAdd = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusAddSheet.tsx"), "utf8");
   const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
   const thread = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
+  assert.match(statusAdd, /sheet:\s*\{[^}]*backgroundColor:\s*"#fff"/);
+  assert.match(statusAdd, /actionCircle:\s*\{[^}]*backgroundColor:\s*"#eaf2ff"/);
+  assert.match(statusAdd, /emptyGalleryTile:\s*\{[^}]*backgroundColor:\s*"#f7faff"/);
   for (const id of [
     "status-add-sheet", "status-add-text", "status-add-music", "status-add-layout",
     "status-add-voice", "status-add-recents", "status-add-camera", "status-add-browse",
