@@ -390,7 +390,10 @@ async def statuses(request: Request, user=Depends(chat_user)):
     }).sort("created_at", -1).limit(500).to_list(500)
     rows = [
         row for row in rows
-        if all((attachment.get("mime") or "").startswith("image/") for attachment in row.get("attachments", []))
+        if all(
+            (attachment.get("mime") or "").startswith(("image/", "video/", "audio/"))
+            for attachment in row.get("attachments", [])
+        )
     ]
     profile_rows = await profile_list(db, list({row["author_id"] for row in rows}))
     profiles = {profile["id"]: profile for profile in profile_rows}
@@ -451,8 +454,8 @@ async def publish_status(body: StatusIn, request: Request, user=Depends(chat_use
     db, uid = request.app.state.db, user["id"]
     if not body.text.strip() and not body.attachments:
         raise HTTPException(400, "Ajoutez un texte ou une photo.")
-    if any(not (item.mime.startswith("image/") or item.mime.startswith("video/")) for item in body.attachments):
-        raise HTTPException(400, "Les statuts acceptent uniquement des photos ou des vidéos.")
+    if any(not (item.mime.startswith("image/") or item.mime.startswith("video/") or item.mime.startswith("audio/")) for item in body.attachments):
+        raise HTTPException(400, "Les statuts acceptent uniquement des photos, vidéos ou audios.")
     await rate_limit(db, uid, "spv_statuses", 10)
     attachments = await attachments_checked(db, body.attachments, user, "feed")
     stamp = now()

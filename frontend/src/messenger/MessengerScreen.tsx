@@ -16,6 +16,7 @@ import PublicChannelsModal from "./PublicChannelsModal";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import ChatCameraModal from "./ChatCameraModal";
 import HomeCameraCaptureModal from "./HomeCameraCaptureModal";
+import MediaPermissionModal, { hasMediaPermission } from "./MediaPermissionModal";
 import { ContactsPanel, FeedPanel, ProfilePanel } from "./CommunityPanels";
 import { useNavigationTransition } from "./NavigationTransition";
 import { useBackLayer } from "./useBackNavigation";
@@ -410,6 +411,7 @@ export default function MessengerScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [publicChannelsOpen, setPublicChannelsOpen] = useState(false);
   const [homeCameraOpen, setHomeCameraOpen] = useState(false);
+  const [homeCameraPermissionOpen, setHomeCameraPermissionOpen] = useState(false);
   const [homeCapturedFile, setHomeCapturedFile] = useState<File | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   useBackLayer(detailsOpen, () => setDetailsOpen(false));
@@ -889,7 +891,10 @@ export default function MessengerScreen() {
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity
       style={[styles.fab, { bottom: 160 + bottomInset }]}
-      onPress={() => setHomeCameraOpen(true)}
+      onPress={() => {
+        if (hasMediaPermission("camera")) setHomeCameraOpen(true);
+        else setHomeCameraPermissionOpen(true);
+      }}
       accessibilityRole="button"
       accessibilityLabel="Ouvrir la caméra"
       testID="messenger-home-camera-fab"
@@ -1008,6 +1013,15 @@ export default function MessengerScreen() {
       onCapture={file => {
         setHomeCameraOpen(false);
         setHomeCapturedFile(file);
+      }}
+    />
+    <MediaPermissionModal
+      visible={homeCameraPermissionOpen}
+      kind="camera"
+      onDeny={() => setHomeCameraPermissionOpen(false)}
+      onAllow={() => {
+        setHomeCameraPermissionOpen(false);
+        setHomeCameraOpen(true);
       }}
     />
     <HomeCameraCaptureModal
