@@ -285,6 +285,7 @@ test("photo edits paint selected stickers into the exported image", () => {
 
 test("media editor exposes full-screen tools, add/remove controls, and a bottom send action", () => {
   const composer = fs.readFileSync(path.join(__dirname, "../src/messenger/MediaComposer.tsx"), "utf8");
+  const composerStyles = fs.readFileSync(path.join(__dirname, "../src/messenger/mediaComposerStyles.ts"), "utf8");
   for (const id of [
     "messenger-media-download", "messenger-media-hd", "messenger-media-tool-crop",
     "messenger-media-tool-stickers", "messenger-media-tool-text", "messenger-media-tool-draw",
@@ -293,6 +294,18 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   ]) assert.ok(composer.includes(id), `Expected editor control ${id}`);
   assert.match(composer, /validateChatFiles\(nextFiles\)/);
   assert.match(composer, /makeEditedImage\(file, edit, hdQuality\)/);
+  assert.match(composerStyles, /cropHandle:\s*\{[^}]*backgroundColor:\s*"transparent"/);
+  assert.match(composerStyles, /cropCornerNW:\s*\{[^}]*borderTopWidth:\s*3,\s*borderLeftWidth:\s*3/);
+  assert.match(composerStyles, /cropBottomBar:\s*\{/);
+  assert.match(composer, /testID="messenger-media-text-editor"/);
+  assert.match(composer, /testID="messenger-media-text-done"/);
+  assert.match(composer, /testID="messenger-media-text-align"/);
+  assert.match(composer, /testID="messenger-media-text-background"/);
+  assert.match(composer, /testID="messenger-media-text-color-slider"/);
+  assert.match(composer, /testID="messenger-media-text-styles"/);
+  assert.equal(editing.colorFromSpectrum(0), "#111111");
+  assert.equal(editing.colorFromSpectrum(1), "#ff2d55");
+  assert.equal(editing.overlayFontSpec("italic").italic, true);
 });
 
 test("video export keeps untouched HD clips and re-encodes cropped or standard-quality clips", () => {

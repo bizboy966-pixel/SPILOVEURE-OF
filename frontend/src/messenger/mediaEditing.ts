@@ -1,5 +1,6 @@
 export type CropRect = { x: number; y: number; width: number; height: number };
 export type CropRatio = "original" | "square" | "portrait" | "wide" | "free";
+export type OverlayTextStyle = "classic" | "light" | "italic" | "serif" | "mono" | "heavy" | "rounded";
 export type MediaStroke = { color: string; width: number; points: { x: number; y: number }[] };
 export type MediaSticker = { key: string; url: string; x: number; y: number; size: number };
 export type MediaEdit = {
@@ -14,11 +15,53 @@ export type MediaEdit = {
   overlayY: number;
   overlaySize: number;
   overlayAlign: CanvasTextAlign;
-  overlayStyle: "classic" | "serif" | "mono";
+  overlayStyle: OverlayTextStyle;
   overlayBackground: boolean;
   strokes: MediaStroke[];
   stickers: MediaSticker[];
 };
+
+export const TEXT_STYLES: {
+  value: OverlayTextStyle;
+  label: string;
+  family: string;
+  weight: "400" | "600" | "700" | "800" | "900";
+  italic?: boolean;
+}[] = [
+  { value: "classic", label: "Classique", family: "system-ui, sans-serif", weight: "700" },
+  { value: "light", label: "Léger", family: "system-ui, sans-serif", weight: "400" },
+  { value: "italic", label: "Italique", family: "Georgia, serif", weight: "600", italic: true },
+  { value: "serif", label: "Sérif", family: "Georgia, serif", weight: "700" },
+  { value: "mono", label: "Mono", family: "ui-monospace, monospace", weight: "700" },
+  { value: "heavy", label: "Gras", family: "Impact, system-ui, sans-serif", weight: "900" },
+  { value: "rounded", label: "Arrondi", family: '"Trebuchet MS", system-ui, sans-serif', weight: "700" },
+];
+
+export const TEXT_SPECTRUM_COLORS = [
+  "#111111", "#ffffff", "#ff3b30", "#ff9500", "#ffcc00",
+  "#34c759", "#00c7be", "#007aff", "#5856d6", "#af52de", "#ff2d55",
+];
+
+export function overlayFontSpec(style: OverlayTextStyle) {
+  return TEXT_STYLES.find(item => item.value === style) || TEXT_STYLES[0];
+}
+
+export function colorFromSpectrum(ratio: number): string {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const scaled = clamped * (TEXT_SPECTRUM_COLORS.length - 1);
+  const low = Math.floor(scaled);
+  const high = Math.min(TEXT_SPECTRUM_COLORS.length - 1, low + 1);
+  const t = scaled - low;
+  const parse = (hex: string) => [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ];
+  const a = parse(TEXT_SPECTRUM_COLORS[low]);
+  const b = parse(TEXT_SPECTRUM_COLORS[high]);
+  const mix = (i: number) => Math.round(a[i] + (b[i] - a[i]) * t).toString(16).padStart(2, "0");
+  return `#${mix(0)}${mix(1)}${mix(2)}`;
+}
 
 export const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
 export const CROP_RATIOS: { value: CropRatio; label: string }[] = [
@@ -206,6 +249,7 @@ export function paintEditedCanvas(
   height: number,
   includeAnnotations: boolean,
   stickerImages: Record<string, HTMLImageElement> = {},
+  includeText = true,
 ): void {
   const sourceWidth = image.naturalWidth;
   const sourceHeight = image.naturalHeight;
@@ -239,12 +283,10 @@ export function paintEditedCanvas(
     context.stroke();
   });
 
-  if (edit.overlayText.trim()) {
+  if (includeText && edit.overlayText.trim()) {
     const fontSize = Math.max(12, height * edit.overlaySize);
-    const fontFamily = edit.overlayStyle === "serif" ? "Georgia, serif"
-      : edit.overlayStyle === "mono" ? "ui-monospace, monospace"
-        : "system-ui, sans-serif";
-    context.font = `800 ${fontSize}px ${fontFamily}`;
+    const fontSpec = overlayFontSpec(edit.overlayStyle);
+    context.font = `${fontSpec.italic ? "italic " : ""}${fontSpec.weight} ${fontSize}px ${fontSpec.family}`;
     context.textAlign = edit.overlayAlign;
     context.textBaseline = "middle";
     context.lineJoin = "round";

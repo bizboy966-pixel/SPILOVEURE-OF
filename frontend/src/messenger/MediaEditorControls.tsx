@@ -1,6 +1,6 @@
 import React from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { CROP_RATIOS, type CropRatio, type MediaEdit } from "./mediaEditing";
 import { mediaComposerStyles as styles } from "./mediaComposerStyles";
 
@@ -62,28 +62,25 @@ export default function MediaEditorControls({
         >
           <Text style={[styles.toolText, currentEdit.ratio === item.value && styles.toolTextSelected]}>{item.label}</Text>
         </TouchableOpacity>)}
-        {allowTransformTools && <>
-          <TouchableOpacity onPress={onRotate} style={styles.toolChip} accessibilityLabel="Tourner de 90 degrés" testID="messenger-media-rotate">
-            <Ionicons name="refresh-outline" size={15} color="#fff" /><Text style={styles.toolText}>Tourner</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => onUpdate({ mirrored: !currentEdit.mirrored })} style={[styles.toolChip, currentEdit.mirrored && styles.toolSelected]} accessibilityLabel="Retourner horizontalement" testID="messenger-media-mirror">
-            <Ionicons name="swap-horizontal-outline" size={15} color="#fff" /><Text style={styles.toolText}>Miroir</Text>
-          </TouchableOpacity>
-        </>}
-      </ScrollView>
-      <View style={styles.cropActions}>
-        <TouchableOpacity onPress={onResetCrop} accessibilityRole="button" testID="messenger-media-crop-reset">
-          <Text style={styles.actionText}>Réinitialiser</Text>
+        {allowTransformTools && <TouchableOpacity onPress={() => onUpdate({ mirrored: !currentEdit.mirrored })} style={[styles.toolChip, currentEdit.mirrored && styles.toolSelected]} accessibilityLabel="Retourner horizontalement" testID="messenger-media-mirror">
+          <Ionicons name="swap-horizontal-outline" size={15} color="#fff" /><Text style={styles.toolText}>Miroir</Text>
+        </TouchableOpacity>}
+        <TouchableOpacity onPress={onResetCrop} style={styles.toolChip} accessibilityRole="button" testID="messenger-media-crop-reset">
+          <Text style={styles.toolText}>Réinitialiser</Text>
         </TouchableOpacity>
-        <Text style={styles.cropHint}>Glissez les poignées ou pincez pour cadrer. Le texte et les traits restent dans le cadre final.</Text>
-        <View style={styles.actionButtons}>
-          <TouchableOpacity onPress={onCancelCrop} style={styles.secondaryAction} testID="messenger-media-crop-cancel">
-            <Text style={styles.secondaryActionText}>Annuler</Text>
+      </ScrollView>
+      <View style={styles.cropBottomBar}>
+        <TouchableOpacity onPress={onCancelCrop} style={styles.cropBarAction} testID="messenger-media-crop-cancel">
+          <Text style={styles.cropCancelText}>Annuler</Text>
+        </TouchableOpacity>
+        {allowTransformTools ? (
+          <TouchableOpacity onPress={onRotate} style={styles.cropRotateButton} accessibilityLabel="Tourner de 90 degrés" testID="messenger-media-rotate">
+            <Ionicons name="refresh-outline" size={22} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onFinishCrop} style={styles.doneAction} testID="messenger-media-crop-done">
-            <Text style={styles.doneActionText}>Terminé</Text>
-          </TouchableOpacity>
-        </View>
+        ) : <View style={styles.cropRotateSpacer} />}
+        <TouchableOpacity onPress={onFinishCrop} style={styles.cropBarAction} testID="messenger-media-crop-done">
+          <Text style={styles.cropDoneText}>Terminé</Text>
+        </TouchableOpacity>
       </View>
     </>}
 
@@ -98,86 +95,6 @@ export default function MediaEditorControls({
         <Text style={[styles.toolText, currentEdit.filter === item.css && styles.toolTextSelected]}>{item.label}</Text>
       </TouchableOpacity>)}
     </ScrollView>}
-
-    {tool === "text" && <>
-      <View style={styles.overlayRow}>
-        <TextInput
-          value={currentEdit.overlayText}
-          onChangeText={overlayText => onUpdate({ overlayText })}
-          placeholder="Ajouter du texte sur la photo"
-          placeholderTextColor="#a6afbd"
-          maxLength={160}
-          style={styles.overlayInput}
-          testID="messenger-media-overlay-text"
-        />
-        {colors.map(color => <TouchableOpacity
-          key={color}
-          onPress={() => onUpdate({ overlayColor: color })}
-          style={[styles.colorDot, { backgroundColor: color }, currentEdit.overlayColor === color && styles.colorDotSelected]}
-          accessibilityRole="button"
-          accessibilityLabel="Couleur du texte"
-          testID={`messenger-media-text-color-${color.slice(1)}`}
-        />)}
-      </View>
-      <View style={styles.textStyleRow}>
-        <Text style={styles.toolText}>Style</Text>
-        {[
-          { value: "classic" as const, label: "Classique" },
-          { value: "serif" as const, label: "Sérif" },
-          { value: "mono" as const, label: "Mono" },
-        ].map(item => <TouchableOpacity
-          key={item.value}
-          onPress={() => onUpdate({ overlayStyle: item.value })}
-          style={[styles.toolChip, currentEdit.overlayStyle === item.value && styles.toolSelected]}
-          accessibilityRole="button"
-          accessibilityState={{ selected: currentEdit.overlayStyle === item.value }}
-          testID={`messenger-media-text-style-${item.value}`}
-        >
-          <Text style={styles.toolText}>{item.label}</Text>
-        </TouchableOpacity>)}
-      </View>
-      <View style={styles.textStyleRow}>
-        <Text style={styles.toolText}>Alignement</Text>
-        {[
-          { value: "left" as const, label: "Gauche" },
-          { value: "center" as const, label: "Centre" },
-          { value: "right" as const, label: "Droite" },
-        ].map(item => <TouchableOpacity
-          key={item.value}
-          onPress={() => onUpdate({ overlayAlign: item.value })}
-          style={[styles.toolChip, currentEdit.overlayAlign === item.value && styles.toolSelected]}
-          accessibilityRole="button"
-          accessibilityLabel={item.label}
-          accessibilityState={{ selected: currentEdit.overlayAlign === item.value }}
-          testID={`messenger-media-text-align-${item.value}`}
-        >
-          <Text style={styles.toolText}>{item.label}</Text>
-        </TouchableOpacity>)}
-        <TouchableOpacity
-          onPress={() => onUpdate({ overlayBackground: !currentEdit.overlayBackground })}
-          style={[styles.toolChip, currentEdit.overlayBackground && styles.toolSelected]}
-          accessibilityRole="button"
-          accessibilityLabel={currentEdit.overlayBackground ? "Retirer le fond du texte" : "Ajouter un fond au texte"}
-          accessibilityState={{ checked: currentEdit.overlayBackground }}
-          testID="messenger-media-text-background"
-        >
-          <Ionicons name="square-outline" size={15} color="#fff" /><Text style={styles.toolText}>Fond</Text>
-        </TouchableOpacity>
-      </View>
-      <View style={styles.textEditRow}>
-        <Text style={styles.toolText}>Taille</Text>
-        <TouchableOpacity onPress={() => onUpdate({ overlaySize: Math.max(.045, currentEdit.overlaySize - .01) })} style={styles.toolChip} accessibilityLabel="Réduire le texte">
-          <Ionicons name="remove" size={15} color="#fff" />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => onUpdate({ overlaySize: Math.min(.14, currentEdit.overlaySize + .01) })} style={styles.toolChip} accessibilityLabel="Agrandir le texte">
-          <Ionicons name="add" size={15} color="#fff" />
-        </TouchableOpacity>
-        <Text style={styles.dragHint}>{currentEdit.overlayText.trim() ? "Glissez le texte sur la photo pour le déplacer." : "Le texte apparaîtra sur la photo."}</Text>
-      </View>
-      <TouchableOpacity onPress={onTextDone} style={styles.textDone} testID="messenger-media-text-done">
-        <Text style={styles.doneActionText}>Terminé</Text>
-      </TouchableOpacity>
-    </>}
 
     {tool === "draw" && <View style={styles.drawControls}>
       <View style={styles.drawColors}>
