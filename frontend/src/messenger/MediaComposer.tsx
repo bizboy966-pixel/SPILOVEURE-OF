@@ -131,7 +131,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const [error, setError] = useState("");
   const [videoPreviewError, setVideoPreviewError] = useState("");
   const [qualityNotice, setQualityNotice] = useState("");
-  const [hdQuality, setHdQuality] = useState(true);
+  const [hdQuality, setHdQuality] = useState(false);
+  const [editHistory, setEditHistory] = useState<MediaEdit[][]>([]);
   const [objectUrls, setObjectUrls] = useState<string[]>([]);
   const [stickerImages, setStickerImages] = useState<Record<string, HTMLImageElement>>({});
   const [previewImage, setPreviewImage] = useState<HTMLImageElement | null>(null);
@@ -146,8 +147,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const maxStageHeight = (activeTool === "text" || activeTool === "draw")
     ? Math.max(320, windowHeight - 16)
     : activeTool === "crop"
-      ? Math.max(260, Math.min(640, windowHeight * 0.64))
-      : Math.max(210, Math.min(560, windowHeight * 0.52));
+      ? Math.max(260, Math.min(640, windowHeight * 0.66))
+      : Math.max(250, Math.min(620, windowHeight * 0.63));
   const [drawingColor, setDrawingColor] = useState("#ffffff");
   const [drawingSize, setDrawingSize] = useState(0.009);
   const [brushStyle, setBrushStyle] = useState<BrushStyle>("medium");
@@ -156,6 +157,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   const videoElement = useRef<HTMLVideoElement | null>(null);
   const stageHost = useRef<View | null>(null);
   const previewHost = useRef<View | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingHost = useRef<View | null>(null);
   const spectrumHost = useRef<View | null>(null);
   const drawSpectrumHost = useRef<View | null>(null);
@@ -224,7 +226,9 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     // initialCaption is sampled only when the composer opens or its file set changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     setComposerFiles(files);
-    setHdQuality(true);
+    setHdQuality(false);
+    setEditHistory([]);
+    setSelectedStickerKey(null);
     setQualityNotice("");
   }, [visible, files]);
 
@@ -337,23 +341,37 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
 
   useEffect(() => {
     const host = previewHost.current as unknown as HTMLElement | null;
-    if (!visible || !isImage || Platform.OS !== "web" || !host || !previewImage) return;
+    if (!visible || !isImage || Platform.OS !== "web" || !host || !previewImage) {
+      if (host && previewCanvasRef.current && previewCanvasRef.current.parentNode === host) {
+        previewCanvasRef.current.remove();
+      }
+      previewCanvasRef.current = null;
+      return;
+    }
     const bounds = host.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     const pixelRatio = window.devicePixelRatio || 1;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bounds.width * pixelRatio));
-    canvas.height = Math.max(1, Math.round(bounds.height * pixelRatio));
-    canvas.style.position = "absolute";
-    canvas.style.inset = "0";
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
-    canvas.style.pointerEvents = "none";
-    host.replaceChildren(canvas);
+    const nextWidth = Math.max(1, Math.round(bounds.width * pixelRatio));
+    const nextHeight = Math.max(1, Math.round(bounds.height * pixelRatio));
+    let canvas = previewCanvasRef.current;
+    if (!canvas || canvas.parentNode !== host) {
+      canvas = document.createElement("canvas");
+      canvas.style.position = "absolute";
+      canvas.style.inset = "0";
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
+      canvas.style.pointerEvents = "none";
+      host.replaceChildren(canvas);
+      previewCanvasRef.current = canvas;
+    }
+    if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
+    }
     const context = canvas.getContext("2d");
     if (!context) {
       setError("L’aperçu de cette image n’est pas disponible.");
-      return () => host.replaceChildren();
+      return;
     }
     paintEditedCanvas(
       context,
@@ -366,7 +384,6 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       stickerImages,
       activeTool !== "text",
     );
-    return () => host.replaceChildren();
   }, [visible, isImage, previewImage, currentEdit, activeTool, stageSize, stickerImages]);
 
   useEffect(() => {
@@ -440,6 +457,26 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
       host.replaceChildren();
     };
   }, [visible, activeTool, isImage, index, drawingColor, drawingSize, brushStyle, currentEdit.strokes, stageSize]);
+
+  const pushEditHistory = () => {
+    setEditHistory(previous => [
+      ...previous.slice(-19),
+      edits.map(item => ({
+        ...item,
+        crop: { ...item.crop },
+        strokes: [...item.strokes],
+        stickers: [...(item.stickers || [])],
+      })),
+    ]);
+  };
+
+  const undoLastEdit = () => {
+    if (!editHistory.length) return;
+    const previousSnapshot = editHistory[editHistory.length - 1];
+    setEditHistory(history => history.slice(0, -1));
+    setEdits(previousSnapshot);
+    setSelectedStickerKey(null);
+  };
 
   const updateEdit = (patch: Partial<MediaEdit>) => {
     setEdits(previous => previous.map((edit, itemIndex) => itemIndex === index ? { ...edit, ...patch } : edit));
@@ -654,8 +691,12 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     setQualityNotice("Préparation du téléchargement…");
     try {
       let output = currentFile;
-      if (isImage) output = await makeEditedImage(currentFile, currentEdit, hdQuality);
-      else if (isVideo && videoNeedsProcessing(currentEdit, hdQuality)) {
+      if (isImage) {
+        output = await makeEditedImage(currentFile, currentEdit, hdQuality, {
+          image: previewImage,
+          stickerImages,
+        });
+      } else if (isVideo && videoNeedsProcessing(currentEdit, hdQuality)) {
         output = await makeEditedVideo(currentFile, currentEdit, hdQuality);
       }
       const url = URL.createObjectURL(output);
@@ -720,6 +761,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   };
 
   const addEmojiSticker = (emoji: string) => {
+    pushEditHistory();
     const key = `emoji-${Date.now()}-${currentEdit.stickers.length}`;
     const sticker = {
       key,
@@ -735,6 +777,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   };
 
   const removeSticker = (key: string) => {
+    pushEditHistory();
     updateEdit({ stickers: currentEdit.stickers.filter(item => item.key !== key) });
     setSelectedStickerKey(current => current === key ? null : current);
   };
@@ -743,6 +786,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     try {
       const url = await protectedFileUrl(file.id, { cache: false });
       if (url.startsWith("blob:")) stickerObjectUrls.current.add(url);
+      pushEditHistory();
       const key = `${file.id}-${Date.now()}-${currentEdit.stickers.length}`;
       const offset = currentEdit.stickers.length % 4;
       const sticker = {
@@ -766,11 +810,11 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     setHdQuality(next);
     setQualityNotice(isVideo
       ? next
-        ? "La vidéo non modifiée reste dans sa qualité d’origine; un recadrage sera exporté en HD."
-        : "La vidéo sera réencodée en définition standard pour un envoi plus léger."
+        ? "Recadrage vidéo en HD."
+        : "Qualité standard."
       : next
-        ? "La photo conservera sa résolution haute."
-        : "La photo sera réduite pour un envoi plus léger.");
+        ? "HD activé : haute résolution."
+        : "HD désactivé : envoi rapide.");
   };
 
   const confirm = async () => {
@@ -780,7 +824,14 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
     try {
       const edited = await Promise.all(composerFiles.map(async (file, itemIndex) => {
         const edit = edits[itemIndex] || blankEdit();
-        if (file.type.startsWith("image/")) return makeEditedImage(file, edit, hdQuality);
+        if (file.type.startsWith("image/")) {
+          return makeEditedImage(
+            file,
+            edit,
+            hdQuality,
+            itemIndex === index ? { image: previewImage, stickerImages } : undefined,
+          );
+        }
         if (file.type.startsWith("video/") && videoNeedsProcessing(edit, hdQuality)) {
           return makeEditedVideo(file, edit, hdQuality);
         }
@@ -1222,7 +1273,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet} testID="messenger-media-composer">
           {activeTool !== "text" && activeTool !== "draw" && activeTool !== "stickers" && <View style={styles.header}>
@@ -1237,6 +1288,16 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               <Ionicons name="close" size={24} color="#fff" />
             </TouchableOpacity>
             <View style={styles.headerTools}>
+              {editHistory.length > 0 && <TouchableOpacity
+                onPress={undoLastEdit}
+                disabled={sending || downloading}
+                style={styles.toolbarButton}
+                accessibilityRole="button"
+                accessibilityLabel="Annuler la dernière modification"
+                testID="messenger-media-undo"
+              >
+                <Ionicons name="arrow-undo-outline" size={20} color="#fff" />
+              </TouchableOpacity>}
               <TouchableOpacity
                 onPress={downloadCurrentFile}
                 disabled={!currentFile || sending || downloading}
@@ -1500,13 +1561,13 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
             </ScrollView>}
           </>}
 
-          {(activeTool === "view" || activeTool === "crop") && <ScrollView
-            style={[styles.editorScroll, activeTool === "crop" && styles.editorScrollCrop]}
+          {activeTool === "crop" && <ScrollView
+            style={[styles.editorScroll, styles.editorScrollCrop]}
             contentContainerStyle={styles.editorContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {(isImage || isVideo && activeTool === "crop") && <MediaEditorControls
+            {(isImage || isVideo) && <MediaEditorControls
               tool={activeTool}
               currentEdit={currentEdit}
               drawingColor={drawingColor}
@@ -1528,41 +1589,43 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
           {error ? <Text style={styles.error} accessibilityRole="alert" testID="messenger-media-error">{error}</Text> : null}
           {activeTool === "view" && <>
             <View style={styles.footer}>
-              <TouchableOpacity
-                onPress={addFiles}
-                disabled={sending}
-                style={styles.footerAdd}
-                accessibilityRole="button"
-                accessibilityLabel="Ajouter un autre média"
-                testID="messenger-media-add-footer"
-              >
-                <Ionicons name="image-outline" size={23} color="#fff" />
-                <Ionicons name="add-circle" size={13} color="#fff" style={styles.addBadge} />
-              </TouchableOpacity>
-              <TextInput
-                value={caption}
-                onChangeText={setCaption}
-                placeholder="Ajouter une légende…"
-                placeholderTextColor="#a6afbd"
-                multiline
-                maxLength={1000}
-                style={styles.caption}
-                testID="messenger-media-caption"
-              />
-              {canUseViewOnce && <TouchableOpacity
-                onPress={() => setViewOnce(value => !value)}
-                disabled={sending || downloading}
-                style={[styles.viewOnceButton, viewOnce && styles.viewOnceButtonSelected]}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: viewOnce }}
-                accessibilityLabel={viewOnce ? "Désactiver la vue unique" : "Envoyer en vue unique"}
-                testID="messenger-media-view-once"
-              >
-                <Ionicons name="eye-outline" size={20} color={viewOnce ? "#fff" : "#d8e1ef"} />
-                <View style={[styles.viewOnceBadge, viewOnce && styles.viewOnceBadgeSelected]}>
-                  <Text style={styles.viewOnceBadgeText}>1</Text>
-                </View>
-              </TouchableOpacity>}
+              <View style={styles.footerInputBar}>
+                <TouchableOpacity
+                  onPress={addFiles}
+                  disabled={sending}
+                  style={styles.footerAdd}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ajouter un autre média"
+                  testID="messenger-media-add-footer"
+                >
+                  <Ionicons name="image-outline" size={22} color="#dce6f5" />
+                  <Ionicons name="add-circle" size={12} color="#4d96ff" style={styles.addBadge} />
+                </TouchableOpacity>
+                <TextInput
+                  value={caption}
+                  onChangeText={setCaption}
+                  placeholder="Ajouter une légende…"
+                  placeholderTextColor="#8f9caf"
+                  multiline
+                  maxLength={1000}
+                  style={styles.caption}
+                  testID="messenger-media-caption"
+                />
+                {canUseViewOnce && <TouchableOpacity
+                  onPress={() => setViewOnce(value => !value)}
+                  disabled={sending || downloading}
+                  style={[styles.viewOnceButton, viewOnce && styles.viewOnceButtonSelected]}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: viewOnce }}
+                  accessibilityLabel={viewOnce ? "Désactiver la vue unique" : "Envoyer en vue unique"}
+                  testID="messenger-media-view-once"
+                >
+                  <Ionicons name="eye-outline" size={20} color={viewOnce ? "#fff" : "#b8c4d9"} />
+                  <View style={[styles.viewOnceBadge, viewOnce && styles.viewOnceBadgeSelected]}>
+                    <Text style={styles.viewOnceBadgeText}>1</Text>
+                  </View>
+                </TouchableOpacity>}
+              </View>
               <TouchableOpacity
                 onPress={confirm}
                 disabled={sending || downloading || !composerFiles.length}
@@ -1573,10 +1636,9 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               >
                 {sending
                   ? <ActivityIndicator color="#fff" size="small" />
-                  : <Ionicons name="send" size={19} color="#fff" />}
+                  : <Ionicons name="send" size={20} color="#fff" />}
               </TouchableOpacity>
             </View>
-            <Text style={styles.privacy}>Rien n’est envoyé avant d’appuyer sur « Envoyer ».</Text>
           </>}
           {textEditorOverlay}
           {drawEditorOverlay}
