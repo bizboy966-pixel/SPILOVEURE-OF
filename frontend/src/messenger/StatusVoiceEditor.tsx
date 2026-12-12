@@ -12,12 +12,14 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { voiceHoldMovement } from "./voiceRecording";
 
 type Props = {
   visible: boolean;
   avatarUrl?: string;
   background: string;
   recording: boolean;
+  paused: boolean;
   seconds: number;
   waveform: number[];
   audioUrl: string;
@@ -28,6 +30,7 @@ type Props = {
   onBackgroundChange: (color: string) => void;
   onStart: () => void;
   onFinish: (cancel: boolean) => void;
+  onTogglePause: () => void;
   onDelete: () => void;
   onTogglePlay: () => void;
   onPublish: () => void;
@@ -46,6 +49,7 @@ export default function StatusVoiceEditor({
   avatarUrl,
   background,
   recording,
+  paused,
   seconds,
   waveform,
   audioUrl,
@@ -56,6 +60,7 @@ export default function StatusVoiceEditor({
   onBackgroundChange,
   onStart,
   onFinish,
+  onTogglePause,
   onDelete,
   onTogglePlay,
   onPublish,
@@ -64,10 +69,12 @@ export default function StatusVoiceEditor({
 }: Props) {
   const { height } = useWindowDimensions();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [cancelArmed, setCancelArmed] = useState(false);
-  const [elapsedTouchX, setElapsedTouchX] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const [buttonTranslateY, setButtonTranslateY] = useState(0);
   const touchActive = useRef(false);
-  const cancelRef = useRef(false);
+  const lockedRef = useRef(false);
+  const wasRecordingRef = useRef(false);
+  const startTouchY = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const togglePlayRef = useRef(onTogglePlay);
   togglePlayRef.current = onTogglePlay;
@@ -76,9 +83,39 @@ export default function StatusVoiceEditor({
   useEffect(() => {
     if (!visible) {
       setPaletteOpen(false);
-      setCancelArmed(false);
+      setLocked(false);
+      lockedRef.current = false;
+      touchActive.current = false;
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (error && !recording) {
+      setLocked(false);
+      lockedRef.current = false;
+      setButtonTranslateY(0);
+    }
+  }, [error, recording]);
+
+  useEffect(() => {
+    if (hasRecording) {
+      wasRecordingRef.current = false;
+      setLocked(false);
+      lockedRef.current = false;
+      setButtonTranslateY(0);
+      return;
+    }
+    if (recording) {
+      wasRecordingRef.current = true;
+      return;
+    }
+    if (wasRecordingRef.current) {
+      wasRecordingRef.current = false;
+      setLocked(false);
+      lockedRef.current = false;
+      setButtonTranslateY(0);
+    }
+  }, [recording, hasRecording]);
 
   useEffect(() => {
     if (!visible || !audioUrl || typeof document === "undefined") return;
@@ -104,30 +141,33 @@ export default function StatusVoiceEditor({
 
   const startTouch = (event: any) => {
     if (recording || hasRecording || publishing) return;
-    const x = Number(event?.nativeEvent?.pageX ?? event?.nativeEvent?.clientX ?? 0);
-    setElapsedTouchX(x);
+    const y = Number(event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
+    startTouchY.current = Number.isFinite(y) ? y : null;
     touchActive.current = true;
-    cancelRef.current = false;
-    setCancelArmed(false);
-    onStart();
+    lockedRef.current = false;
+    setLocked(false);
+    setButtonTranslateY(0);
   };
 
   const moveTouch = (event: any) => {
-    if (!touchActive.current) return;
+    if (!touchActive.current || lockedRef.current || startTouchY.current === null) return;
     const touch = event?.nativeEvent?.touches?.[0] || event?.nativeEvent?.changedTouches?.[0];
-    const x = Number(touch?.pageX ?? touch?.clientX ?? event?.nativeEvent?.pageX ?? event?.nativeEvent?.clientX);
-    if (!Number.isFinite(x)) return;
-    const shouldCancel = elapsedTouchX - x >= 84;
-    cancelRef.current = shouldCancel;
-    setCancelArmed(shouldCancel);
+    const y = Number(touch?.pageY ?? touch?.clientY ?? event?.nativeEvent?.pageY ?? event?.nativeEvent?.clientY);
+    if (!Number.isFinite(y)) return;
+    const movement = voiceHoldMovement(startTouchY.current, y);
+    setButtonTranslateY(movement.translateY);
+    if (!movement.reachedLock) return;
+    lockedRef.current = true;
+    setLocked(true);
+    onStart();
   };
 
-  const finishTouch = (forceCancel = false) => {
+  const finishTouch = () => {
     if (!touchActive.current) return;
     touchActive.current = false;
-    onFinish(forceCancel || cancelRef.current);
-    cancelRef.current = false;
-    setCancelArmed(false);
+    startTouchY.current = null;
+    setButtonTranslateY(0);
+    if (!lockedRef.current) setLocked(false);
   };
 
   const visibleWaveform = waveform.length ? waveform : EMPTY_WAVEFORM;
@@ -138,8 +178,8 @@ export default function StatusVoiceEditor({
         style={[styles.root, { backgroundColor: background, minHeight: height }]}
         testID="status-voice-editor"
         onTouchMove={moveTouch}
-        onTouchEnd={() => finishTouch()}
-        onTouchCancel={() => finishTouch(true)}
+        onTouchEnd={finishTouch}
+        onTouchCancel={finishTouch}
       >
         <View style={styles.topBar}>
           <TouchableOpacity
@@ -236,20 +276,42 @@ export default function StatusVoiceEditor({
 
         {recording ? (
           <View style={styles.recordingFooter} testID="status-voice-recording-footer">
-            <View style={styles.cancelHint}>
-              <Ionicons name="arrow-back" size={19} color={cancelArmed ? "#fff" : "rgba(255,255,255,.75)"} />
-              <Text style={[styles.cancelText, cancelArmed && styles.cancelTextActive]}>
-                {cancelArmed ? "Relâchez pour annuler" : "Faire glisser pour annuler"}
+            <View style={styles.lockedHint}>
+              <Ionicons name="lock-closed" size={15} color="#b9f1d0" />
+              <Text style={styles.lockedText}>
+                {paused ? "Enregistrement en pause" : "Enregistrement verrouillé"}
               </Text>
             </View>
-            <Pressable
-              style={[styles.recordButton, styles.recordButtonActive, cancelArmed && styles.recordButtonCancel]}
-              accessibilityRole="button"
-              accessibilityLabel="Enregistrement en cours, relâchez pour arrêter"
-              testID="status-voice-hold-button"
-            >
-              <Ionicons name="mic" size={31} color="#111820" />
-            </Pressable>
+            <View style={styles.recordingActions}>
+              <TouchableOpacity
+                onPress={() => onFinish(true)}
+                style={styles.cancelButton}
+                accessibilityRole="button"
+                accessibilityLabel="Supprimer le vocal en cours"
+                testID="status-voice-recording-delete"
+              >
+                <Ionicons name="trash-outline" size={20} color="#fff" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onTogglePause}
+                style={styles.pauseButton}
+                accessibilityRole="button"
+                accessibilityLabel={paused ? "Reprendre l’enregistrement vocal" : "Mettre l’enregistrement vocal en pause"}
+                testID="status-voice-recording-pause"
+              >
+                <Ionicons name={paused ? "play" : "pause"} size={20} color="#fff" />
+                <Text style={styles.pauseText}>{paused ? "Reprendre" : "Pause"}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => onFinish(false)}
+                style={styles.finishButton}
+                accessibilityRole="button"
+                accessibilityLabel="Terminer l’enregistrement et écouter le vocal"
+                testID="status-voice-recording-finish"
+              >
+                <Ionicons name="checkmark" size={24} color="#082c1d" />
+              </TouchableOpacity>
+            </View>
           </View>
         ) : hasRecording ? (
           <View style={styles.reviewFooter} testID="status-voice-review-footer">
@@ -284,14 +346,16 @@ export default function StatusVoiceEditor({
               </View>
               <Pressable
                 onTouchStart={startTouch}
-                style={styles.recordButton}
+                style={[styles.recordButton, locked && styles.recordButtonLocked, { transform: [{ translateY: buttonTranslateY }] }]}
                 accessibilityRole="button"
-                accessibilityLabel="Maintenir pour enregistrer un vocal"
+                accessibilityLabel="Maintenir le micro et glisser vers le haut pour enregistrer"
                 testID="status-voice-hold-button"
               >
-                <Ionicons name="mic" size={27} color="#111820" />
+                <Ionicons name={locked ? "lock-closed" : "mic"} size={27} color="#111820" />
               </Pressable>
             </View>
+            {locked && !recording && <Text style={styles.startingHint}>Ouverture du microphone…</Text>}
+            {!locked && <Text style={styles.gestureHint}>Maintenez le micro puis glissez vers le haut pour verrouiller</Text>}
           </View>
         )}
       </View>
@@ -333,12 +397,17 @@ const styles = StyleSheet.create({
   modeActive: { backgroundColor: "rgba(255,255,255,.16)" },
   modeText: { color: "#fff", fontSize: 14, fontWeight: "600" },
   recordButton: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#f9fbfc", alignItems: "center", justifyContent: "center", marginLeft: 7 },
-  recordButtonActive: { width: 68, height: 68, borderRadius: 34, elevation: 4 },
-  recordButtonCancel: { backgroundColor: "#f04c54" },
-  recordingFooter: { minHeight: 82, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "rgba(0,0,0,.48)", paddingHorizontal: 14, paddingBottom: 10 },
-  cancelHint: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
-  cancelText: { color: "rgba(255,255,255,.82)", fontSize: 14, fontWeight: "600" },
-  cancelTextActive: { color: "#fff", fontWeight: "800" },
+  recordButtonLocked: { backgroundColor: "#cfeedd" },
+  gestureHint: { color: "rgba(255,255,255,.82)", textAlign: "center", fontSize: 11, marginTop: -2, paddingBottom: 8 },
+  startingHint: { color: "#fff", textAlign: "center", fontSize: 11, marginTop: -2, paddingBottom: 8 },
+  recordingFooter: { minHeight: 102, justifyContent: "center", backgroundColor: "rgba(0,0,0,.48)", paddingHorizontal: 14, paddingBottom: 10, gap: 8 },
+  lockedHint: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingTop: 4 },
+  lockedText: { color: "#dff6e8", fontSize: 11, fontWeight: "700" },
+  recordingActions: { minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  cancelButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#b61c48", alignItems: "center", justifyContent: "center" },
+  pauseButton: { flex: 1, height: 48, borderRadius: 24, backgroundColor: "rgba(255,255,255,.17)", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 },
+  pauseText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+  finishButton: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#20c66a", alignItems: "center", justifyContent: "center" },
   reviewFooter: { minHeight: 82, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "rgba(0,0,0,.48)", paddingHorizontal: 12, paddingBottom: 10 },
   statusPrivacyPill: { minHeight: 38, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12, borderRadius: 22, backgroundColor: "rgba(0,0,0,.25)" },
   statusPrivacyText: { color: "#fff", fontSize: 14, fontWeight: "600" },

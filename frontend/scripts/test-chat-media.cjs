@@ -376,19 +376,26 @@ test("status creation includes styled text, clipped audio, and multi-photo layou
   assert.equal(JSON.stringify(statusMediaTools.layoutCell("grid", 3, 4)), JSON.stringify({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 }));
 });
 
-test("status voice uses hold, left-swipe cancellation, a waveform preview, delete, and explicit publish", () => {
+test("status voice starts only after an upward lock gesture and exposes recording controls", () => {
   const voiceEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusVoiceEditor.tsx"), "utf8");
   const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
   for (const id of [
     "status-voice-hold-button", "status-voice-wave-card", "status-voice-recording-footer",
+    "status-voice-recording-delete", "status-voice-recording-pause", "status-voice-recording-finish",
     "status-voice-review-footer", "status-voice-preview-play", "status-voice-delete",
     "status-voice-publish", "status-voice-mode-photo", "status-voice-mode-message",
   ]) assert.ok(voiceEditor.includes(id), `Expected status voice control ${id}`);
   assert.match(voiceEditor, /onTouchStart=\{startTouch\}/);
   assert.match(voiceEditor, /onTouchMove=\{moveTouch\}/);
-  assert.match(voiceEditor, /elapsedTouchX - x >= 84/);
-  assert.match(voiceEditor, /Faire glisser pour annuler/);
-  assert.match(voiceEditor, /Relâchez pour annuler/);
+  assert.match(voiceEditor, /voiceHoldMovement\(startTouchY\.current, y\)/);
+  assert.match(voiceEditor, /if \(!movement\.reachedLock\) return/);
+  assert.match(voiceEditor, /lockedRef\.current = true/);
+  const finishTouch = voiceEditor.slice(
+    voiceEditor.indexOf("const finishTouch = () => {"),
+    voiceEditor.indexOf("const visibleWaveform", voiceEditor.indexOf("const finishTouch = () => {")),
+  );
+  assert.doesNotMatch(finishTouch, /onFinish\(/);
+  assert.match(voiceEditor, /Maintenez le micro puis glissez vers le haut/);
   assert.match(statusStories, /statusVoiceDiscard\.current = cancel/);
   assert.match(statusStories, /statusVoiceUrl/);
   assert.match(statusStories, /onPublish=\{\(\) => void publishStatusVoice\(\)\}/);
