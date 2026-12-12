@@ -406,16 +406,22 @@ export function paintEditedCanvas(
   });
 }
 
-export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): Promise<File> {
+export async function makeEditedImage(
+  file: File,
+  edit: MediaEdit,
+  hd = false,
+  preloaded?: { image?: HTMLImageElement | null; stickerImages?: Record<string, HTMLImageElement> },
+): Promise<File> {
   if (typeof document === "undefined") return file;
-  const needsEdit = edit.rotation !== 0 || edit.mirrored || edit.crop.x !== 0 || edit.crop.y !== 0
+  const hasVisualEdits = edit.rotation !== 0 || edit.mirrored || edit.crop.x !== 0 || edit.crop.y !== 0
     || edit.crop.width !== 1 || edit.crop.height !== 1 || edit.filter !== "none"
-    || !!edit.overlayText.trim() || edit.strokes.length > 0 || (edit.stickers || []).length > 0 || !hd;
-  if (!needsEdit) return file;
+    || !!edit.overlayText.trim() || edit.strokes.length > 0 || (edit.stickers || []).length > 0;
+  if (!hasVisualEdits && hd) return file;
 
-  const sourceUrl = URL.createObjectURL(file);
+  const shouldRevoke = !preloaded?.image;
+  const sourceUrl = shouldRevoke ? URL.createObjectURL(file) : "";
   try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = preloaded?.image || await new Promise<HTMLImageElement>((resolve, reject) => {
       const element = new window.Image();
       element.onload = () => resolve(element);
       element.onerror = () => reject(new Error(`Impossible de lire ${file.name}.`));
@@ -424,7 +430,9 @@ export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): P
     const oriented = rotatedDimensions(image.naturalWidth, image.naturalHeight, edit.rotation);
     const outputWidth = edit.crop.width * oriented.width;
     const outputHeight = edit.crop.height * oriented.height;
-    const outputScale = Math.min(1, (hd ? 4096 : 1600) / Math.max(outputWidth, outputHeight));
+    const maxDimension = hd ? 4096 : 1600;
+    if (!hasVisualEdits && Math.max(outputWidth, outputHeight) <= maxDimension) return file;
+    const outputScale = Math.min(1, maxDimension / Math.max(outputWidth, outputHeight));
     const width = Math.max(1, Math.round(outputWidth * outputScale));
     const height = Math.max(1, Math.round(outputHeight * outputScale));
     const canvas = document.createElement("canvas");
@@ -435,6 +443,8 @@ export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): P
     const stickerImages = await Promise.all((edit.stickers || [])
       .filter((sticker): sticker is MediaSticker & { url: string } => Boolean(sticker.url))
       .map(async sticker => {
+        const cached = preloaded?.stickerImages?.[sticker.key];
+        if (cached?.naturalWidth) return [sticker.key, cached] as const;
         const element = await new Promise<HTMLImageElement>((resolve, reject) => {
           const stickerImage = new window.Image();
           stickerImage.crossOrigin = "anonymous";
@@ -447,12 +457,12 @@ export async function makeEditedImage(file: File, edit: MediaEdit, hd = true): P
     paintEditedCanvas(context, image, edit, edit.crop, width, height, true, Object.fromEntries(stickerImages));
     const mime = file.type === "image/png" ? "image/png" : "image/jpeg";
     const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(value => value ? resolve(value) : reject(new Error("Impossible d’exporter l’image.")), mime, .92);
+      canvas.toBlob(value => value ? resolve(value) : reject(new Error("Impossible d’exporter l’image.")), mime, hd ? .95 : .9);
     });
     const base = file.name.replace(/\.[^.]+$/, "");
     const extension = mime === "image/png" ? ".png" : ".jpg";
     return new File([blob], `${base}-modifiee${extension}`, { type: mime, lastModified: Date.now() });
   } finally {
-    URL.revokeObjectURL(sourceUrl);
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
   }
 }

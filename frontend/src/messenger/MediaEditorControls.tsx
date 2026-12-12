@@ -83,17 +83,5 @@ export default function MediaEditorControls({
         </TouchableOpacity>
       </View>
     </>}
-
-    {tool === "view" && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
-      {filters.map(item => <TouchableOpacity
-        key={item.value}
-        onPress={() => onUpdate({ filter: item.css })}
-        style={[styles.filterChip, currentEdit.filter === item.css && styles.filterSelected]}
-        testID={`media-filter-${item.value}`}
-      >
-        <View style={[styles.filterSwatch, { backgroundColor: item.value === "mono" ? "#727985" : item.value === "warm" ? "#c99b6e" : item.value === "vivid" ? "#ec737f" : "#aac5e8" }]} />
-        <Text style={[styles.toolText, currentEdit.filter === item.css && styles.toolTextSelected]}>{item.label}</Text>
-      </TouchableOpacity>)}
-    </ScrollView>}
   </React.Fragment>;
 }

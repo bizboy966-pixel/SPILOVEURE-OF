@@ -293,7 +293,10 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
     "messenger-media-add-footer", "messenger-media-confirm",
   ]) assert.ok(composer.includes(id), `Expected editor control ${id}`);
   assert.match(composer, /validateChatFiles\(nextFiles\)/);
-  assert.match(composer, /makeEditedImage\(file, edit, hdQuality\)/);
+  assert.match(composer, /makeEditedImage\(/);
+  assert.match(composer, /useState\(false\);\s*\n\s*const \[editHistory/);
+  assert.match(composer, /testID="messenger-media-undo"/);
+  assert.match(composerStyles, /footerInputBar:\s*\{/);
   assert.match(composerStyles, /cropHandle:\s*\{[^}]*backgroundColor:\s*"transparent"/);
   assert.match(composerStyles, /cropCornerNW:\s*\{[^}]*borderTopWidth:\s*3,\s*borderLeftWidth:\s*3/);
   assert.match(composerStyles, /cropBottomBar:\s*\{/);
@@ -356,15 +359,18 @@ test("camera zoom range parses W3C MediaSettingsRange objects and resets to 1x",
   assert.equal(applied.advanced[0].zoom, 2.5);
 });
 
-test("video export keeps untouched HD clips and re-encodes cropped or standard-quality clips", () => {
+test("video export keeps untouched clips instant and re-encodes cropped clips", () => {
   const edit = {
     rotation: 0, mirrored: false, crop: { x: 0, y: 0, width: 1, height: 1 },
   };
   assert.equal(videoEditingExports.videoNeedsProcessing(edit, true), false);
-  assert.equal(videoEditingExports.videoNeedsProcessing(edit, false), true);
+  assert.equal(videoEditingExports.videoNeedsProcessing(edit, false), false);
   assert.equal(videoEditingExports.videoNeedsProcessing({
     ...edit, crop: { x: .1, y: 0, width: .8, height: 1 },
   }, true), true);
+  assert.equal(videoEditingExports.videoNeedsProcessing({
+    ...edit, crop: { x: .1, y: 0, width: .8, height: 1 },
+  }, false), true);
 
   const composer = fs.readFileSync(path.join(__dirname, "../src/messenger/MediaComposer.tsx"), "utf8");
   assert.match(composer, /accessibilityLabel=\{isVideo \? "Recadrer la vidéo"/);

@@ -9,8 +9,8 @@ const cropChanged = (edit: MediaEdit) =>
   || edit.crop.width !== 1
   || edit.crop.height !== 1;
 
-export function videoNeedsProcessing(edit: MediaEdit, hd: boolean): boolean {
-  return cropChanged(edit) || !hd;
+export function videoNeedsProcessing(edit: MediaEdit, _hd?: boolean): boolean {
+  return cropChanged(edit);
 }
 
 function drawCroppedFrame(
