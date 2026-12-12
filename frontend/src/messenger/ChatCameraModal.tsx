@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useBackLayer } from "./useBackNavigation";
-import { openCameraForFacing } from "./cameraDevices";
+import { openCameraForFacing, resetCameraZoom } from "./cameraDevices";
 
 type Props = {
   visible: boolean;
@@ -223,7 +223,8 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
             facingMode: { ideal: facing },
             width: { ideal: 720 },
             height: { ideal: 1280 },
-          },
+            zoom: { ideal: 1 },
+          } as MediaTrackConstraints,
           audio: false,
         };
         let stream: MediaStream;
@@ -233,6 +234,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           // Retry with minimal constraints if ideal facingMode/audio fails.
           stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
+        await resetCameraZoom(stream);
         if (!active || gen !== openGeneration.current) {
           stream.getTracks().forEach(track => track.stop());
           return;
@@ -248,7 +250,7 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           video.srcObject = stream;
           video.style.width = "100%";
           video.style.height = "100%";
-          video.style.objectFit = "cover";
+          video.style.objectFit = "contain";
           video.style.transform = facing === "user" ? "scaleX(-1)" : "none";
           host.innerHTML = "";
           host.appendChild(video);

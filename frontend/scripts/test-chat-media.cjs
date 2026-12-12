@@ -259,7 +259,7 @@ test("Chat composer integrates direct camera capture for photos and videos with 
 });
 
 test("camera facing selection requests the exact front or rear device", async () => {
-  const stream = { getTracks: () => [] };
+  const stream = { getTracks: () => [], getVideoTracks: () => [] };
   const calls = [];
   const mediaDevices = {
     getUserMedia: async constraints => {
@@ -277,7 +277,7 @@ test("camera facing selection requests the exact front or rear device", async ()
 });
 
 test("camera facing selection falls back to the matching labeled camera device", async () => {
-  const stream = { getTracks: () => [] };
+  const stream = { getTracks: () => [], getVideoTracks: () => [] };
   const calls = [];
   const unsupportedFacing = new Error("facingMode constraints are unsupported");
   const mediaDevices = {
@@ -296,6 +296,28 @@ test("camera facing selection falls back to the matching labeled camera device",
   assert.equal(calls[1].video.deviceId.exact, "front-1");
 });
 
+test("camera preview resets supported hardware zoom to normal 1x", async () => {
+  const constraints = [];
+  const stream = {
+    getVideoTracks: () => [{
+      getCapabilities: () => ({ zoom: [1, 5] }),
+      applyConstraints: async value => constraints.push(value),
+    }],
+  };
+  await cameraDevices.resetCameraZoom(stream);
+  assert.equal(constraints.length, 1);
+  assert.equal(constraints[0].advanced[0].zoom, 1);
+
+  const minimumZoomConstraints = [];
+  await cameraDevices.resetCameraZoom({
+    getVideoTracks: () => [{
+      getCapabilities: () => ({ zoom: [1.5, 5] }),
+      applyConstraints: async value => minimumZoomConstraints.push(value),
+    }],
+  });
+  assert.equal(minimumZoomConstraints[0].advanced[0].zoom, 1.5);
+});
+
 test("camera can switch during video recording without changing recorder tracks", () => {
   const camera = fs.readFileSync(path.join(__dirname, "../src/messenger/ChatCameraModal.tsx"), "utf8");
   const switchStart = camera.indexOf("const switchCamera = async () => {");
@@ -309,6 +331,8 @@ test("camera can switch during video recording without changing recorder tracks"
   assert.ok(switchStart >= 0 && switchEnd > switchStart);
   assert.doesNotMatch(switchCamera, /if\s*\(recording\)\s*return/);
   assert.match(camera, /canvas\.captureStream\(30\)/);
+  assert.match(camera, /video\.style\.objectFit = "contain"/);
+  assert.match(camera, /await resetCameraZoom\(stream\)/);
   assert.match(camera, /const recordingStream = new MediaStream\(\[[\s\S]*?videoStream\.getVideoTracks\(\)/);
   assert.match(flipButton, /onPress=\{\(\) => \{ void switchCamera\(\); \}\}/);
   assert.match(flipButton, /disabled=\{switchingCamera \|\| starting \|\| !!error\}/);
