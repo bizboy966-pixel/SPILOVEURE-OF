@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
+from identity_core import rate_limit as identity_rate_limit
 from messenger_core import (
     BroadcastIn, ChatListIn, ConversationIn, ConversationPatch, MemberIn, MessageIn, ReactionIn, TextIn,
     administrator, allowed_pair, attachments_checked, chat_user, clean, display_name, message_views,
@@ -84,7 +85,7 @@ async def people(
 
 
 class PhoneBatchIn(BaseModel):
-    phones: list[str] = Field(default_factory=list, max_length=500)
+    phones: list[str] = Field(default_factory=list, max_length=1000)
 
 
 async def _blocked_user_ids(db, uid: str) -> set[str]:
@@ -104,7 +105,7 @@ async def lookup_phone(
     phone: str = Query(..., min_length=5, max_length=40),
     user=Depends(chat_user),
 ):
-    await rate_limit(f"phone_lookup:{user['id']}", 60, 60)
+    await identity_rate_limit(request.app.state.db, f"phone_lookup:{user['id']}", 60, 60)
     digits = phone_digits(phone)
     if not digits:
         raise HTTPException(400, "Numéro de téléphone invalide.")
@@ -151,7 +152,7 @@ async def match_phones(
     body: PhoneBatchIn,
     user=Depends(chat_user),
 ):
-    await rate_limit(f"phone_match:{user['id']}", 20, 60)
+    await identity_rate_limit(request.app.state.db, f"phone_match:{user['id']}", 5, 60)
     db = request.app.state.db
     blocked_ids = await _blocked_user_ids(db, user["id"])
     default_dial = dial_code_for_user(user)
@@ -161,7 +162,7 @@ async def match_phones(
     matched_pairs: list[tuple[str, str, dict]] = []
     matched_users_by_id: dict[str, dict] = {}
     seen_inputs: set[str] = set()
-    for raw in body.phones[:500]:
+    for raw in body.phones[:1000]:
         cleaned = (raw or "").strip()
         digits = phone_digits(cleaned)
         if not digits or digits in seen_inputs:

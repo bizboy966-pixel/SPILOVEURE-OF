@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">SPILOVEURE</string>
+    <string name="contacts_account_name">SPILOVEURE Chat</string>
     <string name="title_activity_main">SPILOVEURE</string>
     <string name="package_name">com.spilivere.app</string>
     <string name="custom_url_scheme">spilivere</string>

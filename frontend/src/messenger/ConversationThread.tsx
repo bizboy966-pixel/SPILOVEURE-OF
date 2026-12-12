@@ -43,6 +43,7 @@ type Props = {
   conversation: Conversation; userId: string; onBack: () => void; onChanged: () => void;
   onMessageSent?: (message: Message) => void;
   onDetails: () => void; onViewPhoto: (uri: string, label: string) => void; onOpenUsername?: (username: string) => void;
+  onLookupPhone?: (phone: string) => void;
   hasActiveStatus?: boolean; onOpenStatus?: (authorId?: string, statusId?: string) => void;
   version: number; typing?: { username?: string }; scheduledEnabled?: boolean;
   readReceipts?: ReadReceipts;
@@ -276,7 +277,7 @@ function PendingClockIcon({ color = "#707a85", testID }: { color?: string; testI
   );
 }
 
-export default function ConversationThread({ conversation, userId, onBack, onChanged, onMessageSent, onDetails, onViewPhoto, onOpenUsername, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
+export default function ConversationThread({ conversation, userId, onBack, onChanged, onMessageSent, onDetails, onViewPhoto, onOpenUsername, onLookupPhone, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const emojiPickerHeight = Math.min(420, Math.max(180, windowHeight - 300));
   const initialCachedMessages = useMemo(() => {
@@ -1811,7 +1812,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             entityLongPressHandled.current = false;
             return;
           }
-          openUrl(entity.href);
+          if (entity.kind === "phone") {
+            onLookupPhone?.(entity.copyValue);
+          } else {
+            openUrl(entity.href);
+          }
         }}
         onLongPress={event => {
           event.stopPropagation?.();

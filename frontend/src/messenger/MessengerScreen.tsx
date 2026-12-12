@@ -85,15 +85,17 @@ export default function MessengerScreen() {
       window.scrollTo(0, originalScrollY);
     };
   }, []);
-  const params = useLocalSearchParams<{ invite?: string | string[]; username?: string | string[]; conversation?: string | string[]; message?: string | string[]; notificationAction?: string | string[] }>();
+  const params = useLocalSearchParams<{ invite?: string | string[]; username?: string | string[]; phone?: string | string[]; conversation?: string | string[]; message?: string | string[]; notificationAction?: string | string[] }>();
   const conversationParam = Array.isArray(params.conversation) ? params.conversation[0] : params.conversation;
   const messageParam = Array.isArray(params.message) ? params.message[0] : params.message;
   const notificationAction = Array.isArray(params.notificationAction) ? params.notificationAction[0] : params.notificationAction;
   const handledNotification = useRef<string | null>(null);
   const inviteParam = Array.isArray(params.invite) ? params.invite[0] : params.invite;
   const directUsernameParam = Array.isArray(params.username) ? params.username[0] : params.username;
+  const directPhoneParam = Array.isArray(params.phone) ? params.phone[0] : params.phone;
   const handledInvite = useRef<string | null>(null);
   const handledUserLink = useRef<string | null>(null);
+  const handledPhoneLink = useRef<string | null>(null);
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat } = useChat();
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
@@ -584,6 +586,39 @@ export default function MessengerScreen() {
       setBusy(false);
     }
   }, [refresh, user?.id]);
+  const openPhoneNumber = useCallback(async (phone: string) => {
+    const cleaned = phone.trim();
+    if (cleaned.length < 7) {
+      setActionError("Ce numéro de téléphone est invalide.");
+      return;
+    }
+    setBusy(true);
+    setActionError("");
+    try {
+      const match = await messengerApi.lookupPhone(cleaned);
+      if (match.is_self) {
+        setActionError("Ce numéro correspond à votre propre compte SPILOVEURE.");
+        return;
+      }
+      if (!match.on_chat || !match.person) {
+        setActionError("Ce numéro n’est pas sur SPILOVEURE Chat.");
+        return;
+      }
+      const conversation = await messengerApi.createConversation({
+        kind: "private",
+        member_ids: [match.person.id],
+      });
+      setSelected(conversation);
+      setTab("Échanges");
+      setSearchOpen(false);
+      setQuery("");
+      await refresh();
+    } catch (e: any) {
+      setActionError(e?.detail || e?.message || "Impossible de vérifier ce numéro.");
+    } finally {
+      setBusy(false);
+    }
+  }, [refresh]);
   useEffect(() => {
     if (!directUsernameParam) {
       handledUserLink.current = null;
@@ -599,6 +634,28 @@ export default function MessengerScreen() {
     });
     return () => { active = false; };
   }, [directUsernameParam, inviteParam, openSpvUser, router, user?.id]);
+  useEffect(() => {
+    if (!directPhoneParam) {
+      handledPhoneLink.current = null;
+      return;
+    }
+    if (!user?.id || inviteParam || handledPhoneLink.current === directPhoneParam) return;
+    handledPhoneLink.current = directPhoneParam;
+    let active = true;
+    void openPhoneNumber(directPhoneParam).finally(() => {
+      if (active) router.setParams({ phone: "" } as any);
+    });
+    return () => { active = false; };
+  }, [directPhoneParam, inviteParam, openPhoneNumber, router, user?.id]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onPhoneOpen = (event: Event) => {
+      const phone = (event as CustomEvent<{ phone?: string }>).detail?.phone;
+      if (phone) void openPhoneNumber(phone);
+    };
+    window.addEventListener("spv-phone-open-chat", onPhoneOpen);
+    return () => window.removeEventListener("spv-phone-open-chat", onPhoneOpen);
+  }, [openPhoneNumber]);
   const saveContactAndConversation = async (person: Person) => {
     setBusy(true); setActionError("");
     try {
@@ -927,7 +984,7 @@ export default function MessengerScreen() {
     <View style={[styles.workspace, selected && styles.workspaceThread, wide && styles.workspaceWide]}>
       {tab === "Échanges" ? <>
         {(!selected || wide) && chatList}
-          {selected ? <ConversationThread key={selected.id} conversation={selected} userId={user?.id || ""} focusMessageId={selectedMessageConversationId === selected.id ? selectedMessageId || undefined : undefined} focusComposer={notificationReplyTarget === selected.id} onBack={() => { setSelected(null); setSelectedMessageId(null); setSelectedMessageConversationId(null); }} onChanged={refresh} onMessageSent={handleMessageSent} onDetails={() => setDetailsOpen(true)} onViewPhoto={(uri, label) => setPhotoPreview({ uri, label })} onOpenUsername={openSpvUser} hasActiveStatus={selected.kind === "private" && !selected.is_saved && selected.members.some(id => id !== user?.id && statusAuthorIds.has(id))} onOpenStatus={(statusAuthorId, statusId) => { const authorId = statusAuthorId || selected.members.find(id => id !== user?.id && statusAuthorIds.has(id)); if (authorId) openStatusFor(authorId, statusId); }} version={version} typing={typingByConversation[selected.id]} scheduledEnabled={capabilities?.scheduled_messages !== false} readReceipts={readReceipts[selected.id]} /> : null}
+          {selected ? <ConversationThread key={selected.id} conversation={selected} userId={user?.id || ""} focusMessageId={selectedMessageConversationId === selected.id ? selectedMessageId || undefined : undefined} focusComposer={notificationReplyTarget === selected.id} onBack={() => { setSelected(null); setSelectedMessageId(null); setSelectedMessageConversationId(null); }} onChanged={refresh} onMessageSent={handleMessageSent} onDetails={() => setDetailsOpen(true)} onViewPhoto={(uri, label) => setPhotoPreview({ uri, label })} onOpenUsername={openSpvUser} onLookupPhone={openPhoneNumber} hasActiveStatus={selected.kind === "private" && !selected.is_saved && selected.members.some(id => id !== user?.id && statusAuthorIds.has(id))} onOpenStatus={(statusAuthorId, statusId) => { const authorId = statusAuthorId || selected.members.find(id => id !== user?.id && statusAuthorIds.has(id)); if (authorId) openStatusFor(authorId, statusId); }} version={version} typing={typingByConversation[selected.id]} scheduledEnabled={capabilities?.scheduled_messages !== false} readReceipts={readReceipts[selected.id]} /> : null}
         {!selected && wide ? <View style={styles.welcome}><Image source={logo} style={styles.welcomeLogo} resizeMode="contain" /><Text style={styles.welcomeTitle}>SPILOVEURE Chat</Text><Text style={styles.welcomeText}>Vos échanges de communauté, au même endroit.</Text></View> : null}
           </> : tab === "Contacts" ? <ContactsPanel onStart={createPrivate} onSave={saveContactAndConversation} /> : tab === "Actus" ? <FeedPanel userId={user?.id || ""} userPhoto={user?.profile_photo} version={feedVersion} requestedStatusAuthor={requestedStatusAuthor} requestedStatusId={requestedStatusId} onStatusRequestConsumed={() => { setRequestedStatusAuthor(null); setRequestedStatusId(null); }} onStatusViewerClose={closeRequestedStatus} onUnreadCount={setUnreadNewsCount} onStatusReply={replyToStatus} /> : <ProfilePanel user={user} onOpenContacts={() => setTab("Contacts")} onOpenChats={() => setTab("Échanges")} onAppearanceChange={setAppearance} onReduceMotionChange={setReduceMotion} />}
     </View>

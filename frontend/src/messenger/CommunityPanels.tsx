@@ -8,8 +8,10 @@ import StatusStories from "./StatusStories";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import ProfileSettingsPanel from "./ProfileSettingsPanel";
 import { chatVisual } from "./chatVisualTokens";
+import { isNativePhoneContactsAvailable, readDevicePhoneContacts, requestPhoneContactsPermission, syncNativeChatActions } from "./phoneContacts";
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
+const isPhoneQuery = (value: string) => /^[+\d\s().-]+$/.test(value) && value.replace(/\D/g, "").length >= 7;
 type ContactProps = { onStart: (person: Person) => void; onSave?: (person: Person) => Promise<void> };
 export function ContactsPanel({ onStart, onSave }: ContactProps) {
   const [state, setState] = useState<ContactState>({ contacts: [], blocked: [], requests: [], sent: [] });
@@ -22,6 +24,8 @@ export function ContactsPanel({ onStart, onSave }: ContactProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [menu, setMenu] = useState<string | null>(null);
+  const [phoneSyncing, setPhoneSyncing] = useState(false);
+  const [phoneSyncMessage, setPhoneSyncMessage] = useState("");
   const refresh = async () => {
     try {
       const contacts = await api.get<ContactState>("/messenger/contacts");
@@ -49,12 +53,61 @@ export function ContactsPanel({ onStart, onSave }: ContactProps) {
     } catch (e: any) { setError(e?.detail || "Impossible de charger les autres membres."); }
     finally { setLoadingMore(false); }
   };
+  const syncPhoneContacts = async () => {
+    if (phoneSyncing) return;
+    setPhoneSyncing(true);
+    setPhoneSyncMessage("");
+    try {
+      const permissions = await requestPhoneContactsPermission();
+      if (permissions.read !== "granted") {
+        throw new Error("Autorisez l’accès aux contacts pour lancer la vérification.");
+      }
+      const deviceContacts = await readDevicePhoneContacts();
+      const limitedContacts = deviceContacts.slice(0, 1000);
+      const response = limitedContacts.length
+        ? await messengerApi.matchPhones(limitedContacts.map(contact => contact.phone))
+        : { matches: [] };
+      const matchedByDigits = new Map(response.matches.map(match => [match.phone_digits, match]));
+      const seenNativeMatches = new Set<string>();
+      const nativeMatches = limitedContacts.flatMap(contact => {
+        const digits = contact.phone.replace(/\D/g, "");
+        const match = matchedByDigits.get(digits);
+        const matchKey = match ? `${contact.contactId}:${match.person.id}` : "";
+        if (!match || seenNativeMatches.has(matchKey)) return [];
+        seenNativeMatches.add(matchKey);
+        return [{
+          contactId: contact.contactId,
+          name: contact.name,
+          phone: contact.phone,
+          username: match.person.username,
+        }];
+      });
+      const result = await syncNativeChatActions(nativeMatches);
+      const matchedContacts = new Set(nativeMatches.map(match => match.contactId)).size;
+      const remainder = deviceContacts.length > limitedContacts.length
+        ? ` Les ${deviceContacts.length - limitedContacts.length} autres contacts n’ont pas été vérifiés.`
+        : "";
+      setPhoneSyncMessage(
+        `${matchedContacts} contact${matchedContacts > 1 ? "s" : ""} reconnu${matchedContacts > 1 ? "s" : ""}. Les actions seront disponibles après la synchronisation Android.${remainder}`,
+      );
+      if (!result.syncScheduled) setPhoneSyncMessage("Android n’a pas planifié la synchronisation. Réessayez.");
+    } catch (e: any) {
+      setPhoneSyncMessage(e?.detail || e?.message || "La synchronisation des contacts a échoué.");
+    } finally {
+      setPhoneSyncing(false);
+    }
+  };
   useEffect(() => { refresh(); }, []);
   useEffect(() => {
     const q = query.trim();
     if (q.length < 2) { setResults([]); return; }
     let active = true;
-    const timer = setTimeout(() => messengerApi.people(q).then(rows => active && setResults(rows)).catch(e => active && setError(e?.detail || "Recherche impossible.")), 250);
+    const timer = setTimeout(() => {
+      const search = isPhoneQuery(q)
+        ? messengerApi.lookupPhone(q).then(result => result.on_chat && !result.is_self && result.person ? [result.person] : [])
+        : messengerApi.people(q);
+      search.then(rows => active && setResults(rows)).catch(e => active && setError(e?.detail || "Recherche impossible."));
+    }, 250);
     return () => { active = false; clearTimeout(timer); };
   }, [query]);
   const run = async (fn: () => Promise<any>) => { try { await fn(); await refresh(); } catch (e: any) { setError(e?.detail || "Action impossible."); } finally { setMenu(null); } };
@@ -85,11 +138,19 @@ export function ContactsPanel({ onStart, onSave }: ContactProps) {
   </View>;
   return <View style={styles.panel}>
     <Text style={styles.panelTitle}>Contacts</Text>
-    <View style={styles.search}><Ionicons name="search" size={18} color={muted} /><TextInput value={query} onChangeText={setQuery} placeholder="Rechercher un membre" style={styles.searchInput} /></View>
+    <View style={styles.search}><Ionicons name="search" size={18} color={muted} /><TextInput value={query} onChangeText={setQuery} placeholder="Nom, pseudo ou numéro" style={styles.searchInput} /></View>
+    {isNativePhoneContactsAvailable() && <View style={styles.phoneSyncCard}>
+      <TouchableOpacity onPress={syncPhoneContacts} disabled={phoneSyncing} style={[styles.phoneSyncButton, phoneSyncing && styles.disabled]} accessibilityRole="button" accessibilityLabel="Rechercher les membres SPILOVEURE dans mes contacts">
+        {phoneSyncing ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="people-outline" size={17} color="#fff" />}
+        <Text style={styles.phoneSyncButtonText}>{phoneSyncing ? "Vérification…" : "Vérifier mes contacts du téléphone"}</Text>
+      </TouchableOpacity>
+      <Text style={styles.phoneSyncHint}>SPILOVEURE ajoutera une action de discussion à ses propres fiches Contacts. Les numéros sont comparés au serveur pour trouver les membres et ne sont pas conservés par le serveur.</Text>
+      {!!phoneSyncMessage && <Text style={styles.phoneSyncResult}>{phoneSyncMessage}</Text>}
+    </View>}
     {error ? <TouchableOpacity onPress={refresh} style={styles.error}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity> : null}
     <ScrollView contentContainerStyle={{ paddingBottom: 28 }}>
       {loading ? <ActivityIndicator color={blue} style={{ marginTop: 28 }} /> : null}
-      {query.trim().length >= 2 && <><Text style={styles.sectionTitle}>Résultats</Text>{results.length ? results.map(p => personRow(p, state.contacts.some(saved => saved.id === p.id) ? "Contact enregistré" : state.sent.includes(p.id) ? "Demande envoyée" : "Non enregistré")) : !loading ? <Text style={styles.empty}>Aucun membre trouvé.</Text> : null}</>}
+      {query.trim().length >= 2 && <><Text style={styles.sectionTitle}>Résultats</Text>{results.length ? results.map(p => personRow(p, state.contacts.some(saved => saved.id === p.id) ? "Contact enregistré" : state.sent.includes(p.id) ? "Demande envoyée" : "Non enregistré")) : !loading ? <Text style={styles.empty}>{isPhoneQuery(query) ? "Ce numéro n’est pas sur SPILOVEURE Chat." : "Aucun membre trouvé."}</Text> : null}</>}
       {!query && <><Text style={styles.sectionTitle}>Utilisateurs de la plateforme · {directory.length}</Text>
         {directory.map(person => personRow(person, state.contacts.some(saved => saved.id === person.id) ? "Contact enregistré" : state.sent.includes(person.id) ? "Demande envoyée" : person.online ? "En ligne · Non enregistré" : "Non enregistré"))}
         {directoryHasMore && <TouchableOpacity onPress={loadMoreMembers} disabled={loadingMore} style={styles.loadMore}>{loadingMore ? <ActivityIndicator color={blue} /> : <Text style={styles.saveActionText}>Afficher plus de membres</Text>}</TouchableOpacity>}
@@ -200,6 +261,11 @@ const styles = StyleSheet.create({
   panelTitle: { fontSize: 22, fontWeight: "800", color: ink, marginBottom: 17, letterSpacing: -0.45 },
   officialHint: { color: muted, fontSize: 12, lineHeight: 18, marginBottom: 12 },
   search: { height: 45, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 14, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 13, marginBottom: 13 },
+  phoneSyncCard: { backgroundColor: "#f5f8ff", borderColor: "#e1eaff", borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 13 },
+  phoneSyncButton: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: blue, borderRadius: 12, paddingHorizontal: 12 },
+  phoneSyncButtonText: { color: "#fff", fontSize: 12, fontWeight: "800" },
+  phoneSyncHint: { color: muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
+  phoneSyncResult: { color: ink, fontSize: 12, lineHeight: 17, fontWeight: "700", marginTop: 8 },
   searchInput: { flex: 1, fontSize: 14, outlineStyle: "none" as any, color: ink },
   sectionTitle: { color: "#64738b", fontSize: 10, fontWeight: "800", marginTop: 19, marginBottom: 9, textTransform: "uppercase", letterSpacing: 1 },
   personRow: { minHeight: 70, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderColor: "#e4eaf1", position: "relative" },

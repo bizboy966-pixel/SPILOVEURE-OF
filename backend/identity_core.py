@@ -247,11 +247,19 @@ async def state(request, user, claims=None):
     }
 
 
+async def _mark_chat_opened(db, user_id, timestamp):
+    await db.users.update_one(
+        {"id": user_id, "chat_opened_at": {"$in": [None, ""]}},
+        {"$set": {"chat_opened_at": timestamp.isoformat()}},
+    )
+
+
 async def establish_chat(request, response: Response, user):
     check_origin(request)
     db = request.app.state.db
     current = await cookie_identity(request)
     if current and current[1]["id"] == user["id"]:
+        await _mark_chat_opened(db, user["id"], now())
         return
     if current:
         await db.identity_chat_sessions.update_one({"id": current[0]["id"]}, {"$set": {"revoked": True}})
@@ -273,11 +281,7 @@ async def establish_chat(request, response: Response, user):
     if app_platform in ("android", "ios"):
         session["app_platform"] = app_platform
     await db.identity_chat_sessions.insert_one(session)
-    if not user.get("chat_opened_at"):
-        await db.users.update_one(
-            {"id": user["id"], "chat_opened_at": {"$exists": False}},
-            {"$set": {"chat_opened_at": timestamp.isoformat()}},
-        )
+    await _mark_chat_opened(db, user["id"], timestamp)
     response.set_cookie(COOKIE, secret, max_age=30 * 86400, httponly=True,
                         secure=cookie_secure(request), samesite="lax", path="/api/")
 

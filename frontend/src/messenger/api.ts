@@ -74,6 +74,10 @@ export const messengerApi = {
     }),
   people: (q = "", limit = 50, offset = 0) =>
     api.get<Person[]>(`/messenger/people?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`),
+  lookupPhone: (phone: string) =>
+    api.get<PhoneLookupResult>(`/messenger/phones/lookup?phone=${encodeURIComponent(phone)}`),
+  matchPhones: (phones: string[]) =>
+    api.post<{ matches: PhoneMatch[] }>("/messenger/phones/match", { phones }),
   publicChannels: (q = "") => api.get<PublicChannel[]>(`/messenger/channels?q=${encodeURIComponent(q)}`),
   joinChannel: (id: string) => api.post<Conversation>(`/messenger/channels/${encodeURIComponent(id)}/join`),
   scheduledMessages: (id: string) => api.get<ScheduledMessage[]>(`/messenger/conversations/${encodeURIComponent(id)}/scheduled`),
@@ -82,6 +86,20 @@ export const messengerApi = {
   cancelScheduledMessage: (id: string, scheduledId: string) =>
     api.delete(`/messenger/conversations/${encodeURIComponent(id)}/scheduled/${encodeURIComponent(scheduledId)}`),
   capabilities: () => api.get<MessengerCapabilities>("/messenger/capabilities"),
+};
+
+export type PhoneLookupResult = {
+  on_chat: boolean;
+  is_self: boolean;
+  phone: string;
+  phone_digits: string;
+  person: Person | null;
+};
+
+export type PhoneMatch = {
+  input_phone: string;
+  phone_digits: string;
+  person: Person;
 };
 
 type UploadTicket = { id: string; upload_url: string; headers: Record<string, string> };

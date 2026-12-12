@@ -36,7 +36,7 @@ def phone_app():
             },
             {
                 # Registered on SPILOVEURE, email verified, but NEVER opened SPILOVEURE Chat.
-                "id": "charlie", "username": "Charlie", "email": "charlie@example.com",
+                "id": "charlie", "username": "Charlie", "chat_username": "CharlieChat", "email": "charlie@example.com",
                 "phone": "+228 92 33 44 55", "country": "Togo",
                 "role": "user", "status": "active", "max_level": 1,
                 "email_verified": True, "email_verified_address": "charlie@example.com",

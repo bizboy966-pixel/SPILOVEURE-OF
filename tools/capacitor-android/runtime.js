@@ -8,10 +8,17 @@ if (Capacitor.isNativePlatform()) {
   window.__SPV_SCREEN_PROTECTION__ = registerPlugin("ScreenProtection");
   const chatNotifications = registerPlugin("ChatNotifications");
   window.__SPV_CHAT_NOTIFICATIONS__ = chatNotifications;
+  const phoneContacts = registerPlugin("PhoneContacts");
+  window.__SPV_PHONE_CONTACTS__ = phoneContacts;
   if (typeof chatNotifications?.addListener === "function") {
     chatNotifications.addListener("notificationOpen", detail => {
       window.dispatchEvent(new CustomEvent("spv-native-notification-open", { detail }));
     }).catch(error => console.error("Écoute des notifications natives indisponible", error));
+  }
+  if (typeof phoneContacts?.addListener === "function") {
+    phoneContacts.addListener("openChat", detail => {
+      window.dispatchEvent(new CustomEvent("spv-phone-open-chat", { detail }));
+    }).catch(error => console.error("Ouverture d’une conversation depuis les Contacts indisponible", error));
   }
   App.addListener("appStateChange", state => {
     window.dispatchEvent(new CustomEvent("spv-capacitor-app-state", { detail: state }));
