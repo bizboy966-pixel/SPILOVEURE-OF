@@ -2022,6 +2022,25 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   : "#d4e9c7"
               : "#e1e7ed";
           const bubble = <View style={[styles.bubbleFrame, own ? styles.ownBubbleFrame : styles.otherBubbleFrame]}>
+            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
+              width={12}
+              height={12}
+              viewBox="0 0 12 12"
+              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            >
+              <Path
+                d={own
+                  ? "M 0 0 C 1 5 6 10 12 12 C 9 9 8 4 8 0 Z"
+                  : "M 12 0 C 11 5 6 10 0 12 C 3 9 4 4 4 0 Z"}
+                fill={bubbleColor}
+                stroke={bubbleBorderColor}
+                strokeWidth={1}
+                strokeLinejoin="round"
+              />
+            </Svg>}
             <View
              style={[
                styles.bubble, own ? styles.ownBubble : styles.otherBubble,
@@ -2175,36 +2194,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 testID={`messenger-message-reaction-${message.id}-${emoji}`}
               />)}
             </View>
-            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
-              width={12}
-              height={12}
-              viewBox="0 0 12 12"
-              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-            >
-              <Path
-                d={own
-                  ? "M 0 0 C 1 5 6 10 12 12 C 9 9 8 4 8 0 Z"
-                  : "M 12 0 C 11 5 6 10 0 12 C 3 9 4 4 4 0 Z"}
-                fill={bubbleColor}
-              />
-              <Path
-                d={own ? "M 0 0 C 1 5 6 10 12 12" : "M 12 0 C 11 5 6 10 0 12"}
-                fill="none"
-                stroke={bubbleBorderColor}
-                strokeWidth={1}
-                strokeLinecap="round"
-              />
-              <Path
-                d={own ? "M 12 12 C 9 9 8 4 8 0" : "M 0 12 C 3 9 4 4 4 0"}
-                fill="none"
-                stroke={bubbleBorderColor}
-                strokeWidth={1}
-                strokeLinecap="round"
-              />
-            </Svg>}
           </View>;
           const handleMessageLayout = (event: any) => {
             messageLayoutY.current.set(message.id, event.nativeEvent.layout.y);
@@ -2582,8 +2571,8 @@ const styles = StyleSheet.create({
   bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" },
   bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1, overflow: "visible" },
   ownBubbleFrame: { alignSelf: "flex-end" }, otherBubbleFrame: { alignSelf: "flex-start" },
-  bubbleTail: { position: "absolute", bottom: -3, zIndex: 2 },
-  ownBubbleTail: { right: -6 }, otherBubbleTail: { left: -6 },
+  bubbleTail: { position: "absolute", bottom: -4, zIndex: 0 },
+  ownBubbleTail: { right: -5 }, otherBubbleTail: { left: -5 },
   bubble: { maxWidth: "100%", minWidth: 0, flexShrink: 1, position: "relative", zIndex: 1, borderRadius: 16, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 3, elevation: 1 },
   stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0 },
   emojiBubble: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6 },

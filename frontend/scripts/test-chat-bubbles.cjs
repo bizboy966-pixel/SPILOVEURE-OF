@@ -44,9 +44,12 @@ test("written and emoji bubbles get outlined lower-corner tails without boxing s
   assert.match(source, /width=\{12\}[\s\S]*viewBox="0 0 12 12"/);
   assert.match(source, /M 0 0 C 1 5 6 10 12 12/);
   assert.match(source, /M 12 0 C 11 5 6 10 0 12/);
+  assert.ok(source.indexOf("!stickerOnlyMessage && !mediaOnlyMessage && <Svg")
+    < source.indexOf("styles.bubble, own ? styles.ownBubble : styles.otherBubble"));
   assert.match(source, /emojiOnlyMessage && styles\.emojiBubble/);
-  assert.match(source, /ownBubbleTail: \{ right: -6 \}/);
-  assert.match(source, /otherBubbleTail: \{ left: -6 \}/);
+  assert.match(source, /bubbleTail: \{ position: "absolute", bottom: -4, zIndex: 0 \}/);
+  assert.match(source, /ownBubbleTail: \{ right: -5 \}/);
+  assert.match(source, /otherBubbleTail: \{ left: -5 \}/);
   assert.match(source, /borderBottomRightRadius: 5/);
   assert.match(source, /borderBottomLeftRadius: 5/);
   assert.match(source, /stickerBubble: \{[^}]*borderWidth: 0/);
