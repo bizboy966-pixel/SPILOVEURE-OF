@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from "react-native-svg";
@@ -1004,9 +1004,17 @@ export default function MessengerScreen() {
       accessibilityLabel="Ouvrir la caméra"
       testID="messenger-home-camera-fab"
     >
-      <Ionicons name="camera-outline" size={21} color="#fff" />
+      <MaterialCommunityIcons name="camera-outline" size={25} color="#fff" />
     </TouchableOpacity>
-    <TouchableOpacity style={[styles.fab, { bottom: 102 + bottomInset }]} onPress={() => openCreate()} accessibilityLabel="Nouvelle conversation"><Ionicons name="add" size={22} color="#fff" /></TouchableOpacity>
+    <TouchableOpacity
+      style={[styles.fab, { bottom: 102 + bottomInset }]}
+      onPress={() => openCreate()}
+      accessibilityRole="button"
+      accessibilityLabel="Nouvelle conversation"
+      testID="messenger-home-new-conversation-fab"
+    >
+      <MaterialCommunityIcons name="message-plus-outline" size={25} color="#fff" />
+    </TouchableOpacity>
   </View>;
 
   const navItems: { key: Tab; icon: any; label: string }[] = [
