@@ -3,6 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { Ionicons } from "@expo/vector-icons";
 import { useI18n } from "@/src/i18n";
 import { chatVisual } from "./chatVisualTokens";
+import { getDisplayNameColor, type DisplayNameColor } from "./chatAppearance";
 
 type ProfileSettingsHomeProps = {
   username: string;
@@ -12,8 +13,10 @@ type ProfileSettingsHomeProps = {
   chatUsername?: string;
   language?: string;
   photo?: string;
+  displayNameColor?: DisplayNameColor;
   onOpen: (section: string) => void;
-  onPhotoPress?: () => void;
+  onPhotoView?: () => void;
+  onPhotoChange?: () => void;
   dark?: boolean;
 };
 
@@ -32,7 +35,7 @@ const settingsSections = [
     icon: "chatbox-ellipses",
     color: "#e89b15",
     slug: "parametres-echanges",
-    target: "Apparence",
+    target: "Paramètres des échanges",
   },
   {
     title: "chat.settings.privacy",
@@ -98,8 +101,10 @@ export default function ProfileSettingsHome({
   chatUsername,
   language,
   photo,
+  displayNameColor = "default",
   onOpen,
-  onPhotoPress,
+  onPhotoView,
+  onPhotoChange,
   dark = false,
 }: ProfileSettingsHomeProps) {
   const { t } = useI18n();
@@ -117,30 +122,36 @@ export default function ProfileSettingsHome({
     >
       <View style={styles.settingsContent}>
         <View style={styles.settingsIdentity}>
-          <Pressable
-            onPress={onPhotoPress}
-            disabled={!onPhotoPress}
-            accessibilityRole={onPhotoPress ? "button" : undefined}
-            accessibilityLabel={onPhotoPress ? "Modifier la photo de profil" : `Photo de profil de ${username}`}
-            style={({ pressed }) => [
-              styles.settingsAvatarButton,
-              pressed && onPhotoPress ? styles.avatarPressed : null,
-            ]}
-          >
-            {photo ? (
-              <Image source={{ uri: photo }} style={styles.settingsAvatarImage} />
-            ) : (
-              <View style={styles.settingsAvatarFallback}>
-                <Text style={styles.settingsAvatarInitial}>{initials}</Text>
-              </View>
-            )}
-            {onPhotoPress ? (
-              <View style={styles.settingsCameraBadge}>
+          <View style={styles.settingsAvatarButton}>
+            <Pressable
+              onPress={onPhotoView}
+              disabled={!onPhotoView || !photo}
+              accessibilityRole={photo ? "button" : undefined}
+              accessibilityLabel={`Agrandir la photo de profil de ${username}`}
+              style={({ pressed }) => [styles.settingsAvatarImage, pressed && styles.avatarPressed]}
+              testID="profile-settings-photo-view"
+            >
+              {photo ? (
+                <Image source={{ uri: photo }} style={styles.settingsAvatarImage} />
+              ) : (
+                <View style={styles.settingsAvatarFallback}>
+                  <Text style={styles.settingsAvatarInitial}>{initials}</Text>
+                </View>
+              )}
+            </Pressable>
+            {onPhotoChange ? (
+              <Pressable
+                onPress={onPhotoChange}
+                accessibilityRole="button"
+                accessibilityLabel="Modifier la photo de profil"
+                style={({ pressed }) => [styles.settingsCameraBadge, pressed && styles.avatarPressed]}
+                testID="profile-settings-photo-change"
+              >
                 <Ionicons name="camera" size={15} color="#fff" />
-              </View>
+              </Pressable>
             ) : null}
-          </Pressable>
-          <Text style={[styles.settingsDisplayName, dark && styles.textBright]} numberOfLines={2}>{name}</Text>
+          </View>
+          <Text style={[styles.settingsDisplayName, { color: getDisplayNameColor(displayNameColor) }, dark && styles.textBright]} numberOfLines={2}>{name}</Text>
           <Text style={[styles.settingsContactLine, dark && styles.textMutedDark]} numberOfLines={2}>
             {[phone?.trim(), `@${handle}`].filter(Boolean).join("  ·  ")}
           </Text>

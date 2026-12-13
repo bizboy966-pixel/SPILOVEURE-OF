@@ -119,15 +119,70 @@ async def allowed_pair(db, uid, peer):
         raise HTTPException(403, "Échange indisponible : un blocage est actif.")
 
 
-async def person(db, user):
-    return (await people_views(db, [user]))[0]
+async def person(db, user, viewer_id=None):
+    return (await people_views(db, [user], viewer_id))[0]
 
 
 def display_name(user):
     return user.get("chat_username") or user.get("username", "Membre")
 
 
-async def people_views(db, users):
+PRIVACY_KEYS = (
+    "phone_number", "online_presence", "profile_photo", "forwarded_messages",
+    "calls", "voice_messages", "messages", "birthday", "gifts", "bio",
+    "saved_music", "invitations", "read_receipts",
+)
+
+PRIVACY_DEFAULTS = {
+    "phone_number": "everyone",
+    "online_presence": "everyone",
+    "profile_photo": "everyone",
+    "forwarded_messages": "everyone",
+    "calls": "everyone",
+    "voice_messages": "everyone",
+    "messages": "everyone",
+    "birthday": "everyone",
+    "gifts": "everyone",
+    "bio": "everyone",
+    "saved_music": "everyone",
+    "invitations": "everyone",
+    "read_receipts": "everyone",
+}
+
+
+def default_privacy_rule(settings, key):
+    mode = PRIVACY_DEFAULTS[key]
+    if key == "online_presence" and settings.get("show_presence") is False:
+        mode = "nobody"
+    elif key == "invitations" and settings.get("allow_contacts") is False:
+        mode = "nobody"
+    return {"mode": mode, "excluded_users": []}
+
+
+async def privacy_rule_allows(db, owner_id, viewer_id, key, settings_doc=None):
+    """Check an owner's per-field visibility rule against a requesting member."""
+    if not owner_id or not viewer_id or owner_id == viewer_id:
+        return True
+    settings = settings_doc
+    if settings is None:
+        settings = await db.spv_settings.find_one({"user_id": owner_id}) or {}
+    rule = (settings.get("privacy_rules") or {}).get(key) or default_privacy_rule(settings, key)
+    mode = rule.get("mode", "everyone")
+    if mode == "everyone":
+        return True
+    if mode == "nobody":
+        return False
+    if viewer_id in (rule.get("excluded_users") or []):
+        return False
+    return bool(await db.spv_contacts.find_one({
+        "$or": [
+            {"user_id": owner_id, "peer_id": viewer_id, "status": "accepted"},
+            {"user_id": viewer_id, "peer_id": owner_id, "status": "accepted"},
+        ],
+    }))
+
+
+async def people_views(db, users, viewer_id=None):
     ids = [user["id"] for user in users]
     settings = {row["user_id"]: row async for row in db.spv_settings.find({"user_id": {"$in": ids}})}
     presence = {row["user_id"]: row async for row in db.spv_presence.find({"user_id": {"$in": ids}})}
@@ -139,11 +194,19 @@ async def people_views(db, users):
             or user.get("last_login_at")
             or user.get("updated_at")
         )
-        visible = settings.get(user["id"], {}).get("show_presence", True)
+        setting = settings.get(user["id"], {})
+        visible = setting.get("show_presence", True)
+        avatar = user.get("profile_photo") or user.get("avatar_url", "")
+        if viewer_id:
+            visible = visible and await privacy_rule_allows(
+                db, user["id"], viewer_id, "online_presence", setting,
+            )
+            if not await privacy_rule_allows(db, user["id"], viewer_id, "profile_photo", setting):
+                avatar = ""
         connections = presence.get(user["id"], {}).get("online_count", 1)
         result.append({
             "id": user["id"], "username": display_name(user),
-            "avatar": user.get("profile_photo") or user.get("avatar_url", ""),
+            "avatar": avatar,
             "online": bool(visible and connections > 0 and seen and seen > cutoff),
             "last_seen": seen if visible else None,
         })
@@ -156,7 +219,7 @@ async def conversation_view(db, conv, uid):
         {"id": {"$in": conv["members"]}},
         {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1, "last_login_at": 1, "updated_at": 1},
     ).to_list(200)
-    profiles = await people_views(db, users)
+    profiles = await people_views(db, users, uid)
     expiry_filter = {"$or": [
         {"expires_at": {"$exists": False}}, {"expires_at": None},
         {"expires_at": {"$gt": datetime.now(timezone.utc)}},
@@ -275,8 +338,22 @@ async def attachments_checked(db, supplied, user, scope):
 
 
 async def message_views(db, messages, user_id):
-    """Expose only the current member's one-time voice playback state."""
+    """Expose only the current member's one-time voice playback and allowed read states."""
     views = [clean(message) for message in messages]
+    privacy_settings = {}
+    for message in views:
+        visible_readers = []
+        for reader_id in message.get("read_by") or []:
+            if reader_id == user_id:
+                visible_readers.append(reader_id)
+                continue
+            if message.get("sender_id") != user_id:
+                continue
+            if reader_id not in privacy_settings:
+                privacy_settings[reader_id] = await db.spv_settings.find_one({"user_id": reader_id}) or {}
+            if await privacy_rule_allows(db, reader_id, user_id, "read_receipts", privacy_settings[reader_id]):
+                visible_readers.append(reader_id)
+        message["read_by"] = visible_readers
     file_ids = [
         attachment["id"]
         for message in views

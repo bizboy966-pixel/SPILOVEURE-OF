@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -7,6 +7,7 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from "reac
 import { useChat } from "@/src/chat/ChatContext";
 import { api } from "@/src/api";
 import { storage } from "@/src/utils/storage";
+import { mergeChatAppearance, readChatAppearanceCache } from "./chatAppearance";
 import { messengerApi } from "./api";
 import { useConversations } from "./useConversations";
 import type { ChatStatus, Conversation, Message, MessengerCapabilities, Person } from "./types";
@@ -31,6 +32,8 @@ import { getConversationPreview, getOutgoingReceiptStatus } from "./messagePrevi
 import { removeCachedConversationMessages, saveCachedConversations } from "./offlineCache";
 import { getConversationListScrollStorageKey, normalizeConversationListScrollOffset } from "./conversationListPosition";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
+import { hasChatAccessCode, removeChatAccessCode } from "./chatAccessCode";
+import { ChatAccessLockScreen } from "./PrivacySecuritySettings";
 
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = "#8993a4";
@@ -96,7 +99,7 @@ export default function MessengerScreen() {
   const handledInvite = useRef<string | null>(null);
   const handledUserLink = useRef<string | null>(null);
   const handledPhoneLink = useRef<string | null>(null);
-  const { user, loading: chatLoading, sessionExpired, refresh: refreshChat } = useChat();
+  const { user, loading: chatLoading, sessionExpired, refresh: refreshChat, logout } = useChat();
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const conversationListScrollRef = useRef<ScrollView | null>(null);
@@ -183,13 +186,16 @@ export default function MessengerScreen() {
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
-    api.get<{ appearance?: "light" | "dark"; reduce_motion?: boolean }>("/messenger/settings")
-      .then(value => {
-        if (!active) return;
-        setAppearance(value.appearance === "dark" ? "dark" : "light");
-        setReduceMotion(Boolean(value.reduce_motion));
-      })
-      .catch(() => {});
+    const load = async () => {
+      const [server, cache] = await Promise.all([
+        api.get<{ appearance?: "light" | "dark"; reduce_motion?: boolean }>("/messenger/settings").catch(() => undefined),
+        readChatAppearanceCache(user.id),
+      ]);
+      if (!active) return;
+      setAppearance(mergeChatAppearance(server, cache).appearance);
+      setReduceMotion(Boolean(server?.reduce_motion));
+    };
+    void load();
     return () => { active = false; };
   }, [user?.id]);
   useEffect(() => {
@@ -296,7 +302,49 @@ export default function MessengerScreen() {
     if (selected?.id) markConversationReadLocal(selected.id);
   }, [selected?.id, user?.id, markConversationReadLocal]);
   const [appearance, setAppearance] = useState<"light" | "dark">("light");
+  const [accessCodeLoading, setAccessCodeLoading] = useState(false);
+  const [accessCodeEnabled, setAccessCodeEnabled] = useState(false);
+  const [chatLocked, setChatLocked] = useState(false);
   const [notificationReplyTarget, setNotificationReplyTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!user?.id) {
+      setAccessCodeLoading(false);
+      setAccessCodeEnabled(false);
+      setChatLocked(false);
+      return;
+    }
+    let active = true;
+    setAccessCodeLoading(true);
+    hasChatAccessCode(user.id).then(enabled => {
+      if (!active) return;
+      setAccessCodeEnabled(enabled);
+      setChatLocked(enabled);
+    }).catch(() => {
+      if (active) setAccessCodeEnabled(false);
+    }).finally(() => {
+      if (active) setAccessCodeLoading(false);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
+  useEffect(() => {
+    if (!user?.id || !accessCodeEnabled) return;
+    const lock = () => setChatLocked(true);
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "background" || state === "inactive") lock();
+    });
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") lock();
+    };
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [user?.id, accessCodeEnabled]);
   useEffect(() => {
     if (Platform.OS !== "web" || process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1") return;
     const onBack = (event: Event) => {
@@ -965,7 +1013,25 @@ export default function MessengerScreen() {
     { key: "Échanges", icon: "chatbubbles", label: "Échanges" }, { key: "Contacts", icon: "people", label: "Contacts" },
     { key: "Actus", icon: "megaphone", label: "Actus" }, { key: "Profil", icon: "person", label: "Profil" },
   ];
-  if (!logoutMarkerChecked || explicitlyLoggedOut || chatLoading || !user) return <View style={styles.page}><View style={styles.emptyState}><View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View><Text style={styles.emptyCopy}>Connexion sécurisée au Chat…</Text></View></View>;
+  if (!logoutMarkerChecked || explicitlyLoggedOut || chatLoading || !user || accessCodeLoading) return <View style={styles.page}><View style={styles.emptyState}><View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View><Text style={styles.emptyCopy}>Connexion sécurisée au Chat…</Text></View></View>;
+  if (accessCodeEnabled && chatLocked) return (
+    <ChatAccessLockScreen
+      userId={user.id}
+      onUnlock={() => setChatLocked(false)}
+      onReset={async () => {
+        try {
+          if (await removeChatAccessCode(user.id)) {
+            setAccessCodeEnabled(false);
+            setChatLocked(false);
+            await logout();
+            router.replace("/(auth)/login" as any);
+          }
+        } catch {
+          // Keep the lock in place if local code cleanup or sign-out fails.
+        }
+      }}
+    />
+  );
   return <View style={[
     styles.page,
     appearance === "dark" && { backgroundColor: "#0b1220" },
@@ -986,7 +1052,7 @@ export default function MessengerScreen() {
         {(!selected || wide) && chatList}
           {selected ? <ConversationThread key={selected.id} conversation={selected} userId={user?.id || ""} focusMessageId={selectedMessageConversationId === selected.id ? selectedMessageId || undefined : undefined} focusComposer={notificationReplyTarget === selected.id} onBack={() => { setSelected(null); setSelectedMessageId(null); setSelectedMessageConversationId(null); }} onChanged={refresh} onMessageSent={handleMessageSent} onDetails={() => setDetailsOpen(true)} onViewPhoto={(uri, label) => setPhotoPreview({ uri, label })} onOpenUsername={openSpvUser} onLookupPhone={openPhoneNumber} hasActiveStatus={selected.kind === "private" && !selected.is_saved && selected.members.some(id => id !== user?.id && statusAuthorIds.has(id))} onOpenStatus={(statusAuthorId, statusId) => { const authorId = statusAuthorId || selected.members.find(id => id !== user?.id && statusAuthorIds.has(id)); if (authorId) openStatusFor(authorId, statusId); }} version={version} typing={typingByConversation[selected.id]} scheduledEnabled={capabilities?.scheduled_messages !== false} readReceipts={readReceipts[selected.id]} /> : null}
         {!selected && wide ? <View style={styles.welcome}><Image source={logo} style={styles.welcomeLogo} resizeMode="contain" /><Text style={styles.welcomeTitle}>SPILOVEURE Chat</Text><Text style={styles.welcomeText}>Vos échanges de communauté, au même endroit.</Text></View> : null}
-          </> : tab === "Contacts" ? <ContactsPanel onStart={createPrivate} onSave={saveContactAndConversation} /> : tab === "Actus" ? <FeedPanel userId={user?.id || ""} userPhoto={user?.profile_photo} version={feedVersion} requestedStatusAuthor={requestedStatusAuthor} requestedStatusId={requestedStatusId} onStatusRequestConsumed={() => { setRequestedStatusAuthor(null); setRequestedStatusId(null); }} onStatusViewerClose={closeRequestedStatus} onUnreadCount={setUnreadNewsCount} onStatusReply={replyToStatus} /> : <ProfilePanel user={user} onOpenContacts={() => setTab("Contacts")} onOpenChats={() => setTab("Échanges")} onAppearanceChange={setAppearance} onReduceMotionChange={setReduceMotion} />}
+          </> : tab === "Contacts" ? <ContactsPanel onStart={createPrivate} onSave={saveContactAndConversation} /> : tab === "Actus" ? <FeedPanel userId={user?.id || ""} userPhoto={user?.profile_photo} version={feedVersion} requestedStatusAuthor={requestedStatusAuthor} requestedStatusId={requestedStatusId} onStatusRequestConsumed={() => { setRequestedStatusAuthor(null); setRequestedStatusId(null); }} onStatusViewerClose={closeRequestedStatus} onUnreadCount={setUnreadNewsCount} onStatusReply={replyToStatus} /> : <ProfilePanel user={user} onOpenContacts={() => setTab("Contacts")} onOpenChats={() => setTab("Échanges")} onAppearanceChange={setAppearance} onReduceMotionChange={setReduceMotion} onAccessCodeChange={enabled => { setAccessCodeEnabled(enabled); if (!enabled) setChatLocked(false); }} />}
     </View>
     {!selected && !navTransition.active && <View style={[styles.bottomDock, { bottom: 10 + bottomInset }]} pointerEvents="box-none">
       <View style={styles.bottomBar}>

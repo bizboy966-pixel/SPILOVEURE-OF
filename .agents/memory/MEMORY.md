@@ -1,5 +1,6 @@
 - [Périmètre SPILOVEURE Chat](chat-scope.md) — conserver les références validées et dégager le contenu des barres fixes.
 - [Style professionnel SPILOVEURE](visual-standard.md) — conserver l’identité de marque et le rendu professionnel de la refonte pour toutes les constructions et modifications.
+- [Curseurs des paramètres des échanges](chat-appearance-settings.md) — valeur 1 = apparence normale; plage 1–22 pour le texte et les coins des bulles.
 - [Contextes de déploiement et dépendances](dependency-contexts.md) — vérifier `origin/main` pour Hostinger et distinguer le push du déploiement VPS.
 - [Inscription et sessions distinctes](registration-sessions.md) — le Chat reste autonome et affiche le modèle des appareils quand la plateforme le transmet.
 - [Identifiants legacy en double](login-duplicate-identifiers.md) — un identifiant partagé n’authentifie qu’un compte si un seul hash correspond au mot de passe.
@@ -32,3 +33,4 @@
 - [Cache hors ligne du site](offline-site-content.md) — garder hors ligne uniquement les contenus non sensibles; exclure les données personnelles et financières.
 - [Statistiques financières admin](finance-statistics-policy.md) — séparer les nouveaux crédits; ancien solde d’abord puis prorata; bénéfice de 500 XOF par première activation payée L1.
 - [Recadrage des vidéos du Chat](chat-video-editing.md) — réencoder les vidéos recadrées, mais conserver l’original intact en HD sans modification.
+- [Confidentialité et sécurité du Chat](privacy-security-policy.md) — pas de clés d’accès; double authentification désactivée par défaut; visibilité avec exceptions.

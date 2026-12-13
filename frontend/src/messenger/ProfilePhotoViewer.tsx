@@ -15,7 +15,7 @@ export default function ProfilePhotoViewer({ photo, onClose }: Props) {
       <View style={styles.screen} testID="messenger-profile-photo-viewer">
         <StatusBar hidden />
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Retour à la discussion" testID="messenger-profile-photo-back">
+          <TouchableOpacity onPress={onClose} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Fermer la photo" testID="messenger-profile-photo-back">
             <Ionicons name="arrow-back" size={23} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.title} numberOfLines={1}>{photo?.label || "Photo de profil"}</Text>

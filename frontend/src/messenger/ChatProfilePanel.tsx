@@ -3,8 +3,13 @@ import { AppState, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View }
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
+import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import ProfileSettingsPanel from "./ProfileSettingsPanel";
 import ProfileEditInfoPanel from "./ProfileEditInfoPanel";
+import ChatAppearanceSettings from "./ChatAppearanceSettings";
+import PrivacySecuritySettings from "./PrivacySecuritySettings";
+import { api } from "@/src/api";
+import { getDisplayNameColor, mergeChatAppearance, readChatAppearanceCache, type DisplayNameColor } from "./chatAppearance";
 import { chatVisual } from "./chatVisualTokens";
 
 type ProfileUser = {
@@ -28,9 +33,10 @@ type Props = {
   onOpenChats?: () => void;
   onAppearanceChange?: (value: "light" | "dark") => void;
   onReduceMotionChange?: (value: boolean) => void;
+  onAccessCodeChange?: (enabled: boolean) => void;
 };
 
-type ProfileView = "profile" | "settings" | "edit";
+type ProfileView = "profile" | "settings" | "edit" | "appearance" | "privacy";
 type EditReturnView = "profile" | "settings";
 type PublicationTab = "posts" | "archived";
 
@@ -44,6 +50,8 @@ export default function ChatProfilePanel(props: Props) {
   const [editReturnView, setEditReturnView] = useState<EditReturnView>("profile");
   const [publicationTab, setPublicationTab] = useState<PublicationTab>("posts");
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
+  const [displayNameColor, setDisplayNameColor] = useState<DisplayNameColor>("default");
   const [appState, setAppState] = useState(AppState.currentState);
   const [publicationNotice, setPublicationNotice] = useState("");
   const [usernameCopyStatus, setUsernameCopyStatus] = useState<"copied" | "error" | "">("");
@@ -52,6 +60,18 @@ export default function ChatProfilePanel(props: Props) {
     const subscription = AppState.addEventListener("change", setAppState);
     return () => subscription.remove();
   }, []);
+  React.useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const [server, cache] = await Promise.all([
+        api.get<{ display_name_color?: DisplayNameColor }>("/messenger/settings").catch(() => undefined),
+        readChatAppearanceCache(user.id),
+      ]);
+      if (active) setDisplayNameColor(mergeChatAppearance(server, cache).display_name_color);
+    };
+    void load();
+    return () => { active = false; };
+  }, [user.id]);
   React.useEffect(() => {
     if (!usernameCopyStatus) return;
     const timer = setTimeout(() => setUsernameCopyStatus(""), 1600);
@@ -83,6 +103,28 @@ export default function ChatProfilePanel(props: Props) {
     return <ProfileEditInfoPanel user={user} onBack={() => setView(editReturnView)} />;
   }
 
+  if (view === "appearance") {
+    return (
+      <ChatAppearanceSettings
+        userId={user.id}
+        displayName={displayName}
+        onBack={() => setView("settings")}
+        onAppearanceChange={props.onAppearanceChange}
+        onDisplayNameColorChange={setDisplayNameColor}
+      />
+    );
+  }
+
+  if (view === "privacy") {
+    return (
+      <PrivacySecuritySettings
+        userId={user.id}
+        onBack={() => setView("settings")}
+        onAccessCodeChange={props.onAccessCodeChange}
+      />
+    );
+  }
+
   if (view === "settings") {
     return (
       <View style={styles.settingsScreen}>
@@ -101,6 +143,9 @@ export default function ChatProfilePanel(props: Props) {
           key="settings"
           {...props}
           onOpenProfileEdit={() => openEditInfo("settings")}
+          onOpenConversationSettings={() => setView("appearance")}
+          onOpenPrivacySecuritySettings={() => setView("privacy")}
+          displayNameColor={displayNameColor}
         />
       </View>
     );
@@ -114,7 +159,14 @@ export default function ChatProfilePanel(props: Props) {
         testID="chat-profile-scroll"
       >
         <View style={styles.profileIntro}>
-          <View style={styles.avatarWrap}>
+          <TouchableOpacity
+            style={styles.avatarWrap}
+            onPress={() => setPhotoViewerOpen(true)}
+            disabled={!user.profile_photo}
+            accessibilityRole={user.profile_photo ? "button" : undefined}
+            accessibilityLabel={`Agrandir la photo de profil de ${displayName}`}
+            testID="chat-profile-photo-view"
+          >
             {user.profile_photo ? (
               <Image source={{ uri: user.profile_photo }} style={styles.avatar} />
             ) : (
@@ -122,8 +174,8 @@ export default function ChatProfilePanel(props: Props) {
                 <Text style={styles.avatarInitial}>{initials}</Text>
               </View>
             )}
-          </View>
-          <Text style={styles.name} numberOfLines={2}>{displayName}</Text>
+          </TouchableOpacity>
+          <Text style={[styles.name, { color: getDisplayNameColor(displayNameColor) }]} numberOfLines={2}>{displayName}</Text>
           <View style={styles.presenceLine}>
             <View style={[styles.presenceDot, online ? styles.presenceDotOnline : styles.presenceDotOffline]} />
             <Text style={styles.presenceText}>{online ? "En ligne" : "Hors ligne"}</Text>
@@ -245,6 +297,10 @@ export default function ChatProfilePanel(props: Props) {
         </View>
       </ScrollView>
       <ProfilePhotoManager mode="chat" visible={photoOpen} onClose={() => setPhotoOpen(false)} />
+      <ProfilePhotoViewer
+        photo={photoViewerOpen && user.profile_photo ? { uri: user.profile_photo, label: displayName } : null}
+        onClose={() => setPhotoViewerOpen(false)}
+      />
     </View>
   );
 }

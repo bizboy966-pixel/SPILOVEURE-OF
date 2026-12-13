@@ -104,7 +104,7 @@ async def notification_preview(cid: str, mid: str, request: Request, user=Depend
     sender = await db.users.find_one({"id": message["sender_id"]})
     if not sender:
         raise HTTPException(404, "Notification indisponible.")
-    profile = await person(db, sender)
+    profile = await person(db, sender, uid)
     attachments = message.get("attachments") or []
     text = message.get("text") or ("Message vocal" if any(
         file.get("mime", "").startswith("audio/") for file in attachments

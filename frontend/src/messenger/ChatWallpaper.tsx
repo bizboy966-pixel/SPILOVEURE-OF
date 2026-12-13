@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useId } from "react";
+import type { StyleProp, ViewStyle } from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -9,6 +10,7 @@ import Svg, {
   Rect,
   Stop,
 } from "react-native-svg";
+import { CHAT_WALLPAPER_OPTIONS, type ChatWallpaperId } from "./chatAppearance";
 
 const motifs = [
   [28, 150, 1.0, "flower"], [97, 188, 0.72, "spark"], [194, 148, 1.15, "snow"],
@@ -23,9 +25,9 @@ const motifs = [
   [342, 770, 1.08, "flower"], [76, 842, 0.9, "snow"], [196, 846, 0.76, "spark"],
 ] as const;
 
-function Doodle({ x, y, scale, kind }: { x: number; y: number; scale: number; kind: string }) {
+function Doodle({ x, y, scale, kind, stroke }: { x: number; y: number; scale: number; kind: string; stroke: string }) {
   return (
-    <G transform={`translate(${x} ${y}) scale(${scale})`} fill="none" stroke="#6d98ad" strokeWidth={1.35} opacity={0.17}>
+    <G transform={`translate(${x} ${y}) scale(${scale})`} fill="none" stroke={stroke} strokeWidth={1.35} opacity={0.17}>
       {kind === "flower" ? (
         <>
           {[0, 60, 120, 180, 240, 300].map(angle => (
@@ -51,25 +53,29 @@ function Doodle({ x, y, scale, kind }: { x: number; y: number; scale: number; ki
   );
 }
 
-export default function ChatWallpaper() {
+type Props = { wallpaper?: ChatWallpaperId; style?: StyleProp<ViewStyle> };
+
+export default function ChatWallpaper({ wallpaper = "classic", style }: Props) {
+  const palette = CHAT_WALLPAPER_OPTIONS.find(option => option.id === wallpaper) || CHAT_WALLPAPER_OPTIONS[0];
+  const gradientId = `spv-chat-wallpaper-${useId().replace(/:/g, "")}`;
   return (
     <Svg
       pointerEvents="none"
-      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+      style={[{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }, style]}
       viewBox="0 0 390 844"
       preserveAspectRatio="xMidYMid slice"
       testID="messenger-chat-wallpaper"
     >
       <Defs>
-        <LinearGradient id="spv-chat-wallpaper-gradient" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#c8f1e7" />
-          <Stop offset="0.48" stopColor="#c4e9e9" />
-          <Stop offset="1" stopColor="#aebbe7" />
+        <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={palette.colors[0]} />
+          <Stop offset="0.48" stopColor={palette.colors[1]} />
+          <Stop offset="1" stopColor={palette.colors[2]} />
         </LinearGradient>
       </Defs>
-      <Rect width="390" height="844" fill="url(#spv-chat-wallpaper-gradient)" />
+      <Rect width="390" height="844" fill={`url(#${gradientId})`} />
       {motifs.map(([x, y, scale, kind], index) => (
-        <Doodle key={`${kind}-${index}`} x={x} y={y} scale={scale} kind={kind} />
+        <Doodle key={`${kind}-${index}`} x={x} y={y} scale={scale} kind={kind} stroke={palette.colors[2]} />
       ))}
     </Svg>
   );
