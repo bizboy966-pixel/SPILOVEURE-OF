@@ -38,20 +38,12 @@ test("text stays multiline and wrapping while receipt meanings stay unchanged", 
   assert.match(source, /read \|\| delivered \? "✓✓" : "✓"/);
   assert.match(source, /maxWidth: "88%"/);
 });
-test("written and emoji bubbles get outlined lower-corner tails without boxing standalone stickers", () => {
+test("written and emoji bubbles keep consistent rounded corners without tails", () => {
   const source = read("messenger/ConversationThread.tsx");
-  assert.match(source, /!stickerOnlyMessage && !mediaOnlyMessage && <Svg/);
-  assert.match(source, /width=\{12\}[\s\S]*viewBox="0 0 12 12"/);
-  assert.match(source, /M 0 0 C 1 5 6 10 12 12/);
-  assert.match(source, /M 12 0 C 11 5 6 10 0 12/);
-  assert.ok(source.indexOf("!stickerOnlyMessage && !mediaOnlyMessage && <Svg")
-    < source.indexOf("styles.bubble, own ? styles.ownBubble : styles.otherBubble"));
+  assert.doesNotMatch(source, /bubbleTail|ownBubbleTail|otherBubbleTail/);
+  assert.doesNotMatch(source, /<Svg/);
+  assert.match(source, /bubble: \{[^}]*borderRadius: 16/);
   assert.match(source, /emojiOnlyMessage && styles\.emojiBubble/);
-  assert.match(source, /bubbleTail: \{ position: "absolute", bottom: -4, zIndex: 0 \}/);
-  assert.match(source, /ownBubbleTail: \{ right: -5 \}/);
-  assert.match(source, /otherBubbleTail: \{ left: -5 \}/);
-  assert.match(source, /borderBottomRightRadius: 5/);
-  assert.match(source, /borderBottomLeftRadius: 5/);
   assert.match(source, /stickerBubble: \{[^}]*borderWidth: 0/);
 });
 test("typing stays local to the composer instead of rendering the full conversation per key", () => {
