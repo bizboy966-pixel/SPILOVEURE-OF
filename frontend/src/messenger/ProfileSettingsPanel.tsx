@@ -31,7 +31,7 @@ type Settings = {
 };
 type StorageUsage = { file_count: number; used_bytes: number; daily_upload_limit_bytes: number; max_file_bytes: number };
 type Props = {
-  user: { id: string; username: string; account_username?: string; chat_username?: string; email?: string; phone?: string; country?: string; profile_photo?: string };
+  user: { id: string; username: string; account_username?: string; chat_username?: string; email?: string; phone?: string; country?: string; profile_photo?: string; full_name?: string; profile_name?: string; profile_first_name?: string; bio?: string };
   initialSection?: ProfileSection;
   onOpenContacts?: () => void;
   onOpenChats?: () => void;
@@ -394,7 +394,14 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
 
   return <View style={[styles.root, settings.appearance === "dark" && { backgroundColor: "#111827" }]}>
     {section === null ? <ProfileSettingsHome
-      username={user.username} photo={user.profile_photo || undefined} dark={settings.appearance === "dark"}
+      username={user.username}
+      accountUsername={user.account_username}
+      displayName={[user.profile_name, user.profile_first_name].filter(Boolean).join(" ") || user.full_name || user.account_username || user.username}
+      phone={user.phone}
+      chatUsername={user.chat_username || user.username}
+      language={LANG_LABELS[lang].native}
+      photo={user.profile_photo || undefined}
+      dark={settings.appearance === "dark"}
       onPhotoPress={() => setPhotoOpen(true)}
       onOpen={name => { if (isProfileSection(name)) { setError(""); setSection(name); } }}
     /> : <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail">

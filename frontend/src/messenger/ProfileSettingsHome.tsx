@@ -1,11 +1,16 @@
 import React from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useI18n } from "@/src/i18n";
 import { chatVisual } from "./chatVisualTokens";
 
 type ProfileSettingsHomeProps = {
   username: string;
+  accountUsername?: string;
+  displayName?: string;
+  phone?: string;
+  chatUsername?: string;
+  language?: string;
   photo?: string;
   onOpen: (section: string) => void;
   onPhotoPress?: () => void;
@@ -14,90 +19,94 @@ type ProfileSettingsHomeProps = {
 
 const settingsSections = [
   {
-    name: "Appareils connectés",
-    description: "Gérer les appareils connectés à votre compte",
-    icon: "phone-portrait-outline",
-    slug: "appareils-connectes",
-  },
-  {
-    name: "Compte",
-    description: "Sécurité, informations et préférences de compte",
+    title: "chat.settings.account",
+    description: "chat.settings.account_desc",
     icon: "person-circle-outline",
+    color: "#1699d3",
     slug: "compte",
+    target: "Compte",
   },
   {
-    name: "Confidentialité",
-    description: "Choisir qui peut voir vos informations",
-    icon: "lock-closed-outline",
-    slug: "confidentialite",
+    title: "chat.settings.chats",
+    description: "chat.settings.chats_desc",
+    icon: "chatbox-ellipses",
+    color: "#e89b15",
+    slug: "parametres-echanges",
+    target: "Apparence",
   },
   {
-    name: "Listes",
-    description: "Gérer vos listes et vos contacts",
-    icon: "list-outline",
-    slug: "listes",
+    title: "chat.settings.privacy",
+    description: "chat.settings.privacy_desc",
+    icon: "key",
+    color: "#31b957",
+    slug: "confidentialite-securite",
+    target: "Confidentialité",
   },
   {
-    name: "Discussions",
-    description: "Personnaliser vos discussions et leur historique",
-    icon: "chatbubbles-outline",
-    slug: "discussions",
-  },
-  {
-    name: "Apparence",
-    description: "Personnaliser l’apparence de l’application",
-    icon: "color-palette-outline",
-    slug: "apparence",
-  },
-  {
-    name: "Diffusions",
-    description: "Créer et gérer vos listes de diffusion",
-    icon: "megaphone-outline",
-    slug: "diffusions",
-  },
-  {
-    name: "Accessibilité",
-    description: "Adapter l’affichage à vos besoins",
-    icon: "accessibility-outline",
-    slug: "accessibilite",
-  },
-  {
-    name: "Langue de l’application",
-    description: "Choisir la langue de SPILOVEURE Chat",
-    icon: "language-outline",
-    slug: "langue-de-l-application",
-  },
-  {
-    name: "Notifications",
-    description: "Sons et alertes des messages et appels",
-    icon: "notifications-outline",
+    title: "chat.settings.notifications",
+    description: "chat.settings.notifications_desc",
+    icon: "volume-high",
+    color: "#e7505d",
     slug: "notifications",
+    target: "Notifications",
   },
   {
-    name: "Stockage et données",
-    description: "Utilisation du réseau et de l’espace de stockage",
-    icon: "pie-chart-outline",
-    slug: "stockage-et-donnees",
+    title: "chat.settings.storage",
+    description: "chat.settings.storage_desc",
+    icon: "pie-chart",
+    color: "#477ee8",
+    slug: "donnees-stockage",
+    target: "Stockage et données",
+  },
+  {
+    title: "chat.settings.folders",
+    description: "chat.settings.folders_desc",
+    icon: "folder",
+    color: "#159ce2",
+    slug: "dossiers-echanges",
+  },
+  {
+    title: "chat.settings.devices",
+    description: "chat.settings.devices_desc",
+    icon: "laptop",
+    color: "#21aabd",
+    slug: "appareils",
+    target: "Appareils connectés",
+  },
+  {
+    title: "chat.settings.energy",
+    description: "chat.settings.energy_desc",
+    icon: "battery-half",
+    color: "#e98223",
+    slug: "economie-energie",
+  },
+  {
+    title: "chat.settings.language",
+    description: "chat.settings.language_desc",
+    icon: "globe",
+    color: "#ad52d4",
+    slug: "langue",
+    target: "Langue de l’application",
   },
 ] as const;
 
 export default function ProfileSettingsHome({
   username,
+  accountUsername,
+  displayName,
+  phone,
+  chatUsername,
+  language,
   photo,
   onOpen,
   onPhotoPress,
   dark = false,
 }: ProfileSettingsHomeProps) {
-  const { width } = useWindowDimensions();
   const { t } = useI18n();
-  const compact = width < 420;
-  const initials = username.trim().slice(0, 1).toLocaleUpperCase() || "?";
-  const sectionKeys: Record<string, string> = {
-    "appareils-connectes": "connected_devices", compte: "account", confidentialite: "privacy",
-    listes: "lists", discussions: "chats", apparence: "appearance", diffusions: "broadcasts",
-    accessibilite: "accessibility", "langue-de-l-application": "language",
-    notifications: "notifications", "stockage-et-donnees": "storage",
-  };
+  const name = displayName?.trim() || username.trim();
+  const initials = name.slice(0, 1).toLocaleUpperCase() || "?";
+  const principalAccount = accountUsername?.trim() || username;
+  const handle = chatUsername?.trim() || username;
 
   return (
     <ScrollView
@@ -106,72 +115,84 @@ export default function ProfileSettingsHome({
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic"
     >
-      <View style={[styles.content, compact && styles.contentCompact]}>
-        <View style={styles.headingBlock}>
-          <Text style={[styles.eyebrow, dark && styles.textBright]}>SPILOVEURE CHAT</Text>
-          <Text style={[styles.title, dark && styles.textBright]}>{t("chat.profile.settings")}</Text>
-        </View>
-
-        <View style={[styles.identityCard, dark && styles.cardDark]}>
+      <View style={styles.settingsContent}>
+        <View style={styles.settingsIdentity}>
           <Pressable
             onPress={onPhotoPress}
             disabled={!onPhotoPress}
             accessibilityRole={onPhotoPress ? "button" : undefined}
             accessibilityLabel={onPhotoPress ? "Modifier la photo de profil" : `Photo de profil de ${username}`}
             style={({ pressed }) => [
-              styles.avatarButton,
+              styles.settingsAvatarButton,
               pressed && onPhotoPress ? styles.avatarPressed : null,
             ]}
           >
             {photo ? (
-              <Image source={{ uri: photo }} style={styles.avatarImage} />
+              <Image source={{ uri: photo }} style={styles.settingsAvatarImage} />
             ) : (
-              <View style={styles.avatarFallback}>
-                <Text style={styles.avatarInitial}>{initials}</Text>
+              <View style={styles.settingsAvatarFallback}>
+                <Text style={styles.settingsAvatarInitial}>{initials}</Text>
               </View>
             )}
             {onPhotoPress ? (
-              <View style={styles.cameraBadge}>
-                <Ionicons name="camera-outline" size={14} color={colors.paper} />
+              <View style={styles.settingsCameraBadge}>
+                <Ionicons name="camera" size={15} color="#fff" />
               </View>
             ) : null}
           </Pressable>
-          <View style={styles.identityCopy}>
-            <Text style={[styles.identityLabel, dark && styles.textMutedDark]}>{t("chat.profile.your_profile")}</Text>
-            <Text style={[styles.username, dark && styles.textBright]} numberOfLines={1}>{username}</Text>
-          </View>
-          <View style={styles.identityMark}>
-            <Ionicons name="sparkles" size={15} color={colors.gold} />
-          </View>
+          <Text style={[styles.settingsDisplayName, dark && styles.textBright]} numberOfLines={2}>{name}</Text>
+          <Text style={[styles.settingsContactLine, dark && styles.textMutedDark]} numberOfLines={2}>
+            {[phone?.trim(), `@${handle}`].filter(Boolean).join("  ·  ")}
+          </Text>
         </View>
 
-        <View style={[styles.menuCard, dark && styles.cardDark]}>
+        <View style={[styles.accountsCard, dark && styles.cardDark]}>
+          <Text style={styles.groupHeading}>{t("chat.settings.accounts")}</Text>
+          <Pressable
+            onPress={() => onOpen("Compte")}
+            accessibilityRole="button"
+            accessibilityLabel={`${t("chat.settings.primary_account")}: ${principalAccount}`}
+            testID="profile-settings-primary-account"
+            style={({ pressed }) => [styles.accountLink, pressed && styles.rowPressed]}
+          >
+            <View style={styles.accountAvatar}>
+              {photo ? <Image source={{ uri: photo }} style={styles.accountAvatarImage} /> : <Text style={styles.accountAvatarInitial}>{initials}</Text>}
+            </View>
+            <View style={styles.accountCopy}>
+              <Text style={[styles.accountName, dark && styles.textBright]} numberOfLines={1}>{principalAccount}</Text>
+              <Text style={[styles.accountDescription, dark && styles.textMutedDark]}>{t("chat.settings.primary_account")}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={21} color="#252a31" />
+          </Pressable>
+        </View>
+
+        <View style={[styles.settingsListCard, dark && styles.cardDark]}>
           {settingsSections.map((section, index) => (
             <Pressable
               key={section.slug}
               testID={`profile-settings-row-${section.slug}`}
-              onPress={() => onOpen(section.name)}
-              accessibilityRole="button"
-              accessibilityLabel={`${t(`chat.profile.${sectionKeys[section.slug]}`)}. ${t(`chat.profile.${sectionKeys[section.slug]}_desc`)}`}
+              onPress={section.target ? () => onOpen(section.target) : undefined}
+              disabled={!section.target}
+              accessibilityRole={section.target ? "button" : undefined}
+              accessibilityLabel={`${t(section.title)}. ${section.slug === "langue" ? language || t(section.description) : t(section.description)}`}
               style={({ pressed }) => [
-                styles.row,
-                dark && styles.rowDark,
-                index === settingsSections.length - 1 && styles.lastRow,
+                styles.settingsRow,
+                index === settingsSections.length - 1 && styles.settingsLastRow,
                 pressed && styles.rowPressed,
               ]}
             >
-              <View style={styles.rowIcon}>
-                <Ionicons name={section.icon} size={20} color={colors.blue} />
+              <View style={[styles.settingsRowIcon, { backgroundColor: section.color }]}>
+                <Ionicons name={section.icon as any} size={21} color="#fff" />
               </View>
-              <View style={styles.rowCopy}>
-                <Text style={[styles.rowTitle, dark && styles.textBright]} numberOfLines={1}>{t(`chat.profile.${sectionKeys[section.slug]}`)}</Text>
-                <Text style={[styles.rowDescription, dark && styles.textMutedDark]} numberOfLines={2}>{t(`chat.profile.${sectionKeys[section.slug]}_desc`)}</Text>
+              <View style={styles.settingsRowCopy}>
+                <Text style={[styles.settingsRowTitle, dark && styles.textBright]} numberOfLines={1}>{t(section.title)}</Text>
+                <Text style={[styles.settingsRowDescription, dark && styles.textMutedDark]} numberOfLines={2}>
+                  {section.slug === "langue" ? language || t(section.description) : t(section.description)}
+                </Text>
               </View>
-              <Ionicons name="chevron-forward" size={17} color={colors.chevron} />
             </Pressable>
           ))}
         </View>
-        <View style={styles.footerAccent} />
       </View>
     </ScrollView>
   );
@@ -376,4 +397,29 @@ const styles = StyleSheet.create({
     backgroundColor: colors.gold,
     opacity: 0.68,
   },
+  settingsContent: { width: "100%", maxWidth: 560, alignSelf: "center", paddingTop: 18, paddingBottom: 20 },
+  settingsIdentity: { alignItems: "center", paddingHorizontal: 14, marginBottom: 18 },
+  settingsAvatarButton: { width: 112, height: 112, borderRadius: 56, marginBottom: 12 },
+  settingsAvatarImage: { width: 112, height: 112, borderRadius: 56, borderWidth: 2, borderColor: "#fff" },
+  settingsAvatarFallback: { flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 56, backgroundColor: colors.blue },
+  settingsAvatarInitial: { color: "#fff", fontSize: 40, fontWeight: "800" },
+  settingsCameraBadge: { position: "absolute", right: -1, bottom: 1, width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 19, backgroundColor: "#299edb", borderWidth: 3, borderColor: colors.canvas },
+  settingsDisplayName: { color: colors.ink, fontSize: 23, lineHeight: 28, fontWeight: "800", textAlign: "center", letterSpacing: -0.35 },
+  settingsContactLine: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 4, textAlign: "center" },
+  accountsCard: { backgroundColor: colors.white, borderRadius: 20, paddingHorizontal: 20, paddingTop: 17, paddingBottom: 14, marginBottom: 14 },
+  groupHeading: { color: "#4b91b8", fontSize: 15, fontWeight: "700", marginBottom: 13 },
+  accountLink: { minHeight: 57, flexDirection: "row", alignItems: "center", gap: 12 },
+  accountAvatar: { width: 36, height: 36, borderRadius: 18, overflow: "hidden", backgroundColor: "#e5effb", alignItems: "center", justifyContent: "center" },
+  accountAvatarImage: { width: "100%", height: "100%" },
+  accountAvatarInitial: { color: colors.blue, fontWeight: "800", fontSize: 15 },
+  accountCopy: { flex: 1, minWidth: 0 },
+  accountName: { color: colors.ink, fontSize: 15, fontWeight: "800" },
+  accountDescription: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  settingsListCard: { backgroundColor: colors.white, borderRadius: 20, paddingHorizontal: 19, paddingVertical: 5 },
+  settingsRow: { minHeight: 72, flexDirection: "row", alignItems: "center", paddingVertical: 9 },
+  settingsLastRow: { borderBottomWidth: 0 },
+  settingsRowIcon: { width: 37, height: 37, borderRadius: 11, alignItems: "center", justifyContent: "center", marginRight: 13 },
+  settingsRowCopy: { flex: 1, minWidth: 0 },
+  settingsRowTitle: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: "500" },
+  settingsRowDescription: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 },
 });

@@ -244,7 +244,7 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
 }
 
 type ProfileProps = {
-  user: { id: string; username: string; email?: string; phone?: string; country?: string; profile_photo?: string };
+  user: { id: string; username: string; account_username?: string; chat_username?: string; email?: string; phone?: string; country?: string; profile_photo?: string; full_name?: string; profile_name?: string; profile_first_name?: string; bio?: string };
   onOpenContacts?: () => void;
   onOpenChats?: () => void;
   onAppearanceChange?: (value: "light" | "dark") => void;
