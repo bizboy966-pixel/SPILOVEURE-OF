@@ -250,6 +250,7 @@ type ProfileProps = {
   onAppearanceChange?: (value: "light" | "dark") => void;
   onReduceMotionChange?: (value: boolean) => void;
   onHighContrastChange?: (value: boolean) => void;
+  onAccessCodeChange?: (enabled: boolean) => void;
 };
 export function ProfilePanel(props: ProfileProps) {
   return <ChatProfilePanel {...props} />;

@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from messenger_core import (
-    Attachment, ReactionIn, TextIn, allowed_pair, attachments_checked, display_name,
-    chat_user, clean, event, identifier, now, person, rate_limit,
+    Attachment, ReactionIn, TextIn, PRIVACY_KEYS, allowed_pair,
+    attachments_checked, default_privacy_rule, display_name, chat_user, clean, event,
+    identifier, now, people_views, privacy_rule_allows, rate_limit,
 )
 
 api = APIRouter()
@@ -69,13 +71,13 @@ async def toggle_reaction(collection, mid, emoji, uid):
     return clean(await collection.find_one({"id": mid}))
 
 
-async def profile_list(db, ids):
-    result = []
-    async for row in db.users.find({"id": {"$in": ids}}, {
+async def profile_list(db, ids, viewer_id=None):
+    if not ids:
+        return []
+    rows = await db.users.find({"id": {"$in": ids}}, {
         "id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1,
-    }):
-        result.append(await person(db, row))
-    return result
+    }).to_list(len(set(ids)))
+    return await people_views(db, rows, viewer_id)
 
 
 @api.get("/contacts")
@@ -85,10 +87,10 @@ async def contacts(request: Request, user=Depends(chat_user)):
     incoming = await db.spv_contacts.find({"peer_id": uid, "status": "pending"}).to_list(500)
     blocks = await db.spv_blocks.find({"user_id": uid}).to_list(500)
     return {
-        "contacts": await profile_list(db, [r["peer_id"] for r in own if r["status"] == "accepted"]),
-        "requests": await profile_list(db, [r["user_id"] for r in incoming]),
+        "contacts": await profile_list(db, [r["peer_id"] for r in own if r["status"] == "accepted"], uid),
+        "requests": await profile_list(db, [r["user_id"] for r in incoming], uid),
         "sent": [r["peer_id"] for r in own if r["status"] == "pending"],
-        "blocked": await profile_list(db, [r["peer_id"] for r in blocks]),
+        "blocked": await profile_list(db, [r["peer_id"] for r in blocks], uid),
     }
 
 
@@ -101,6 +103,8 @@ async def add_contact(peer: str, request: Request, user=Depends(chat_user)):
     setting = await db.spv_settings.find_one({"user_id": peer}) or {}
     if not setting.get("allow_contacts", True):
         raise HTTPException(403, "Cette personne n'accepte pas les demandes de contact.")
+    if not await privacy_rule_allows(db, peer, uid, "invitations", setting):
+        raise HTTPException(403, "Cette personne n'accepte pas les invitations de votre profil.")
     await db.spv_contacts.update_one({"user_id": uid, "peer_id": peer}, {
         "$setOnInsert": {"status": "pending", "created_at": now()},
     }, upsert=True)
@@ -240,8 +244,11 @@ class SettingsIn(BaseModel):
     show_presence: bool | None = None
     allow_contacts: bool | None = None
     appearance: str | None = Field(default=None, pattern="^(light|dark)$")
-    message_color: str | None = Field(default=None, pattern="^(blue|green|gold)$")
+    message_color: str | None = Field(default=None, pattern="^(blue|green|gold|violet|rose|teal)$")
     font_scale: float | None = Field(default=None, ge=0.9, le=1.4)
+    wallpaper: Literal["classic", "ocean", "garden", "lavender", "sunset"] | None = None
+    display_name_color: Literal["default", "blue", "green", "gold", "violet", "rose", "teal"] | None = None
+    bubble_radius: int | None = Field(default=None, ge=10, le=22)
     high_contrast: bool | None = None
     reduce_motion: bool | None = None
     auto_load_media: bool | None = None
@@ -257,6 +264,9 @@ async def settings(request: Request, user=Depends(chat_user)):
         "appearance": row.get("appearance", "light"),
         "message_color": row.get("message_color", "green"),
         "font_scale": row.get("font_scale", 1),
+        "wallpaper": row.get("wallpaper", "classic"),
+        "display_name_color": row.get("display_name_color", "default"),
+        "bubble_radius": row.get("bubble_radius", 10),
         "high_contrast": row.get("high_contrast", False),
         "reduce_motion": row.get("reduce_motion", False),
         "auto_load_media": row.get("auto_load_media", True),
@@ -272,6 +282,57 @@ async def set_settings(body: SettingsIn, request: Request, user=Depends(chat_use
     if changes:
         await request.app.state.db.spv_settings.update_one({"user_id": user["id"]}, {"$set": changes}, upsert=True)
     return await settings(request, user)
+
+
+class PrivacyRuleIn(BaseModel):
+    mode: Literal["everyone", "contacts", "nobody"]
+    excluded_users: list[str] = Field(default_factory=list, max_length=500)
+
+
+@api.get("/privacy")
+async def privacy_settings(request: Request, user=Depends(chat_user)):
+    row = await request.app.state.db.spv_settings.find_one({"user_id": user["id"]}) or {}
+    stored = row.get("privacy_rules") or {}
+    return {
+        key: {
+            "mode": (stored.get(key) or default_privacy_rule(row, key)).get("mode", "everyone"),
+            "excluded_users": list((stored.get(key) or {}).get("excluded_users") or []),
+        }
+        for key in PRIVACY_KEYS
+    }
+
+
+@api.patch("/privacy/{key}")
+async def update_privacy_rule(key: str, body: PrivacyRuleIn, request: Request, user=Depends(chat_user)):
+    if key not in PRIVACY_KEYS:
+        raise HTTPException(404, "Réglage de confidentialité introuvable.")
+    db, uid = request.app.state.db, user["id"]
+    excluded = list(dict.fromkeys(body.excluded_users)) if body.mode == "contacts" else []
+    if uid in excluded:
+        raise HTTPException(400, "Votre propre compte ne peut pas être une exception.")
+    if excluded:
+        rows = await db.spv_contacts.find({
+            "$or": [
+                {"user_id": uid, "peer_id": {"$in": excluded}, "status": "accepted"},
+                {"peer_id": uid, "user_id": {"$in": excluded}, "status": "accepted"},
+            ],
+        }, {"user_id": 1, "peer_id": 1}).to_list(1000)
+        accepted = {
+            row["peer_id"] if row.get("user_id") == uid else row["user_id"]
+            for row in rows
+        }
+        if set(excluded) - accepted:
+            raise HTTPException(400, "Les exceptions doivent être des contacts acceptés.")
+    await db.spv_settings.update_one(
+        {"user_id": uid},
+        {"$set": {
+            f"privacy_rules.{key}": {"mode": body.mode, "excluded_users": excluded},
+            **({"show_presence": body.mode != "nobody"} if key == "online_presence" else {}),
+            **({"allow_contacts": body.mode != "nobody"} if key == "invitations" else {}),
+        }},
+        upsert=True,
+    )
+    return await privacy_settings(request, user)
 
 
 class PostIn(BaseModel):
@@ -429,7 +490,7 @@ async def statuses(request: Request, user=Depends(chat_user)):
             for attachment in row.get("attachments", [])
         )
     ]
-    profile_rows = await profile_list(db, list({row["author_id"] for row in rows}))
+    profile_rows = await profile_list(db, list({row["author_id"] for row in rows}), uid)
     profiles = {profile["id"]: profile for profile in profile_rows}
     result = []
     own_statuses = [row for row in rows if row["author_id"] == uid]
@@ -439,13 +500,22 @@ async def statuses(request: Request, user=Depends(chat_user)):
         for viewer_id in (row.get("viewed_by") or [])
         if viewer_id != uid
     }
-    viewer_profiles = await profile_list(db, list(viewer_ids))
+    viewer_profiles = await profile_list(db, list(viewer_ids), uid)
     viewers_by_id = {profile["id"]: profile for profile in viewer_profiles}
     for row in rows:
         item = clean(row)
         profile = profiles.get(row["author_id"], {})
         viewers = row.get("viewed_by") or []
         likes = row.get("liked_by") or []
+        if row["author_id"] != uid and not await privacy_rule_allows(
+            db, row["author_id"], uid, "saved_music",
+        ):
+            for key in ("music_title", "music_artist", "music_lyrics"):
+                item.pop(key, None)
+            item["attachments"] = [
+                attachment for attachment in item.get("attachments", [])
+                if not (attachment.get("mime") or "").startswith("audio/")
+            ]
         item.update({
             "author_name": profile.get("username") or row.get("author_name", "Membre"),
             "author_avatar": profile.get("avatar", ""),

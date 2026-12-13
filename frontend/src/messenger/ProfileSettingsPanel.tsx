@@ -7,9 +7,23 @@ import { api } from "@/src/api";
 import { useI18n, LANG_LABELS, type Lang } from "@/src/i18n";
 import { useChat } from "@/src/chat/ChatContext";
 import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
+import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import NotificationSettingsPanel from "./NotificationSettingsPanel";
 import ProfileSettingsHome from "./ProfileSettingsHome";
 import ChatListsManager from "./ChatListsManager";
+import {
+  DEFAULT_CHAT_APPEARANCE,
+  confirmedAppearanceKeys,
+  mergeChatAppearance,
+  normalizeChatAppearance,
+  readChatAppearanceCache,
+  writeChatAppearanceCache,
+  type ChatAppearanceKey,
+  type ChatAppearancePatch,
+  type ChatColor,
+  type ChatWallpaperId,
+  type DisplayNameColor,
+} from "./chatAppearance";
 import { chatProfileUrl } from "./userLinks";
 import type { Conversation, Message } from "./types";
 import { chatVisual } from "./chatVisualTokens";
@@ -25,7 +39,8 @@ type Session = {
 };
 type Settings = {
   show_presence: boolean; allow_contacts: boolean; appearance: "light" | "dark";
-  message_color: "blue" | "green" | "gold"; font_scale: number;
+  message_color: ChatColor; font_scale: number; wallpaper: ChatWallpaperId;
+  display_name_color: DisplayNameColor; bubble_radius: number;
   high_contrast: boolean; reduce_motion: boolean; auto_load_media: boolean;
   default_disappearing_seconds: number;
 };
@@ -39,6 +54,9 @@ type Props = {
   onReduceMotionChange?: (value: boolean) => void;
   onHighContrastChange?: (value: boolean) => void;
   onOpenProfileEdit?: () => void;
+  onOpenConversationSettings?: () => void;
+  onOpenPrivacySecuritySettings?: () => void;
+  displayNameColor?: DisplayNameColor;
 };
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
@@ -56,15 +74,16 @@ const isProfileSection = (name: string): name is ProfileSection => [
   "Notifications", "Stockage et données",
 ].includes(name);
 
-export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit }: Props) {
+export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit, onOpenConversationSettings, onOpenPrivacySecuritySettings, displayNameColor = "default" }: Props) {
   const router = useRouter();
   const { logout, refresh: refreshChat } = useChat();
   const { lang, setLang, t } = useI18n();
   const [section, setSection] = useState<ProfileSection | null>(initialSection || null);
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>({
-    show_presence: true, allow_contacts: true, appearance: "light",
-    message_color: "green", font_scale: 1, high_contrast: false,
+    show_presence: true, allow_contacts: true, ...DEFAULT_CHAT_APPEARANCE,
+    high_contrast: false,
     reduce_motion: false, auto_load_media: true, default_disappearing_seconds: 0,
   });
   const [settingsLoading, setSettingsLoading] = useState(false);
@@ -120,12 +139,27 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   };
   useEffect(() => { if (section === "Appareils connectés") void loadSessions(); }, [section]);
   useEffect(() => {
-    if (!["Confidentialité", "Apparence", "Accessibilité", "Stockage et données"].includes(section || "")) return;
+    if (section !== null && !["Confidentialité", "Apparence", "Accessibilité", "Stockage et données"].includes(section)) return;
     setSettingsLoading(true);
-    api.get<Settings>("/messenger/settings").then(setSettings)
-      .catch((e: any) => setError(e?.detail || "Paramètres indisponibles."))
-      .finally(() => setSettingsLoading(false));
-  }, [section]);
+    let active = true;
+    const load = async () => {
+      const [server, cache] = await Promise.all([
+        api.get<Settings>("/messenger/settings").catch((error: any) => {
+          if (active) setError(error?.detail || "Paramètres indisponibles.");
+          return undefined;
+        }),
+        readChatAppearanceCache(user.id),
+      ]);
+      if (active) {
+        const appearance = mergeChatAppearance(server, cache);
+        setSettings(previous => ({ ...previous, ...server, ...appearance }));
+        onAppearanceChange?.(appearance.appearance);
+      }
+      if (active) setSettingsLoading(false);
+    };
+    void load();
+    return () => { active = false; };
+  }, [section, user.id, onAppearanceChange]);
   useEffect(() => {
     if (section !== "Stockage et données") return;
     setStorageLoading(true);
@@ -151,6 +185,36 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     const previous = settings;
     const next = { ...settings, [key]: value };
     setSettings(next);
+    const appearanceKeys: ChatAppearanceKey[] = [
+      "appearance", "message_color", "font_scale", "wallpaper", "display_name_color", "bubble_radius",
+    ];
+    const appearanceKey = String(key) as ChatAppearanceKey;
+    if (appearanceKeys.includes(appearanceKey)) {
+      const cache = await readChatAppearanceCache(user.id);
+      const appearanceNext = normalizeChatAppearance({ ...settings, [key]: value });
+      const pending = [...new Set<ChatAppearanceKey>([...(cache?.pendingKeys || []), appearanceKey])];
+      const locallySaved = await writeChatAppearanceCache(user.id, appearanceNext, pending);
+      try {
+        const syncPatch = Object.fromEntries(pending.map(item => [item, appearanceNext[item]])) as ChatAppearancePatch;
+        const saved = await api.patch<Settings>("/messenger/settings", syncPatch);
+        const confirmed = confirmedAppearanceKeys(syncPatch, saved);
+        const remaining = pending.filter(item => !confirmed.includes(item));
+        const mergedAppearance = mergeChatAppearance(saved, { settings: appearanceNext, pendingKeys: remaining });
+        await writeChatAppearanceCache(user.id, mergedAppearance, remaining);
+        setSettings({ ...saved, ...mergedAppearance });
+        if (key === "appearance") onAppearanceChange?.(value as "light" | "dark");
+        setError(remaining.length ? "Réglage conservé sur cet appareil; synchronisation serveur en attente." : "");
+      } catch (e: any) {
+        if (locallySaved) {
+          setSettings({ ...next, ...appearanceNext });
+          setError("Réglage conservé sur cet appareil; synchronisation serveur en attente.");
+        } else {
+          setSettings(previous);
+          setError(e?.detail || "Modification impossible.");
+        }
+      }
+      return;
+    }
     try {
       const saved = await api.patch<Settings>("/messenger/settings", { [key]: value });
       setSettings(saved);
@@ -355,8 +419,8 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       case "Accessibilité":
         return <>
           {choiceRow("Taille des messages", [
-            { value: 0.9, label: "Petite" }, { value: 1, label: "Normale" },
-            { value: 1.2, label: "Grande" }, { value: 1.4, label: "Très grande" },
+            { value: 1, label: "Normale" }, { value: 1.1, label: "Un peu plus grande" },
+            { value: 1.2, label: "Grande" }, { value: 22 / 16, label: "Maximum" },
           ], "font_scale")}
           {switchRow("Contraste renforcé", "Renforcer la lisibilité des bulles et du texte.", "high_contrast")}
           {switchRow("Réduire les animations", "Limiter les mouvements décoratifs du Chat.", "reduce_motion")}
@@ -402,12 +466,22 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       chatUsername={user.chat_username || user.username}
       language={LANG_LABELS[lang].native}
       photo={user.profile_photo || undefined}
+      displayNameColor={displayNameColor}
       dark={settings.appearance === "dark"}
-      onPhotoPress={() => setPhotoOpen(true)}
+      onPhotoView={() => setPhotoViewerOpen(true)}
+      onPhotoChange={() => setPhotoOpen(true)}
       onOpen={name => {
         setError("");
         if (name === "Compte" && onOpenProfileEdit) {
           onOpenProfileEdit();
+          return;
+        }
+        if (name === "Paramètres des échanges" && onOpenConversationSettings) {
+          onOpenConversationSettings();
+          return;
+        }
+        if (name === "Confidentialité" && onOpenPrivacySecuritySettings) {
+          onOpenPrivacySecuritySettings();
           return;
         }
         if (isProfileSection(name)) setSection(name);
@@ -423,6 +497,10 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       {renderSection()}
     </ScrollView>}
     <ProfilePhotoManager mode="chat" visible={photoOpen} onClose={() => setPhotoOpen(false)} />
+    <ProfilePhotoViewer
+      photo={photoViewerOpen && user.profile_photo ? { uri: user.profile_photo, label: user.profile_name || user.username } : null}
+      onClose={() => setPhotoViewerOpen(false)}
+    />
   </View>;
 }
 

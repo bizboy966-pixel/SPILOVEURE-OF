@@ -37,6 +37,7 @@ import { chatProfileUrl } from "./userLinks";
 import ChatWallpaper from "./ChatWallpaper";
 import MessageContextMenu from "./MessageContextMenu";
 import { chatVisual } from "./chatVisualTokens";
+import { getMessageBubbleBorderColor, getMessageBubbleColor, mergeChatAppearance, readChatAppearanceCache, type ChatAppearanceSettings } from "./chatAppearance";
 
 type Props = {
   conversation: Conversation; userId: string; onBack: () => void; onChanged: () => void;
@@ -50,10 +51,7 @@ type Props = {
   focusMessageId?: string;
 };
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
-type ChatVisualSettings = {
-  appearance?: "light" | "dark";
-  message_color?: "blue" | "green" | "gold";
-  font_scale?: number;
+type ChatVisualSettings = Partial<ChatAppearanceSettings> & {
   high_contrast?: boolean;
   auto_load_media?: boolean;
 };
@@ -99,9 +97,9 @@ function AnimatedEmojiGlyph({ emoji, size, style }: { emoji: string; size: numbe
   );
 }
 
-function AnimatedEmojiMessage({ text, style }: { text: string; style: any }) {
+function AnimatedEmojiMessage({ text, style, scale = 1 }: { text: string; style: any; scale?: number }) {
   const emojis = useMemo(() => splitEmojiGraphemes(text), [text]);
-  const size = emojis.length <= 1 ? 68 : emojis.length <= 3 ? 48 : 34;
+  const size = (emojis.length <= 1 ? 68 : emojis.length <= 3 ? 48 : 34) * scale;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }} testID="messenger-animated-emoji">
       {emojis.map((emoji, index) => (
@@ -114,7 +112,6 @@ const isEmojiOnlyMessage = (value: string) => {
   const text = value.trim();
   return !!text && !/[A-Za-z0-9]/.test(text) && /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(text);
 };
-const messageColors = { blue: "#dbeafe", green: chatVisual.sentBubble, gold: "#fff1cc" };
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
 const MemoEmojiKeyboard = React.memo(EmojiKeyboard);
 const emojiThemeLight = {
@@ -402,11 +399,17 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [visualSettings, setVisualSettings] = useState<ChatVisualSettings>({});
   useEffect(() => {
     let active = true;
-    api.get<ChatVisualSettings>("/messenger/settings").then(value => {
-      if (active) setVisualSettings(value);
-    }).catch(() => {});
+    const load = async () => {
+      const [server, cache] = await Promise.all([
+        api.get<ChatVisualSettings>("/messenger/settings").catch(() => undefined),
+        readChatAppearanceCache(userId),
+      ]);
+      if (!active) return;
+      setVisualSettings({ ...server, ...mergeChatAppearance(server, cache) });
+    };
+    void load();
     return () => { active = false; };
-  }, [conversation.id]);
+  }, [conversation.id, userId]);
   useEffect(() => {
     if (!readReceipts) return;
     setMessages(previous => previous.map(message => ({
@@ -1942,9 +1945,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const canSend = conversation.kind !== "channel" || isChannelAdmin;
   const darkMode = visualSettings.appearance === "dark";
   const chatSurface = darkMode ? "#111827" : "transparent";
-  const ownBubbleColor = messageColors[visualSettings.message_color || "green"];
+  const ownBubbleColor = getMessageBubbleColor(visualSettings.message_color);
   const mediaMaxWidth = Math.max(1, Math.min(240, Math.floor(windowWidth * 0.64)));
-  const textScale = Math.min(1.4, Math.max(0.9, Number(visualSettings.font_scale) || 1));
+  const textScale = Math.min(22 / 16, Math.max(1, Number(visualSettings.font_scale) || 1));
   const presence = conversation.is_saved
     ? "Votre espace privé"
     : otherPerson?.online
@@ -1961,7 +1964,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     <View
       style={[styles.thread, { backgroundColor: darkMode ? "#111827" : "#b9e3d9" }]}
     >
-      {!darkMode && <ChatWallpaper />}
+      {!darkMode && <ChatWallpaper wallpaper={visualSettings.wallpaper} />}
       <View style={[styles.threadHead, darkMode && styles.threadHeadDark]}>
         <TouchableOpacity onPress={onBack} style={[styles.backButton, darkMode && styles.headerControlDark]} accessibilityLabel="Retour aux conversations" testID="messenger-back"><Ionicons name="arrow-back" size={22} color={blue} /></TouchableOpacity>
         <View style={[styles.identityPill, darkMode && styles.headerPillDark]}>
@@ -2013,13 +2016,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           const bubbleColor = stickerOnlyMessage ? "transparent" : own ? ownBubbleColor : darkMode ? "#263244" : "#fff";
           const bubbleBorderColor = darkMode
             ? "#3a4759"
-            : own
-              ? visualSettings.message_color === "blue"
-                ? "#bfd7fb"
-                : visualSettings.message_color === "gold"
-                  ? "#ecd9ad"
-                  : "#d4e9c7"
-              : "#e1e7ed";
+            : own ? getMessageBubbleBorderColor(visualSettings.message_color) : "#e1e7ed";
           const bubble = <View style={[styles.bubbleFrame, own ? styles.ownBubbleFrame : styles.otherBubbleFrame]}>
             <View
              style={[
@@ -2027,7 +2024,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                stickerOnlyMessage && styles.stickerBubble,
                emojiOnlyMessage && styles.emojiBubble,
                mediaOnlyMessage && { padding: 3, paddingBottom: 3, borderRadius: 13 },
-               { backgroundColor: bubbleColor, borderColor: bubbleBorderColor },
+                {
+                  backgroundColor: bubbleColor,
+                  borderColor: bubbleBorderColor,
+                  borderRadius: visualSettings.bubble_radius || 10,
+                },
                 focusedMessageId === message.id && styles.focusedBubble,
              ]}
             accessibilityRole="text"
@@ -2076,11 +2077,12 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 {!!message.text && (isEmojiOnlyMessage(message.text)
                   ? <AnimatedEmojiMessage
                     text={message.text}
+                    scale={textScale}
                     style={{ color: visualSettings.high_contrast ? (darkMode && !own ? "#fff" : "#0b111b") : darkMode && !own ? "#f5f7fa" : undefined }}
                   />
                   : <Text style={[
                     styles.messageText,
-                    { fontSize: 17 * textScale, color: visualSettings.high_contrast ? (darkMode && !own ? "#fff" : "#0b111b") : darkMode && !own ? "#f5f7fa" : undefined },
+                    { fontSize: 16 * textScale, lineHeight: 22 * textScale, color: visualSettings.high_contrast ? (darkMode && !own ? "#fff" : "#0b111b") : darkMode && !own ? "#f5f7fa" : undefined },
                   ]}>{renderText(message.text)}</Text>)}
                 {message.offline_attachments && <Text style={styles.offlineAttachmentHint}>
                   {message.client_id && queuedIds.includes(message.client_id)

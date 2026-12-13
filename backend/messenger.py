@@ -16,7 +16,7 @@ from messenger_core import (
     BroadcastIn, ChatListIn, ConversationIn, ConversationPatch, MemberIn, MessageIn, ReactionIn, TextIn,
     administrator, allowed_pair, attachments_checked, chat_user, clean, display_name, message_views,
     conversation_view, default_permissions, event, get_message, identifier, member, notify, now,
-    people_views, person, rate_limit, ticket,
+    people_views, person, privacy_rule_allows, rate_limit, ticket,
 )
 from phone_lookup import (
     dial_code_for_user, is_phone_query, load_chat_phone_index, phone_digits, phone_match_keys,
@@ -70,9 +70,12 @@ async def people(
         default_dial = dial_code_for_user(user)
         for key in phone_match_keys(query, default_dial):
             matched = phone_index.get(key)
-            if matched and matched["id"] != user["id"] and matched["id"] not in seen_ids:
+            if (
+                matched and matched["id"] != user["id"] and matched["id"] not in seen_ids
+                and await privacy_rule_allows(request.app.state.db, matched["id"], user["id"], "phone_number")
+            ):
                 seen_ids.add(matched["id"])
-                rows.append(await person(request.app.state.db, matched))
+                rows.append(matched)
     cursor = request.app.state.db.users.find(
         {"$and": conditions},
         {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1},
@@ -80,8 +83,8 @@ async def people(
     async for row in cursor:
         if row["id"] not in seen_ids:
             seen_ids.add(row["id"])
-            rows.append(await person(request.app.state.db, row))
-    return rows
+            rows.append(row)
+    return await people_views(request.app.state.db, rows, user["id"])
 
 
 class PhoneBatchIn(BaseModel):
@@ -137,12 +140,20 @@ async def lookup_phone(
             "phone_digits": digits,
             "person": None,
         }
+    if not await privacy_rule_allows(db, matched["id"], user["id"], "phone_number"):
+        return {
+            "on_chat": False,
+            "is_self": False,
+            "phone": phone.strip(),
+            "phone_digits": digits,
+            "person": None,
+        }
     return {
         "on_chat": True,
         "is_self": False,
         "phone": phone.strip(),
         "phone_digits": digits,
-        "person": await person(db, matched),
+        "person": await person(db, matched, user["id"]),
     }
 
 
@@ -173,14 +184,16 @@ async def match_phones(
             continue
         for key in keys:
             candidate = phone_index.get(key)
-            if candidate and candidate["id"] != user["id"]:
+            if candidate and candidate["id"] != user["id"] and await privacy_rule_allows(
+                db, candidate["id"], user["id"], "phone_number",
+            ):
                 matched_pairs.append((cleaned, digits, candidate))
                 matched_users_by_id[candidate["id"]] = candidate
                 break
 
     views = {
         view["id"]: view
-        for view in await people_views(db, list(matched_users_by_id.values()))
+        for view in await people_views(db, list(matched_users_by_id.values()), user["id"])
     }
     return {
         "matches": [
@@ -707,6 +720,8 @@ async def deliver_message(db, cid, body, user):
         for peer in conv["members"]:
             if peer != uid:
                 await allowed_pair(db, uid, peer)
+                if not await privacy_rule_allows(db, peer, uid, "messages"):
+                    raise HTTPException(403, "Ce membre n’accepte pas les messages de votre profil.")
     key = {"conversation_id": cid, "sender_id": uid, "client_id": body.client_id}
     previous = await db.spv_messages.find_one(key)
     if previous:
@@ -738,6 +753,11 @@ async def deliver_message(db, cid, body, user):
         }
     await rate_limit(db, uid)
     attachments = await attachments_checked(db, body.attachments, user, cid)
+    if any((item.get("mime") or "").startswith("audio/") for item in attachments):
+        if conv["kind"] == "private":
+            for peer in conv["members"]:
+                if peer != uid and not await privacy_rule_allows(db, peer, uid, "voice_messages"):
+                    raise HTTPException(403, "Ce membre n’accepte pas les messages vocaux de votre profil.")
     if body.reply_to:
         await get_message(db, conv, body.reply_to)
     forwarded = None
@@ -746,6 +766,8 @@ async def deliver_message(db, cid, body, user):
         if not source:
             raise HTTPException(404, "Message à transférer introuvable.")
         await member(db, source["conversation_id"], user)
+        if not await privacy_rule_allows(db, source["sender_id"], uid, "forwarded_messages"):
+            raise HTTPException(403, "L’auteur de ce message interdit son transfert.")
         forwarded = source["id"]
     stamp = now()
     delivered_by = await online_recipients(db, conv, uid)
