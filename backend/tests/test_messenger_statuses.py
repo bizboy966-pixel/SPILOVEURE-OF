@@ -114,6 +114,30 @@ def test_chat_profile_photo_can_be_updated_in_chat_session(messenger_app):
     assert stored["profile_photo"] == response.json()["profile_photo"]
 
 
+def test_chat_profile_details_save_independently_and_trim_values(messenger_app):
+    saved = call(messenger_app, "patch", "/profile/details", json={
+        "profile_name": "  Bizboy  ",
+        "profile_first_name": "  L'international  ",
+        "bio": "  Trader et marketeur  ",
+    })
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "ok": True,
+        "profile_name": "Bizboy",
+        "profile_first_name": "L'international",
+        "bio": "Trader et marketeur",
+    }
+
+    partial = call(messenger_app, "patch", "/profile/details", json={"bio": " Nouvelle bio "})
+    assert partial.status_code == 200
+    stored = asyncio.run(messenger_app[1].users.find_one({"id": "alice"}))
+    assert stored["profile_name"] == "Bizboy"
+    assert stored["profile_first_name"] == "L'international"
+    assert stored["bio"] == "Nouvelle bio"
+    assert call(messenger_app, "patch", "/profile/details", json={}).status_code == 400
+    assert call(messenger_app, "patch", "/profile/details", json={"bio": "x" * 161}).status_code == 422
+
+
 def test_contact_can_open_status_media_but_noncontact_cannot(messenger_app):
     uploaded = call(
         messenger_app, "post", "/feed/files",

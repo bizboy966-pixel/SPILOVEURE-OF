@@ -137,6 +137,32 @@ class ChatUsernameIn(BaseModel):
     username: str = Field(min_length=2, max_length=60)
 
 
+class ChatProfileDetailsIn(BaseModel):
+    profile_name: str | None = Field(default=None, max_length=80)
+    profile_first_name: str | None = Field(default=None, max_length=80)
+    bio: str | None = Field(default=None, max_length=160)
+
+
+@api.patch("/profile/details")
+async def update_chat_profile_details(body: ChatProfileDetailsIn, request: Request, user=Depends(chat_user)):
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(400, "Aucune information à enregistrer.")
+    updates = {key: (value or "").strip() for key, value in updates.items()}
+    db, uid = request.app.state.db, user["id"]
+    await db.users.update_one({"id": uid}, {"$set": updates})
+    recipients = {uid}
+    async for conv in db.spv_conversations.find({"members": uid}, {"members": 1}):
+        recipients.update(conv.get("members") or [])
+    contacts = await db.spv_contacts.find({
+        "$or": [{"user_id": uid}, {"peer_id": uid}],
+    }, {"user_id": 1, "peer_id": 1}).to_list(2000)
+    for row in contacts:
+        recipients.add(row["peer_id"] if row.get("user_id") == uid else row["user_id"])
+    await event(db, list(recipients), {"type": "profile"})
+    return {"ok": True, **updates}
+
+
 @api.patch("/profile")
 async def update_chat_profile(body: ChatUsernameIn, request: Request, user=Depends(chat_user)):
     db, uid = request.app.state.db, user["id"]

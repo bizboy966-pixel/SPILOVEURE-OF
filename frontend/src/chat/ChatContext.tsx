@@ -3,7 +3,20 @@ import { api, setChatUnauthorizedHandler } from "@/src/api";
 import { markChatLoggedOut } from "./chatLaunchState";
 import { activateChatOfflineCache, clearChatOfflineCache, clearLastChatOfflineCache } from "@/src/messenger/offlineCache";
 
-export type ChatUser = { id: string; username: string; account_username?: string; chat_username?: string; email?: string; profile_photo?: string };
+export type ChatUser = {
+  id: string;
+  username: string;
+  account_username?: string;
+  chat_username?: string;
+  email?: string;
+  phone?: string;
+  country?: string;
+  full_name?: string;
+  profile_name?: string;
+  profile_first_name?: string;
+  bio?: string;
+  profile_photo?: string;
+};
 type ChatContextType = { user: ChatUser | null; loading: boolean; sessionExpired: boolean; refresh: () => Promise<ChatUser | null>; logout: () => Promise<void> };
 const ChatContext = createContext<ChatContextType | null>(null);
 
