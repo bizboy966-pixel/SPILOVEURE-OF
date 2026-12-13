@@ -38,6 +38,7 @@ type Props = {
   onAppearanceChange?: (value: "light" | "dark") => void;
   onReduceMotionChange?: (value: boolean) => void;
   onHighContrastChange?: (value: boolean) => void;
+  onOpenProfileEdit?: () => void;
 };
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
@@ -55,7 +56,7 @@ const isProfileSection = (name: string): name is ProfileSection => [
   "Notifications", "Stockage et données",
 ].includes(name);
 
-export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange }: Props) {
+export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit }: Props) {
   const router = useRouter();
   const { logout, refresh: refreshChat } = useChat();
   const { lang, setLang, t } = useI18n();
@@ -403,7 +404,14 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       photo={user.profile_photo || undefined}
       dark={settings.appearance === "dark"}
       onPhotoPress={() => setPhotoOpen(true)}
-      onOpen={name => { if (isProfileSection(name)) { setError(""); setSection(name); } }}
+      onOpen={name => {
+        setError("");
+        if (name === "Compte" && onOpenProfileEdit) {
+          onOpenProfileEdit();
+          return;
+        }
+        if (isProfileSection(name)) setSection(name);
+      }}
     /> : <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail">
       <View style={styles.header}>
         <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>

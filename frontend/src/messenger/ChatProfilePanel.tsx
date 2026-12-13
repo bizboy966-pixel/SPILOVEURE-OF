@@ -31,6 +31,7 @@ type Props = {
 };
 
 type ProfileView = "profile" | "settings" | "edit";
+type EditReturnView = "profile" | "settings";
 type PublicationTab = "posts" | "archived";
 
 const blue = chatVisual.brand;
@@ -40,6 +41,7 @@ const muted = chatVisual.muted;
 export default function ChatProfilePanel(props: Props) {
   const { user } = props;
   const [view, setView] = useState<ProfileView>("profile");
+  const [editReturnView, setEditReturnView] = useState<EditReturnView>("profile");
   const [publicationTab, setPublicationTab] = useState<PublicationTab>("posts");
   const [photoOpen, setPhotoOpen] = useState(false);
   const [appState, setAppState] = useState(AppState.currentState);
@@ -72,9 +74,13 @@ export default function ChatProfilePanel(props: Props) {
   const handle = user.chat_username || user.username;
   const initials = displayName.trim().slice(0, 1).toLocaleUpperCase() || "?";
   const online = appState === "active";
+  const openEditInfo = (returnTo: EditReturnView) => {
+    setEditReturnView(returnTo);
+    setView("edit");
+  };
 
   if (view === "edit") {
-    return <ProfileEditInfoPanel user={user} onBack={() => setView("profile")} />;
+    return <ProfileEditInfoPanel user={user} onBack={() => setView(editReturnView)} />;
   }
 
   if (view === "settings") {
@@ -94,6 +100,7 @@ export default function ChatProfilePanel(props: Props) {
         <ProfileSettingsPanel
           key="settings"
           {...props}
+          onOpenProfileEdit={() => openEditInfo("settings")}
         />
       </View>
     );
@@ -136,7 +143,7 @@ export default function ChatProfilePanel(props: Props) {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionCard}
-            onPress={() => setView("edit")}
+            onPress={() => openEditInfo("profile")}
             accessibilityRole="button"
             testID="chat-profile-edit-info"
           >
