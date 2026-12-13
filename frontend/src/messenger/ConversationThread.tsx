@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Animated, AppState, Easing, Image, Keyboard, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import Svg, { Path } from "react-native-svg";
 import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
@@ -2022,25 +2021,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   : "#d4e9c7"
               : "#e1e7ed";
           const bubble = <View style={[styles.bubbleFrame, own ? styles.ownBubbleFrame : styles.otherBubbleFrame]}>
-            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
-              width={12}
-              height={12}
-              viewBox="0 0 12 12"
-              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-            >
-              <Path
-                d={own
-                  ? "M 0 0 C 1 5 6 10 12 12 C 9 9 8 4 8 0 Z"
-                  : "M 12 0 C 11 5 6 10 0 12 C 3 9 4 4 4 0 Z"}
-                fill={bubbleColor}
-                stroke={bubbleBorderColor}
-                strokeWidth={1}
-                strokeLinejoin="round"
-              />
-            </Svg>}
             <View
              style={[
                styles.bubble, own ? styles.ownBubble : styles.otherBubble,
@@ -2569,15 +2549,13 @@ const styles = StyleSheet.create({
   historyError: { alignSelf: "center", backgroundColor: "#fff3f1", paddingVertical: 9, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: "#f1d7d5" }, historyErrorText: { color: "#b63d45", fontSize: 12, fontWeight: "700" },
   empty: { flex: 1, minHeight: 240, justifyContent: "center", alignItems: "center" }, emptyTitle: { fontSize: 17, color: ink, fontWeight: "800" }, emptyText: { marginTop: 7, color: muted, fontSize: 13 },
   bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" },
-  bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1, overflow: "visible" },
+  bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1 },
   ownBubbleFrame: { alignSelf: "flex-end" }, otherBubbleFrame: { alignSelf: "flex-start" },
-  bubbleTail: { position: "absolute", bottom: -4, zIndex: 0 },
-  ownBubbleTail: { right: -5 }, otherBubbleTail: { left: -5 },
   bubble: { maxWidth: "100%", minWidth: 0, flexShrink: 1, position: "relative", zIndex: 1, borderRadius: 16, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 3, elevation: 1 },
   stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0 },
   emojiBubble: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6 },
-  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7", borderBottomRightRadius: 5 },
-  otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed", borderBottomLeftRadius: 5 },
+  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7" },
+  otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed" },
   sender: { fontSize: 11, color: blue, fontWeight: "800", marginBottom: 4, maxWidth: "100%", flexShrink: 1 }, messageText: ({ color: "#172016", fontSize: 15, lineHeight: 22, maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere", wordBreak: "break-word" } as any), linkText: { color: blue, textDecorationLine: "underline" }, deleted: { color: muted, fontStyle: "italic" }, forwarded: { fontSize: 10, color: muted, marginBottom: 4 },
   replyQuote: { borderLeftWidth: 3, borderColor: blue, paddingLeft: 8, paddingVertical: 4, marginBottom: 6, backgroundColor: "rgba(23,105,232,.055)", borderTopRightRadius: 7, borderBottomRightRadius: 7, maxWidth: "100%", minWidth: 0 },
   statusReplyCard: { maxWidth: "100%", minWidth: 0, marginBottom: 6, padding: 7, borderLeftWidth: 3, borderLeftColor: blue, borderRadius: 8, backgroundColor: "rgba(23,105,232,.06)" },
