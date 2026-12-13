@@ -530,9 +530,9 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
 }
 
 const styles = StyleSheet.create({
-  wrapper: { borderWidth: 1, borderColor: "#e1e7ef", borderRadius: 15, backgroundColor: "#fffefa", marginVertical: 10, overflow: "hidden" },
+  wrapper: { borderWidth: 1, borderColor: chatVisual.border, borderRadius: 17, backgroundColor: chatVisual.surface, marginVertical: 10, overflow: "hidden" },
   collapsible: { minHeight: 66, flexDirection: "row", alignItems: "center", paddingHorizontal: 15, gap: 11 },
-  headingIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#edf4ff", alignItems: "center", justifyContent: "center" },
+  headingIcon: { width: 36, height: 36, borderRadius: 13, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center" },
   headingCopy: { flex: 1 }, heading: { color: ink, fontWeight: "800", fontSize: 13 }, headingSub: { color: muted, fontSize: 11, marginTop: 2 },
   body: { paddingHorizontal: 15, paddingBottom: 15, borderTopWidth: 1, borderColor: "#e8edf3" },
   loading: { minHeight: 80, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },

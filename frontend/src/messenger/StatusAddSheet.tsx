@@ -279,7 +279,7 @@ export default function StatusAddSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,.62)",
+    backgroundColor: "rgba(15,31,52,.46)",
     justifyContent: "flex-end",
     alignItems: "center",
   },
@@ -287,9 +287,9 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 620,
     height: "94%",
-    backgroundColor: "#fff",
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    backgroundColor: chatVisual.surface,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     overflow: "hidden",
     position: "relative",
   },
@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: "#eaf2ff",
+    backgroundColor: chatVisual.surfaceBlue,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -382,7 +382,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: chatVisual.surfaceSoft,
   },
   folderOptionActive: {
     backgroundColor: chatVisual.brand,
@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#f0f6ff",
+    backgroundColor: chatVisual.surfaceBlue,
   },
   cameraLabel: {
     color: "#25364b",

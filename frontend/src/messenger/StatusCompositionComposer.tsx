@@ -285,8 +285,8 @@ export default function StatusCompositionComposer({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(0,0,0,.65)" },
-  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden", paddingBottom: 10 },
+  backdrop: { flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(15,31,52,.46)" },
+  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: chatVisual.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: "hidden", paddingBottom: 10 },
   handle: { alignSelf: "center", width: 38, height: 4, borderRadius: 2, backgroundColor: "#cbd5e1", marginTop: 10, marginBottom: 8 },
   header: { minHeight: 54, flexDirection: "row", alignItems: "center", paddingHorizontal: 12 },
   backBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
