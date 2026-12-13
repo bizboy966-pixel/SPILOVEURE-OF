@@ -505,17 +505,17 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, minHeight: 0, backgroundColor: "#f4f7fb" },
-  detail: { flex: 1, minHeight: 0, backgroundColor: "#f4f7fb", paddingHorizontal: 18, paddingTop: 22 },
+  root: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
+  detail: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas, paddingHorizontal: 18, paddingTop: 22 },
   detailContent: { paddingBottom: 120 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 16 },
-  back: { width: 42, height: 42, borderRadius: 13, backgroundColor: "#edf4ff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#dfe8f5" },
-  title: { flex: 1, color: ink, fontSize: 20, fontWeight: "800", letterSpacing: -0.45 },
-  info: { flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#fffefa", borderRadius: 14, padding: 14, marginVertical: 8, borderWidth: 1, borderColor: "#e2e8f0" },
+  back: { width: 42, height: 42, borderRadius: 14, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: chatVisual.border },
+  title: { flex: 1, color: ink, fontSize: 21, fontWeight: "800", letterSpacing: -0.45 },
+  info: { flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: chatVisual.surface, borderRadius: 16, padding: 15, marginVertical: 8, borderWidth: 1, borderColor: chatVisual.border },
   infoCopy: { flex: 1, minWidth: 0 },
   rowTitle: { color: ink, fontSize: 14, fontWeight: "700" },
   secondary: { color: muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  settingRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1, borderColor: "#e5ebf2", paddingVertical: 10 },
+  settingRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1, borderColor: chatVisual.border, paddingVertical: 10 },
   switch: { width: 40, height: 23, borderRadius: 14, backgroundColor: "#d3d9e2", padding: 3, justifyContent: "center" },
   switchOn: { backgroundColor: blue },
   knob: { width: 17, height: 17, backgroundColor: "#fff", borderRadius: 9 },

@@ -319,8 +319,8 @@ export default function StatusMusicComposer({ visible, onClose, onPublish }: Pro
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,.65)", justifyContent: "flex-end", alignItems: "center" },
-  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden", paddingBottom: 8 },
+  backdrop: { flex: 1, backgroundColor: "rgba(15,31,52,.46)", justifyContent: "flex-end", alignItems: "center" },
+  sheet: { width: "100%", maxWidth: 620, height: "96%", backgroundColor: chatVisual.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: "hidden", paddingBottom: 8 },
   handle: { alignSelf: "center", width: 38, height: 4, borderRadius: 2, backgroundColor: "#cbd5e1", marginTop: 10, marginBottom: 8 },
   header: { height: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12 },
   closeBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
@@ -328,7 +328,7 @@ const styles = StyleSheet.create({
   doneButton: { minWidth: 78, height: 38, borderRadius: 20, backgroundColor: chatVisual.brand, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
   doneText: { color: "#fff", fontSize: 14, fontWeight: "700" },
   disabled: { opacity: 0.4 },
-  search: { flexDirection: "row", alignItems: "center", gap: 10, height: 54, backgroundColor: "#f2f6fc", borderRadius: 28, marginHorizontal: 16, paddingHorizontal: 16 },
+  search: { flexDirection: "row", alignItems: "center", gap: 10, height: 50, backgroundColor: chatVisual.surfaceSoft, borderWidth: 1, borderColor: chatVisual.border, borderRadius: 16, marginHorizontal: 16, paddingHorizontal: 16 },
   searchInput: { flex: 1, color: "#24364b", fontSize: 15, outlineStyle: "none" as any },
   sourceHint: { color: "#68778b", fontSize: 11, marginTop: 7, marginHorizontal: 20 },
   sourceRow: { paddingHorizontal: 16, paddingTop: 8 },

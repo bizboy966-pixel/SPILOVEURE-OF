@@ -725,12 +725,12 @@ export function ChatAccessLockScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: chatVisual.canvas },
-  header: { minHeight: 58, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: chatVisual.border, backgroundColor: chatVisual.canvas, gap: 10 },
+  header: { minHeight: 62, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: chatVisual.border, backgroundColor: chatVisual.canvas, gap: 10 },
   backButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   headerTitle: { flex: 1, color: ink, fontSize: 20, fontWeight: "800" },
   content: { padding: 14, paddingBottom: 125, gap: 12 },
-  card: { backgroundColor: chatVisual.surface, borderRadius: chatVisual.radiusLg, paddingHorizontal: 16, paddingTop: 15, paddingBottom: 7, borderWidth: 1, borderColor: chatVisual.border },
-  sectionTitle: { color: blue, fontSize: 15, fontWeight: "800", marginBottom: 9 },
+  card: { backgroundColor: chatVisual.surface, borderRadius: chatVisual.radiusLg, paddingHorizontal: 17, paddingTop: 16, paddingBottom: 8, borderWidth: 1, borderColor: chatVisual.border },
+  sectionTitle: { color: blue, fontSize: 14, fontWeight: "800", marginBottom: 10, letterSpacing: 0.15 },
   settingRow: { minHeight: 62, flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: chatVisual.border, gap: 10 },
   rowIcon: { width: 33, height: 33, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: chatVisual.surfaceBlue },
   securityIcon: { backgroundColor: chatVisual.surfaceSoft },
