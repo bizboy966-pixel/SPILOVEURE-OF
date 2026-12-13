@@ -32,6 +32,7 @@ type Settings = {
 type StorageUsage = { file_count: number; used_bytes: number; daily_upload_limit_bytes: number; max_file_bytes: number };
 type Props = {
   user: { id: string; username: string; account_username?: string; chat_username?: string; email?: string; phone?: string; country?: string; profile_photo?: string };
+  initialSection?: ProfileSection;
   onOpenContacts?: () => void;
   onOpenChats?: () => void;
   onAppearanceChange?: (value: "light" | "dark") => void;
@@ -54,11 +55,11 @@ const isProfileSection = (name: string): name is ProfileSection => [
   "Notifications", "Stockage et données",
 ].includes(name);
 
-export default function ProfileSettingsPanel({ user, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange }: Props) {
+export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange }: Props) {
   const router = useRouter();
   const { logout, refresh: refreshChat } = useChat();
   const { lang, setLang, t } = useI18n();
-  const [section, setSection] = useState<ProfileSection | null>(null);
+  const [section, setSection] = useState<ProfileSection | null>(initialSection || null);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>({
     show_presence: true, allow_contacts: true, appearance: "light",

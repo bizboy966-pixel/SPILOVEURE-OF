@@ -6,7 +6,7 @@ import { messengerApi } from "./api";
 import type { Attachment, ContactState, Person, Post } from "./types";
 import StatusStories from "./StatusStories";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
-import ProfileSettingsPanel from "./ProfileSettingsPanel";
+import ChatProfilePanel from "./ChatProfilePanel";
 import { chatVisual } from "./chatVisualTokens";
 import { isNativePhoneContactsAvailable, readDevicePhoneContacts, requestPhoneContactsPermission, syncNativeChatActions } from "./phoneContacts";
 
@@ -252,7 +252,7 @@ type ProfileProps = {
   onHighContrastChange?: (value: boolean) => void;
 };
 export function ProfilePanel(props: ProfileProps) {
-  return <ProfileSettingsPanel {...props} />;
+  return <ChatProfilePanel {...props} />;
 }
 
 const styles = StyleSheet.create({

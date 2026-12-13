@@ -1,0 +1,301 @@
+import React, { useState } from "react";
+import { AppState, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
+import ProfileSettingsPanel from "./ProfileSettingsPanel";
+import ProfileEditInfoPanel from "./ProfileEditInfoPanel";
+import { chatVisual } from "./chatVisualTokens";
+
+type ProfileUser = {
+  id: string;
+  username: string;
+  account_username?: string;
+  chat_username?: string;
+  email?: string;
+  phone?: string;
+  country?: string;
+  profile_photo?: string;
+  full_name?: string;
+  profile_name?: string;
+  profile_first_name?: string;
+  bio?: string;
+};
+
+type Props = {
+  user: ProfileUser;
+  onOpenContacts?: () => void;
+  onOpenChats?: () => void;
+  onAppearanceChange?: (value: "light" | "dark") => void;
+  onReduceMotionChange?: (value: boolean) => void;
+};
+
+type ProfileView = "profile" | "settings" | "edit";
+type PublicationTab = "posts" | "archived";
+
+const blue = chatVisual.brand;
+const ink = chatVisual.ink;
+const muted = chatVisual.muted;
+
+export default function ChatProfilePanel(props: Props) {
+  const { user } = props;
+  const [view, setView] = useState<ProfileView>("profile");
+  const [publicationTab, setPublicationTab] = useState<PublicationTab>("posts");
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [appState, setAppState] = useState(AppState.currentState);
+  const [publicationNotice, setPublicationNotice] = useState("");
+
+  React.useEffect(() => {
+    const subscription = AppState.addEventListener("change", setAppState);
+    return () => subscription.remove();
+  }, []);
+
+  const displayName = [user.profile_name, user.profile_first_name].filter(Boolean).join(" ")
+    || user.full_name?.trim()
+    || user.account_username
+    || user.username;
+  const handle = user.chat_username || user.username;
+  const initials = displayName.trim().slice(0, 1).toLocaleUpperCase() || "?";
+  const online = appState === "active";
+
+  if (view === "edit") {
+    return <ProfileEditInfoPanel user={user} onBack={() => setView("profile")} />;
+  }
+
+  if (view === "settings") {
+    return (
+      <View style={styles.settingsScreen}>
+        <View style={styles.settingsHeader}>
+          <TouchableOpacity
+            onPress={() => setView("profile")}
+            accessibilityRole="button"
+            accessibilityLabel="Retour au profil"
+            style={styles.backButton}
+          >
+            <Ionicons name="arrow-back" size={20} color={blue} />
+          </TouchableOpacity>
+          <Text style={styles.settingsTitle}>Paramètres</Text>
+        </View>
+        <ProfileSettingsPanel
+          key="settings"
+          {...props}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root} testID="chat-profile-page">
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        testID="chat-profile-scroll"
+      >
+        <View style={styles.profileIntro}>
+          <View style={styles.avatarWrap}>
+            {user.profile_photo ? (
+              <Image source={{ uri: user.profile_photo }} style={styles.avatar} />
+            ) : (
+              <View style={styles.avatarFallback}>
+                <Text style={styles.avatarInitial}>{initials}</Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.name} numberOfLines={2}>{displayName}</Text>
+          <View style={styles.presenceLine}>
+            <View style={[styles.presenceDot, online ? styles.presenceDotOnline : styles.presenceDotOffline]} />
+            <Text style={styles.presenceText}>{online ? "En ligne" : "Hors ligne"}</Text>
+          </View>
+        </View>
+
+        <View style={styles.actions}>
+          <TouchableOpacity
+            style={styles.actionCard}
+            onPress={() => setPhotoOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Définir ou remplacer la photo de profil"
+            testID="chat-profile-set-photo"
+          >
+            <Ionicons name="camera-outline" size={26} color="#101820" />
+            <Text style={styles.actionLabel}>Définir</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.actionCard}
+            onPress={() => setView("edit")}
+            accessibilityRole="button"
+            testID="chat-profile-edit-info"
+          >
+            <Ionicons name="create-outline" size={26} color="#101820" />
+            <Text style={styles.actionLabel}>Modifier les infos</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.actionCard}
+            onPress={() => setView("settings")}
+            accessibilityRole="button"
+            testID="chat-profile-open-settings"
+          >
+            <Ionicons name="settings-outline" size={26} color="#101820" />
+            <Text style={styles.actionLabel}>Paramètres</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.infoCard}>
+          <View style={styles.infoBlock}>
+            <Text style={styles.infoValue}>{user.phone?.trim() || "Non renseigné"}</Text>
+            <Text style={styles.infoLabel}>Mobile</Text>
+          </View>
+          <View style={styles.infoBlock}>
+            <Text style={styles.bioValue}>{user.bio?.trim() || "Aucune bio renseignée"}</Text>
+            <Text style={styles.infoLabel}>Bio</Text>
+          </View>
+          <View style={[styles.infoBlock, styles.lastInfoBlock]}>
+            <Text style={styles.infoValue}>@{handle}</Text>
+            <Text style={styles.infoLabel}>Nom d’utilisateur</Text>
+          </View>
+        </View>
+
+        <View style={styles.publicationSection}>
+          <View style={styles.publicationTabs} accessibilityRole="tablist">
+            <TouchableOpacity
+              onPress={() => { setPublicationTab("posts"); setPublicationNotice(""); }}
+              style={[styles.publicationTab, publicationTab === "posts" && styles.publicationTabSelected]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: publicationTab === "posts" }}
+              testID="chat-profile-publications-tab"
+            >
+              <Text style={[styles.publicationTabText, publicationTab === "posts" && styles.publicationTabTextSelected]}>Publications</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => { setPublicationTab("archived"); setPublicationNotice(""); }}
+              style={[styles.publicationTab, publicationTab === "archived" && styles.publicationTabSelected]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: publicationTab === "archived" }}
+              testID="chat-profile-archived-tab"
+            >
+              <Text style={[styles.publicationTabText, publicationTab === "archived" && styles.publicationTabTextSelected]}>Publications archivées</Text>
+            </TouchableOpacity>
+          </View>
+
+          {publicationTab === "posts" && (
+            <TouchableOpacity
+              style={styles.addPublication}
+              onPress={() => setPublicationNotice("La création des publications sera configurée dans une prochaine étape.")}
+              accessibilityRole="button"
+              testID="chat-profile-add-publication"
+            >
+              <Ionicons name="camera-outline" size={20} color="#fff" />
+              <Text style={styles.addPublicationText}>Ajouter une publication</Text>
+            </TouchableOpacity>
+          )}
+
+          {publicationNotice ? <Text style={styles.notice}>{publicationNotice}</Text> : null}
+          <View style={styles.emptyPublication}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name={publicationTab === "posts" ? "images-outline" : "archive-outline"} size={26} color="#8d98a8" />
+            </View>
+            <Text style={styles.emptyTitle}>
+              {publicationTab === "posts" ? "Aucune publication" : "Aucune publication archivée"}
+            </Text>
+            <Text style={styles.emptyDescription}>
+              {publicationTab === "posts"
+                ? "Vos publications apparaîtront ici."
+                : "Les publications archivées apparaîtront ici."}
+            </Text>
+          </View>
+        </View>
+      </ScrollView>
+      <ProfilePhotoManager mode="chat" visible={photoOpen} onClose={() => setPhotoOpen(false)} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, minHeight: 0, backgroundColor: "#f1f1f5" },
+  content: { paddingHorizontal: 15, paddingTop: 25, paddingBottom: 34 },
+  profileIntro: { alignItems: "center", paddingHorizontal: 12 },
+  avatarWrap: {
+    width: 124,
+    height: 124,
+    borderRadius: 62,
+    overflow: "hidden",
+    backgroundColor: "#e4e7ed",
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.86)",
+  },
+  avatar: { width: "100%", height: "100%" },
+  avatarFallback: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: chatVisual.surfaceBlue },
+  avatarInitial: { color: blue, fontWeight: "800", fontSize: 46 },
+  name: { color: "#1d1e22", fontSize: 24, fontWeight: "800", textAlign: "center", marginTop: 17, letterSpacing: -0.45 },
+  presenceLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 6 },
+  presenceDot: { width: 9, height: 9, borderRadius: 5 },
+  presenceDotOnline: { backgroundColor: chatVisual.success },
+  presenceDotOffline: { backgroundColor: "#9aa2ad" },
+  presenceText: { color: muted, fontSize: 15 },
+  actions: { flexDirection: "row", gap: 9, marginTop: 24 },
+  actionCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 70,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: chatVisual.surface,
+    borderRadius: 18,
+    paddingHorizontal: 4,
+    paddingVertical: 9,
+  },
+  actionLabel: { color: "#17191d", fontSize: 12, fontWeight: "600", textAlign: "center", marginTop: 3 },
+  infoCard: {
+    backgroundColor: chatVisual.surface,
+    borderRadius: 21,
+    paddingHorizontal: 21,
+    paddingTop: 15,
+    marginTop: 18,
+  },
+  infoBlock: { paddingTop: 1, paddingBottom: 14 },
+  lastInfoBlock: { paddingBottom: 17 },
+  infoValue: { color: "#24262b", fontSize: 18, lineHeight: 24 },
+  bioValue: { color: "#24262b", fontSize: 16, lineHeight: 23 },
+  infoLabel: { color: muted, fontSize: 14, lineHeight: 20, marginTop: 3 },
+  publicationSection: { marginTop: 23 },
+  publicationTabs: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 5,
+    borderRadius: 26,
+    backgroundColor: chatVisual.surface,
+  },
+  publicationTab: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 21, paddingHorizontal: 7 },
+  publicationTabSelected: { backgroundColor: "#e3eff7" },
+  publicationTabText: { color: "#7c8188", fontSize: 13, fontWeight: "700", textAlign: "center" },
+  publicationTabTextSelected: { color: "#438bb5" },
+  addPublication: {
+    minHeight: 48,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 16,
+    borderRadius: 25,
+    paddingHorizontal: 22,
+    backgroundColor: blue,
+  },
+  addPublicationText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+  notice: { color: "#536274", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 10, paddingHorizontal: 12 },
+  emptyPublication: { minHeight: 180, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, marginTop: 8 },
+  emptyIcon: { width: 54, height: 54, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: "#e8ebf0" },
+  emptyTitle: { color: ink, fontSize: 15, fontWeight: "700", marginTop: 12 },
+  emptyDescription: { color: muted, fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 5 },
+  settingsScreen: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
+  settingsHeader: {
+    minHeight: 63,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: chatVisual.border,
+  },
+  backButton: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: chatVisual.surfaceBlue },
+  settingsTitle: { color: ink, fontSize: 19, fontWeight: "800" },
+});
