@@ -2176,9 +2176,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
               />)}
             </View>
             {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
-              width={18}
-              height={18}
-              viewBox="0 0 18 18"
+              width={12}
+              height={12}
+              viewBox="0 0 12 12"
               style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
               pointerEvents="none"
               accessibilityElementsHidden
@@ -2186,22 +2186,22 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             >
               <Path
                 d={own
-                  ? "M 0 0 C 2 6 8 14 17 17 C 13 13 10 7 10 0 Z"
-                  : "M 18 0 C 16 6 10 14 1 17 C 5 13 8 7 8 0 Z"}
+                  ? "M 0 0 C 1 5 6 10 12 12 C 9 9 8 4 8 0 Z"
+                  : "M 12 0 C 11 5 6 10 0 12 C 3 9 4 4 4 0 Z"}
                 fill={bubbleColor}
               />
               <Path
-                d={own ? "M 0 0 C 2 6 8 14 17 17" : "M 18 0 C 16 6 10 14 1 17"}
+                d={own ? "M 0 0 C 1 5 6 10 12 12" : "M 12 0 C 11 5 6 10 0 12"}
                 fill="none"
                 stroke={bubbleBorderColor}
-                strokeWidth={1.15}
+                strokeWidth={1}
                 strokeLinecap="round"
               />
               <Path
-                d={own ? "M 17 17 C 13 13 10 7 10 0" : "M 1 17 C 5 13 8 7 8 0"}
+                d={own ? "M 12 12 C 9 9 8 4 8 0" : "M 0 12 C 3 9 4 4 4 0"}
                 fill="none"
                 stroke={bubbleBorderColor}
-                strokeWidth={1.15}
+                strokeWidth={1}
                 strokeLinecap="round"
               />
             </Svg>}
@@ -2582,8 +2582,8 @@ const styles = StyleSheet.create({
   bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" },
   bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1, overflow: "visible" },
   ownBubbleFrame: { alignSelf: "flex-end" }, otherBubbleFrame: { alignSelf: "flex-start" },
-  bubbleTail: { position: "absolute", bottom: -4, zIndex: 2 },
-  ownBubbleTail: { right: -8 }, otherBubbleTail: { left: -8 },
+  bubbleTail: { position: "absolute", bottom: -3, zIndex: 2 },
+  ownBubbleTail: { right: -6 }, otherBubbleTail: { left: -6 },
   bubble: { maxWidth: "100%", minWidth: 0, flexShrink: 1, position: "relative", zIndex: 1, borderRadius: 16, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 3, elevation: 1 },
   stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0 },
   emojiBubble: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6 },
