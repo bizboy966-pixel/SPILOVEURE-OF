@@ -1920,13 +1920,44 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           const mediaOnlyMessage = mediaFiles.length === 1 && !message.text && !message.reply_to
             && !message.forwarded_from && !message.status_reply && !stickerFiles.length;
           const hasStickerAttachment = stickerFiles.length > 0;
-          const bubble = <View
+          const emojiOnlyMessage = Boolean(message.text && isEmojiOnlyMessage(message.text));
+          const bubbleColor = stickerOnlyMessage ? "transparent" : own ? ownBubbleColor : darkMode ? "#263244" : "#fff";
+          const bubbleBorderColor = darkMode
+            ? "#3a4759"
+            : own
+              ? visualSettings.message_color === "blue"
+                ? "#bfd7fb"
+                : visualSettings.message_color === "gold"
+                  ? "#ecd9ad"
+                  : "#d4e9c7"
+              : "#e1e7ed";
+          const bubble = <View style={[styles.bubbleFrame, own ? styles.ownBubbleFrame : styles.otherBubbleFrame]}>
+            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
+              width={14}
+              height={14}
+              viewBox="0 0 14 14"
+              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            >
+              <Path
+                d={own
+                  ? "M 0 0 C 2 5 6 10 13 13 C 9 10 8 5 8 0 Z"
+                  : "M 14 0 C 12 5 8 10 1 13 C 5 10 6 5 6 0 Z"}
+                fill={bubbleColor}
+                stroke={bubbleBorderColor}
+                strokeWidth={1}
+                strokeLinejoin="round"
+              />
+            </Svg>}
+            <View
              style={[
                styles.bubble, own ? styles.ownBubble : styles.otherBubble,
                stickerOnlyMessage && styles.stickerBubble,
+               emojiOnlyMessage && styles.emojiBubble,
                mediaOnlyMessage && { padding: 3, paddingBottom: 3, borderRadius: 13 },
-               { backgroundColor: stickerOnlyMessage ? "transparent" : own ? ownBubbleColor : darkMode ? "#263244" : "#fff" },
-               darkMode && { borderColor: "#3a4759" },
+               { backgroundColor: bubbleColor, borderColor: bubbleBorderColor },
                 focusedMessageId === message.id && styles.focusedBubble,
              ]}
             accessibilityRole="text"
@@ -2072,7 +2103,8 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 onPress={() => void action(message, "reaction", { emoji })}
                 testID={`messenger-message-reaction-${message.id}-${emoji}`}
               />)}
-            </View>;
+            </View>
+          </View>;
           const handleMessageLayout = (event: any) => {
             messageLayoutY.current.set(message.id, event.nativeEvent.layout.y);
             if (pendingScrollRestore.current?.message_id === message.id) {
@@ -2463,8 +2495,16 @@ const styles = StyleSheet.create({
   older: { alignSelf: "center", backgroundColor: "rgba(255,255,255,.88)", borderWidth: 1, borderColor: "rgba(16,32,66,.09)", borderRadius: 18, paddingVertical: 8, paddingHorizontal: 14 }, olderText: { color: blue, fontSize: 12, fontWeight: "700" },
   historyError: { alignSelf: "center", backgroundColor: "#fff3f1", paddingVertical: 9, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: "#f1d7d5" }, historyErrorText: { color: "#b63d45", fontSize: 12, fontWeight: "700" },
   empty: { flex: 1, minHeight: 240, justifyContent: "center", alignItems: "center" }, emptyTitle: { fontSize: 17, color: ink, fontWeight: "800" }, emptyText: { marginTop: 7, color: muted, fontSize: 13 },
-  bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" }, bubble: { maxWidth: "88%", minWidth: 0, flexShrink: 1, position: "relative", borderRadius: 17, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)" }, stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0 },
-  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7", borderBottomRightRadius: 4 }, otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed", borderBottomLeftRadius: 4 },
+  bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" },
+  bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1 },
+  ownBubbleFrame: { alignSelf: "flex-end" }, otherBubbleFrame: { alignSelf: "flex-start" },
+  bubbleTail: { position: "absolute", bottom: 2, zIndex: 0 },
+  ownBubbleTail: { right: -5 }, otherBubbleTail: { left: -5 },
+  bubble: { maxWidth: "100%", minWidth: 0, flexShrink: 1, position: "relative", zIndex: 1, borderRadius: 16, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 3, elevation: 1 },
+  stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0 },
+  emojiBubble: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6 },
+  ownBubble: { alignSelf: "flex-end", backgroundColor: chatVisual.sentBubble, borderColor: "#d4e9c7", borderBottomRightRadius: 5 },
+  otherBubble: { alignSelf: "flex-start", backgroundColor: chatVisual.receivedBubble, borderColor: "#e1e7ed", borderBottomLeftRadius: 5 },
   sender: { fontSize: 11, color: blue, fontWeight: "800", marginBottom: 4, maxWidth: "100%", flexShrink: 1 }, messageText: ({ color: "#172016", fontSize: 15, lineHeight: 22, maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere", wordBreak: "break-word" } as any), linkText: { color: blue, textDecorationLine: "underline" }, deleted: { color: muted, fontStyle: "italic" }, forwarded: { fontSize: 10, color: muted, marginBottom: 4 },
   replyQuote: { borderLeftWidth: 3, borderColor: blue, paddingLeft: 8, paddingVertical: 4, marginBottom: 6, backgroundColor: "rgba(23,105,232,.055)", borderTopRightRadius: 7, borderBottomRightRadius: 7, maxWidth: "100%", minWidth: 0 },
   statusReplyCard: { maxWidth: "100%", minWidth: 0, marginBottom: 6, padding: 7, borderLeftWidth: 3, borderLeftColor: blue, borderRadius: 8, backgroundColor: "rgba(23,105,232,.06)" },
@@ -2476,7 +2516,7 @@ const styles = StyleSheet.create({
    replyQuoteSender: ({ color: blue, fontSize: 11, fontWeight: "800", maxWidth: "100%", flexShrink: 1, overflowWrap: "anywhere" } as any),
    fileChip: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#f2f6fd", borderRadius: 10, padding: 9, marginTop: 5, maxWidth: "100%", minWidth: 0 }, fileChipOnce: { backgroundColor: "#eef5ff", borderWidth: 1, borderColor: "#c7ddff" }, voiceOnceCard: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 44, borderRadius: 12, backgroundColor: "#eef5ff", borderWidth: 1, borderColor: "#c7ddff", paddingHorizontal: 10, paddingVertical: 7 }, onceBadgeCircle: { width: 22, height: 22, borderRadius: 11, backgroundColor: blue, alignItems: "center", justifyContent: "center", flexShrink: 0 }, onceBadgeCircleText: { color: "#fff", fontSize: 11, fontWeight: "900" }, voiceOnceTitle: { color: ink, fontSize: 13, fontWeight: "800" }, voiceOnceSub: { color: blue, fontSize: 10, fontWeight: "700", marginTop: 1 }, onceSenderTag: { alignSelf: "flex-start", backgroundColor: "#e6f0ff", borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2, marginBottom: 3 }, onceSenderTagText: { color: blue, fontSize: 10, fontWeight: "800" }, mediaGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 4, maxWidth: "100%", minWidth: 0 }, ownMediaGroup: { alignSelf: "flex-end", alignItems: "flex-end" }, otherMediaGroup: { alignSelf: "flex-start", alignItems: "flex-start" }, stickerGroup: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, maxWidth: "100%", minWidth: 0 }, ownStickerGroup: { alignSelf: "flex-end", justifyContent: "flex-end" }, otherStickerGroup: { alignSelf: "flex-start", justifyContent: "flex-start" }, ownAttachment: { alignSelf: "flex-end" }, voiceCard: { width: 224, maxWidth: "100%", minWidth: 0, borderRadius: 14, paddingHorizontal: 0, marginTop: 4, alignSelf: "flex-start" }, voiceLoad: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 42, borderRadius: 14, backgroundColor: "#edf2fa", paddingHorizontal: 12 }, voiceLoadError: { width: "100%", maxWidth: 280, gap: 4 }, voiceLoadErrorText: { color: "#a33b35", fontSize: 11, lineHeight: 15, paddingHorizontal: 6 }, sendFailure: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: 280, paddingTop: 3 }, sendFailureText: { color: "#a33b35", fontSize: 11, lineHeight: 15, textAlign: "right" }, offlinePending: { alignSelf: "flex-end", paddingTop: 3, color: "#8a6a2b", fontSize: 11 }, offlineAttachmentHint: { color: "#748198", fontSize: 11, lineHeight: 15, marginTop: 4 }, onceOpened: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 14, backgroundColor: "#edf2fa" }, onceOpenedText: { flex: 1, color: "#66865e", fontSize: 13, fontWeight: "700" }, fileLabel: { flex: 1, fontSize: 13, color: ink },
   meta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 5 }, time: { fontSize: 10, color: "#71836d" }, receipt: { color: "#71836d", fontSize: 11, fontWeight: "700" }, receiptDelivered: { color: "#71836d" }, receiptRead: { color: blue }, pendingClockWrap: { width: 13, height: 13, alignItems: "center", justifyContent: "center" }, retryText: { color: "#c33", fontWeight: "800", fontSize: 10 },
-  reactionChip: { alignSelf: "flex-start", marginTop: 3, borderRadius: 12, borderWidth: 1, borderColor: "#e4e9ef", backgroundColor: "#fff" }, reactionChipMine: { borderColor: "#8db4f3", backgroundColor: "#edf4ff" }, reaction: { color: ink, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2 },
+  reactionChip: { alignSelf: "flex-start", marginTop: 4, borderRadius: 14, borderWidth: 1, borderColor: "#e1e7ed", backgroundColor: "#fff", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 2, elevation: 1 }, reactionChipMine: { borderColor: "#a9c8f5", backgroundColor: "#edf4ff" }, reaction: { color: ink, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3 },
   uploadingText: { color: muted, fontSize: 11, marginTop: 3, alignSelf: "flex-end" },
   focusedBubble: { borderColor: "#2684ff", borderWidth: 2 },
   replyBanner: { backgroundColor: "#fffefa", borderTopWidth: 1, borderColor: "#e2e8f0", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 9, gap: 8 }, replyBannerCopy: { flex: 1, borderLeftWidth: 3, borderColor: blue, paddingLeft: 9 }, replyBannerLabel: { color: blue, fontSize: 11, fontWeight: "800" }, replyBannerText: { color: muted, fontSize: 12, flex: 1 },

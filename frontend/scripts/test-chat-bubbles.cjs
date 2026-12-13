@@ -38,6 +38,18 @@ test("text stays multiline and wrapping while receipt meanings stay unchanged", 
   assert.match(source, /read \|\| delivered \? "✓✓" : "✓"/);
   assert.match(source, /maxWidth: "88%"/);
 });
+test("written and emoji bubbles get outlined lower-corner tails without boxing standalone stickers", () => {
+  const source = read("messenger/ConversationThread.tsx");
+  assert.match(source, /!stickerOnlyMessage && !mediaOnlyMessage && <Svg/);
+  assert.match(source, /M 0 0 C 2 5 6 10 13 13/);
+  assert.match(source, /M 14 0 C 12 5 8 10 1 13/);
+  assert.match(source, /emojiOnlyMessage && styles\.emojiBubble/);
+  assert.match(source, /ownBubbleTail: \{ right: -5 \}/);
+  assert.match(source, /otherBubbleTail: \{ left: -5 \}/);
+  assert.match(source, /borderBottomRightRadius: 5/);
+  assert.match(source, /borderBottomLeftRadius: 5/);
+  assert.match(source, /stickerBubble: \{[^}]*borderWidth: 0/);
+});
 test("waveforms reflect actual amplitudes and normalize quiet recordings", () => {
   const samples = Float32Array.from([0, 0, 0.01, -0.01, 0.05, -0.05, 0.1, -0.1]);
   const bars = voiceWaveform(samples, 4);
