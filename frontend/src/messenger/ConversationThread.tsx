@@ -154,6 +154,81 @@ const composerHeightFor = (value: string, contentWidth: number) => {
   const lines = value.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(Array.from(line).length / charsPerLine)), 0);
   return Math.min(176, Math.max(42, lines * 22 + 18));
 };
+const ComposerTextInput = React.memo(function ComposerTextInput({
+  initialValue,
+  revision,
+  inputRef,
+  selectionRef,
+  onChange,
+  onFocus,
+  canSend,
+  darkMode,
+  onOpenCamera,
+  onOpenAttachments,
+}: {
+  initialValue: string;
+  revision: number;
+  inputRef: React.Ref<TextInput>;
+  selectionRef: React.MutableRefObject<{ start: number; end: number }>;
+  onChange: (value: string) => void;
+  onFocus: () => void;
+  canSend: boolean;
+  darkMode: boolean;
+  onOpenCamera: () => void;
+  onOpenAttachments: () => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const [height, setHeight] = useState(42);
+  const contentWidth = useRef(190);
+  const latestInitialValue = useRef(initialValue);
+  latestInitialValue.current = initialValue;
+  useEffect(() => {
+    const nextValue = latestInitialValue.current;
+    setValue(nextValue);
+    setHeight(composerHeightFor(nextValue, contentWidth.current));
+  }, [revision]);
+  return <View
+    style={styles.inputShell}
+    onLayout={event => {
+      const width = Math.max(48, event.nativeEvent.layout.width - 58);
+      if (Math.abs(width - contentWidth.current) > 4) {
+        contentWidth.current = width;
+        setHeight(composerHeightFor(value, width));
+      }
+    }}
+  >
+    <TextInput
+      ref={inputRef}
+      value={value}
+      onChangeText={next => {
+        setValue(next);
+        setHeight(composerHeightFor(next, contentWidth.current));
+        onChange(next);
+      }}
+      onFocus={onFocus}
+      onSelectionChange={event => { selectionRef.current = event.nativeEvent.selection; }}
+      editable={canSend}
+      placeholder={canSend ? "Message" : "Lecture seule"}
+      multiline
+      blurOnSubmit={false}
+      scrollEnabled={height >= 176}
+      style={[styles.input, { height }, !canSend && styles.readOnlyInput]}
+      testID="messenger-composer-input"
+    />
+    {canSend && !value.trim() && <TouchableOpacity
+      onPress={onOpenCamera}
+      style={styles.inputAttach}
+      accessibilityLabel="Ouvrir la caméra directe"
+      testID="messenger-camera-open"
+    ><Ionicons name="camera-outline" size={23} color={blue} /></TouchableOpacity>}
+    {canSend && <TouchableOpacity
+      onPress={onOpenAttachments}
+      style={styles.inputAttach}
+      accessibilityLabel="Pièce jointe et options"
+      testID="messenger-composer-actions"
+    ><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
+  </View>;
+});
 function mergeMessages(existing: Message[], incoming: Message[]) {
   const byKey = new Map<string, Message>();
   existing.forEach(message => byKey.set(messageKey(message), message));
@@ -353,8 +428,11 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const [builtinStickers, setBuiltinStickers] = useState<Attachment[]>([]);
   const [stickerLibraryError, setStickerLibraryError] = useState("");
   const [pendingMedia, setPendingMedia] = useState<File[] | null>(null);
-  const [text, setText] = useState(conversation.draft || "");
-  const [composerInputHeight, setComposerInputHeight] = useState(42);
+  const [draftFlags, setDraftFlags] = useState(() => ({
+    hasValue: Boolean(conversation.draft),
+    canSend: Boolean(conversation.draft?.trim()),
+  }));
+  const [draftRevision, setDraftRevision] = useState(0);
   const composerSelectionRef = useRef({ start: (conversation.draft || "").length, end: (conversation.draft || "").length });
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
@@ -474,12 +552,55 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   useEffect(() => {
     if (focusComposer) requestAnimationFrame(() => composerInput.current?.focus());
   }, [focusComposer, conversation.id]);
-  const composerTextWidth = useRef(190);
-  const changeDraft = (value: string) => {
+  const updateDraftFlags = useCallback((value: string) => {
+    const next = { hasValue: value.length > 0, canSend: Boolean(value.trim()) };
+    setDraftFlags(previous => previous.hasValue === next.hasValue && previous.canSend === next.canSend ? previous : next);
+  }, []);
+  const enqueueDraftSnapshot = useCallback((snapshot: string, conversationId: string) => {
+    draftQueue.current = draftQueue.current
+      .catch(() => {})
+      .then(async () => {
+        if (draftValue.current !== snapshot) return;
+        await messengerApi.patchConversation(conversationId, { draft: snapshot });
+      })
+      .catch(() => {});
+  }, []);
+  const scheduleDraftSave = useCallback((snapshot: string) => {
+    if (saveDraft.current) clearTimeout(saveDraft.current);
+    saveDraft.current = setTimeout(() => {
+      saveDraft.current = null;
+      enqueueDraftSnapshot(snapshot, conversation.id);
+    }, 450);
+  }, [conversation.id, enqueueDraftSnapshot]);
+  useEffect(() => () => {
+    if (saveDraft.current) {
+      clearTimeout(saveDraft.current);
+      saveDraft.current = null;
+    }
+    enqueueDraftSnapshot(draftValue.current, conversation.id);
+  }, [conversation.id, enqueueDraftSnapshot]);
+  const notifyTyping = useCallback((value: string) => {
+    if (value.trim() && Date.now() - lastTypingAt.current > 1800) {
+      lastTypingAt.current = Date.now();
+      api.post(`/messenger/conversations/${encodeURIComponent(conversation.id)}/typing`).catch(() => {});
+    }
+  }, [conversation.id]);
+  const changeDraft = useCallback((value: string) => {
     draftValue.current = value;
-    setText(value);
-    setComposerInputHeight(composerHeightFor(value, composerTextWidth.current));
-  };
+    updateDraftFlags(value);
+    setDraftRevision(previous => previous + 1);
+    scheduleDraftSave(value);
+  }, [scheduleDraftSave, updateDraftFlags]);
+  const updateComposer = useCallback((value: string) => {
+    changeDraft(value);
+    notifyTyping(value);
+  }, [changeDraft, notifyTyping]);
+  const handleComposerChange = useCallback((value: string) => {
+    draftValue.current = value;
+    updateDraftFlags(value);
+    scheduleDraftSave(value);
+    notifyTyping(value);
+  }, [notifyTyping, scheduleDraftSave, updateDraftFlags]);
   const beginReply = (message: Message) => {
     setReply(message);
     setContextMessage(null);
@@ -720,30 +841,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
   useEffect(() => {
-    if (saveDraft.current) clearTimeout(saveDraft.current);
-    const snapshot = text;
-    const enqueueSnapshot = () => {
-      draftQueue.current = draftQueue.current
-        .catch(() => {})
-        .then(async () => {
-          if (draftValue.current !== snapshot) return;
-          await messengerApi.patchConversation(conversation.id, { draft: snapshot });
-        })
-        .catch(() => {});
-    };
-    saveDraft.current = setTimeout(() => {
-      saveDraft.current = null;
-      enqueueSnapshot();
-    }, 450);
-    return () => {
-      if (saveDraft.current) {
-        clearTimeout(saveDraft.current);
-        saveDraft.current = null;
-        enqueueSnapshot();
-      }
-    };
-  }, [text, conversation.id]);
-  useEffect(() => {
     if (!recording) return;
     const timer = setInterval(() => {
       const now = Date.now();
@@ -830,7 +927,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     }
   };
   const send = async (extra: Partial<{ attachments: Attachment[]; forwarded_from: string; text: string }> = {}) => {
-    const content = (extra.text ?? text).trim();
+    const content = (extra.text ?? draftValue.current).trim();
     if (!canSend || (!content && !extra.attachments?.length)) return;
     nearBottom.current = true;
     const client_id = makeId(), silentSend = silent;
@@ -914,13 +1011,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           [client_id]: "Échec de l’envoi. La reprise après fermeture n’a pas pu être enregistrée sur cet appareil.",
         }));
       }
-    }
-  };
-  const updateComposer = (value: string) => {
-    changeDraft(value);
-    if (value.trim() && Date.now() - lastTypingAt.current > 1800) {
-      lastTypingAt.current = Date.now();
-      api.post(`/messenger/conversations/${encodeURIComponent(conversation.id)}/typing`).catch(() => {});
     }
   };
   const handleHistoryContentSizeChange = () => {
@@ -1932,25 +2022,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   : "#d4e9c7"
               : "#e1e7ed";
           const bubble = <View style={[styles.bubbleFrame, own ? styles.ownBubbleFrame : styles.otherBubbleFrame]}>
-            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
-              width={14}
-              height={14}
-              viewBox="0 0 14 14"
-              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-            >
-              <Path
-                d={own
-                  ? "M 0 0 C 2 5 6 10 13 13 C 9 10 8 5 8 0 Z"
-                  : "M 14 0 C 12 5 8 10 1 13 C 5 10 6 5 6 0 Z"}
-                fill={bubbleColor}
-                stroke={bubbleBorderColor}
-                strokeWidth={1}
-                strokeLinejoin="round"
-              />
-            </Svg>}
             <View
              style={[
                styles.bubble, own ? styles.ownBubble : styles.otherBubble,
@@ -2104,6 +2175,36 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                 testID={`messenger-message-reaction-${message.id}-${emoji}`}
               />)}
             </View>
+            {!stickerOnlyMessage && !mediaOnlyMessage && <Svg
+              width={18}
+              height={18}
+              viewBox="0 0 18 18"
+              style={[styles.bubbleTail, own ? styles.ownBubbleTail : styles.otherBubbleTail]}
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            >
+              <Path
+                d={own
+                  ? "M 0 0 C 2 6 8 14 17 17 C 13 13 10 7 10 0 Z"
+                  : "M 18 0 C 16 6 10 14 1 17 C 5 13 8 7 8 0 Z"}
+                fill={bubbleColor}
+              />
+              <Path
+                d={own ? "M 0 0 C 2 6 8 14 17 17" : "M 18 0 C 16 6 10 14 1 17"}
+                fill="none"
+                stroke={bubbleBorderColor}
+                strokeWidth={1.15}
+                strokeLinecap="round"
+              />
+              <Path
+                d={own ? "M 17 17 C 13 13 10 7 10 0" : "M 1 17 C 5 13 8 7 8 0"}
+                fill="none"
+                stroke={bubbleBorderColor}
+                strokeWidth={1.15}
+                strokeLinecap="round"
+              />
+            </Svg>}
           </View>;
           const handleMessageLayout = (event: any) => {
             messageLayoutY.current.set(message.id, event.nativeEvent.layout.y);
@@ -2166,38 +2267,21 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       /> : <View style={styles.composer}>
         <View style={[styles.composerInputBar, darkMode && styles.composerInputBarDark]}>
           <TouchableOpacity onPress={toggleEmojiPicker} style={styles.composerIcon} accessibilityLabel={emojiPickerOpen ? "Revenir au clavier pour écrire" : "Choisir un emoji"} testID="messenger-emoji-toggle"><Ionicons name={emojiPickerOpen ? "keypad-outline" : "happy-outline"} size={23} color={blue} /></TouchableOpacity>
-          <View
-            style={styles.inputShell}
-            onLayout={event => {
-              const width = Math.max(48, event.nativeEvent.layout.width - 58);
-              if (Math.abs(width - composerTextWidth.current) > 4) {
-                composerTextWidth.current = width;
-                setComposerInputHeight(composerHeightFor(draftValue.current, width));
-              }
-            }}
-          >
-            <TextInput
-              ref={composerInput}
-              value={text}
-              onChangeText={value => {
-                composerSelectionRef.current = { start: value.length, end: value.length };
-                updateComposer(value);
-              }}
-              onFocus={() => setEmojiPickerOpen(false)}
-              onSelectionChange={event => { composerSelectionRef.current = event.nativeEvent.selection; }}
-              editable={canSend}
-              placeholder={canSend ? "Message" : "Lecture seule"}
-              multiline
-              blurOnSubmit={false}
-              scrollEnabled={composerInputHeight >= 176}
-              style={[styles.input, { height: composerInputHeight }, !canSend && styles.readOnlyInput]}
-            />
-            {canSend && !text.trim() && <TouchableOpacity onPress={() => { setEmojiPickerOpen(false); requestMediaPermission("camera", () => setCameraOpen(true)); }} style={styles.inputAttach} accessibilityLabel="Ouvrir la caméra directe" testID="messenger-camera-open"><Ionicons name="camera-outline" size={23} color={blue} /></TouchableOpacity>}
-            {canSend && <TouchableOpacity onPress={() => setComposerActionsOpen(true)} style={styles.inputAttach} accessibilityLabel="Pièce jointe et options" testID="messenger-composer-actions"><Ionicons name="attach" size={23} color={blue} /></TouchableOpacity>}
-          </View>
+          <ComposerTextInput
+            initialValue={draftValue.current}
+            revision={draftRevision}
+            inputRef={composerInput}
+            selectionRef={composerSelectionRef}
+            onChange={handleComposerChange}
+            onFocus={() => setEmojiPickerOpen(false)}
+            canSend={canSend}
+            darkMode={darkMode}
+            onOpenCamera={() => { setEmojiPickerOpen(false); requestMediaPermission("camera", () => setCameraOpen(true)); }}
+            onOpenAttachments={() => setComposerActionsOpen(true)}
+          />
         </View>
-        {canSend && (text.trim() || editing
-            ? <TouchableOpacity style={styles.sendButton} onPress={() => editing ? action(editing, "edit", { text }).then(ok => { if (ok) { setEditing(null); changeDraft(""); } }) : send()} accessibilityLabel="Envoyer le message" testID="messenger-send"><Image source={logo} style={styles.sendLogo} resizeMode="contain" testID="messenger-send-brand" /></TouchableOpacity>
+        {canSend && (draftFlags.canSend || editing
+            ? <TouchableOpacity style={styles.sendButton} onPress={() => editing ? action(editing, "edit", { text: draftValue.current }).then(ok => { if (ok) { setEditing(null); changeDraft(""); } }) : send()} accessibilityLabel="Envoyer le message" testID="messenger-send"><Image source={logo} style={styles.sendLogo} resizeMode="contain" testID="messenger-send-brand" /></TouchableOpacity>
             : <Animated.View
                 {...voiceHoldResponder.panHandlers}
                 style={[styles.recordButton, Platform.OS === "web" && styles.recordButtonWeb, { transform: [{ translateY: voiceButtonTranslateY }] }]}
@@ -2303,17 +2387,17 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           </TouchableOpacity>
           <TouchableOpacity
             onPress={deleteBackwardInComposer}
-            disabled={!text.length}
+            disabled={!draftFlags.hasValue}
             style={[
               styles.pickerBackspace,
               darkMode && styles.pickerTabDark,
-              !text.length && { opacity: 0.4 },
+              !draftFlags.hasValue && { opacity: 0.4 },
             ]}
             accessibilityRole="button"
             accessibilityLabel="Effacer un caractère ou un emoji"
             testID="messenger-picker-backspace"
           >
-            <Ionicons name="backspace-outline" size={20} color={text.length ? blue : darkMode ? "#aab5c4" : muted} />
+            <Ionicons name="backspace-outline" size={20} color={draftFlags.hasValue ? blue : darkMode ? "#aab5c4" : muted} />
           </TouchableOpacity>
         </View>
         {pickerTab === "emoji" ? <View style={styles.pickerContent}>
@@ -2433,7 +2517,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
         visible={!!pendingMedia}
         files={pendingMedia || []}
         stickerFiles={composerStickers}
-        initialCaption={pendingStickerCreation ? "" : text}
+        initialCaption={pendingStickerCreation ? "" : draftValue.current}
         allowViewOnce={!pendingStickerCreation}
         onClose={() => { setPendingMedia(null); setPendingStickerCreation(false); }}
         onConfirm={sendSelectedMedia}
@@ -2496,10 +2580,10 @@ const styles = StyleSheet.create({
   historyError: { alignSelf: "center", backgroundColor: "#fff3f1", paddingVertical: 9, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: "#f1d7d5" }, historyErrorText: { color: "#b63d45", fontSize: 12, fontWeight: "700" },
   empty: { flex: 1, minHeight: 240, justifyContent: "center", alignItems: "center" }, emptyTitle: { fontSize: 17, color: ink, fontWeight: "800" }, emptyText: { marginTop: 7, color: muted, fontSize: 13 },
   bubbleWrap: { width: "100%", alignItems: "stretch", minWidth: 0 }, ownWrap: { alignItems: "stretch" }, swipeMessage: { width: "100%", alignItems: "flex-start", minWidth: 0 }, swipeMessageOwn: { alignItems: "flex-end" },
-  bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1 },
+  bubbleFrame: { position: "relative", maxWidth: "88%", minWidth: 0, flexShrink: 1, overflow: "visible" },
   ownBubbleFrame: { alignSelf: "flex-end" }, otherBubbleFrame: { alignSelf: "flex-start" },
-  bubbleTail: { position: "absolute", bottom: 2, zIndex: 0 },
-  ownBubbleTail: { right: -5 }, otherBubbleTail: { left: -5 },
+  bubbleTail: { position: "absolute", bottom: -4, zIndex: 2 },
+  ownBubbleTail: { right: -8 }, otherBubbleTail: { left: -8 },
   bubble: { maxWidth: "100%", minWidth: 0, flexShrink: 1, position: "relative", zIndex: 1, borderRadius: 16, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 7, borderWidth: 1, borderColor: "rgba(16,32,66,.08)", shadowColor: "#19364f", shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 3, elevation: 1 },
   stickerBubble: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0 },
   emojiBubble: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6 },

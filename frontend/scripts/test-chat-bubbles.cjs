@@ -41,14 +41,24 @@ test("text stays multiline and wrapping while receipt meanings stay unchanged", 
 test("written and emoji bubbles get outlined lower-corner tails without boxing standalone stickers", () => {
   const source = read("messenger/ConversationThread.tsx");
   assert.match(source, /!stickerOnlyMessage && !mediaOnlyMessage && <Svg/);
-  assert.match(source, /M 0 0 C 2 5 6 10 13 13/);
-  assert.match(source, /M 14 0 C 12 5 8 10 1 13/);
+  assert.match(source, /width=\{18\}[\s\S]*viewBox="0 0 18 18"/);
+  assert.match(source, /M 0 0 C 2 6 8 14 17 17/);
+  assert.match(source, /M 18 0 C 16 6 10 14 1 17/);
   assert.match(source, /emojiOnlyMessage && styles\.emojiBubble/);
-  assert.match(source, /ownBubbleTail: \{ right: -5 \}/);
-  assert.match(source, /otherBubbleTail: \{ left: -5 \}/);
+  assert.match(source, /ownBubbleTail: \{ right: -8 \}/);
+  assert.match(source, /otherBubbleTail: \{ left: -8 \}/);
   assert.match(source, /borderBottomRightRadius: 5/);
   assert.match(source, /borderBottomLeftRadius: 5/);
   assert.match(source, /stickerBubble: \{[^}]*borderWidth: 0/);
+});
+test("typing stays local to the composer instead of rendering the full conversation per key", () => {
+  const source = read("messenger/ConversationThread.tsx");
+  assert.match(source, /const ComposerTextInput = React\.memo/);
+  assert.match(source, /setValue\(next\);[\s\S]*onChange\(next\);/);
+  assert.match(source, /const handleComposerChange = useCallback/);
+  assert.match(source, /setDraftRevision\(previous => previous \+ 1\)/);
+  assert.match(source, /draftValue\.current\)\.trim\(\)/);
+  assert.doesNotMatch(source, /const \[text, setText\] = useState\(conversation\.draft/);
 });
 test("waveforms reflect actual amplitudes and normalize quiet recordings", () => {
   const samples = Float32Array.from([0, 0, 0.01, -0.01, 0.05, -0.05, 0.1, -0.1]);

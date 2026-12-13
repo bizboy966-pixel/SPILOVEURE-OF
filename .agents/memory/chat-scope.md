@@ -19,7 +19,7 @@ Pour les bulles de discussion, les nouvelles captures de messages texte et vocau
 
 **Why:** L’utilisateur a demandé ces couleurs et ces caractéristiques pour les messages envoyés et reçus, puis a fourni une référence précise pour les coins, les contours et les pointes de bulle.
 
-**How to apply:** Ne pas rétablir les anciennes bulles bleues en reprenant la référence générale. Garder les pointes symétriques, sans modifier les accusés de réception ni transformer les stickers autonomes en pièces jointes ordinaires.
+**How to apply:** Ne pas rétablir les anciennes bulles bleues en reprenant la référence générale. Garder les pointes symétriques, sans modifier les accusés de réception ni transformer les stickers autonomes en pièces jointes ordinaires. Comparer le rendu connecté à la capture avant d’affirmer qu’il est fidèle; si le preview ne permet pas d’ouvrir une session, préciser cette limite.
 
 Le panneau d’emojis se place sous le champ de message, comme un clavier ; le champ et le bouton d’envoi remontent au-dessus du panneau.
 
