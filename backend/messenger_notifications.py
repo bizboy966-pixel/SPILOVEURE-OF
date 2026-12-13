@@ -10,6 +10,17 @@ api = APIRouter()
 DEFAULTS = {
     "enabled": True, "sound_enabled": True, "preview": True,
     "sound": "default", "custom_name": "",
+    "private_enabled": True, "groups_enabled": True, "channels_enabled": True,
+    "stories_enabled": False, "reactions_enabled": True,
+    "private_exceptions": {}, "groups_exceptions": {},
+    "channels_exceptions": {}, "stories_exceptions": {},
+    "call_vibration": "default", "call_sound": "default",
+    "show_badge": True, "include_muted": False, "count_unread": True,
+    "in_app_sound": True, "in_app_vibration": True, "in_app_preview": True,
+    "in_chat_sound": True, "on_screen_notifications": True,
+    "contact_joined": True, "pinned_messages": True,
+    "keep_app_active": True, "background_connection": True,
+    "repeat_interval_minutes": 60,
 }
 
 
@@ -22,6 +33,65 @@ class NotificationSettingsIn(BaseModel):
     sound_group: Literal["default", "chime", "bell", "soft", "bright", "bubble", "pulse", "marimba", "custom"] | None = None
     custom_name: str | None = Field(default=None, max_length=120)
     inherit: bool | None = None
+    private_enabled: bool | None = None
+    groups_enabled: bool | None = None
+    channels_enabled: bool | None = None
+    stories_enabled: bool | None = None
+    reactions_enabled: bool | None = None
+    private_exceptions: dict[str, bool] | None = Field(default=None, max_length=200)
+    groups_exceptions: dict[str, bool] | None = Field(default=None, max_length=200)
+    channels_exceptions: dict[str, bool] | None = Field(default=None, max_length=200)
+    stories_exceptions: dict[str, bool] | None = Field(default=None, max_length=200)
+    call_vibration: Literal["default", "on", "off"] | None = None
+    call_sound: Literal["default", "chime", "bell", "soft", "bright", "bubble", "pulse", "marimba", "custom"] | None = None
+    show_badge: bool | None = None
+    include_muted: bool | None = None
+    count_unread: bool | None = None
+    in_app_sound: bool | None = None
+    in_app_vibration: bool | None = None
+    in_app_preview: bool | None = None
+    in_chat_sound: bool | None = None
+    on_screen_notifications: bool | None = None
+    contact_joined: bool | None = None
+    pinned_messages: bool | None = None
+    keep_app_active: bool | None = None
+    background_connection: bool | None = None
+    repeat_interval_minutes: Literal[0, 5, 10, 15, 30, 60, 120] | None = None
+
+
+async def validate_notification_exceptions(db, uid, changes):
+    categories = {
+        "private_exceptions": "private",
+        "groups_exceptions": "group",
+        "channels_exceptions": "channel",
+    }
+    for field, kind in categories.items():
+        overrides = changes.get(field)
+        if overrides is None or not overrides:
+            continue
+        ids = list(overrides)
+        rows = await db.spv_conversations.find({
+            "id": {"$in": ids}, "members": uid, "kind": kind,
+            "is_saved": {"$ne": True},
+        }).to_list(len(ids))
+        if len(rows) != len(ids):
+            raise HTTPException(400, "Une exception ne correspond pas à une conversation de cette catégorie.")
+
+    overrides = changes.get("stories_exceptions")
+    if overrides:
+        ids = list(overrides)
+        contacts = await db.spv_contacts.find({
+            "user_id": uid, "peer_id": {"$in": ids}, "status": "accepted",
+        }).to_list(len(ids))
+        known = {row["peer_id"] for row in contacts}
+        # Existing private conversations are also valid story recipients.
+        conversations = await db.spv_conversations.find({
+            "members": {"$all": [uid]}, "kind": "private",
+        }).to_list(300)
+        for conversation in conversations:
+            known.update(member_id for member_id in conversation.get("members", []) if member_id != uid)
+        if not set(ids).issubset(known):
+            raise HTTPException(400, "Une exception de story ne correspond pas à un contact connu.")
 
 
 async def notification_settings(db, uid, cid=None):
@@ -47,9 +117,26 @@ async def notification_settings(db, uid, cid=None):
 async def effective_notifications(db, uid, cid):
     global_settings = await notification_settings(db, uid)
     settings = await notification_settings(db, uid, cid)
+    conversation = await db.spv_conversations.find_one({"id": cid}, {"kind": 1}) or {}
     pref = await db.spv_preferences.find_one({"user_id": uid, "conversation_id": cid}) or {}
+    kind = conversation.get("kind")
+    category = {
+        "private": "private",
+        "group": "groups",
+        "channel": "channels",
+    }.get(kind)
+    category_enabled = True
+    if category:
+        category_enabled = bool(global_settings.get(f"{category}_enabled", True))
+        overrides = global_settings.get(f"{category}_exceptions") or {}
+        if cid in overrides:
+            category_enabled = bool(overrides[cid])
     # A global off switch and legacy conversation mute always take precedence.
-    settings["enabled"] = global_settings["enabled"] and settings["enabled"] and not pref.get("muted", False)
+    settings["enabled"] = (
+        global_settings["enabled"] and category_enabled and settings["enabled"]
+        and not pref.get("muted", False)
+    )
+    settings["category_enabled"] = category_enabled
     settings["scope"] = "global" if settings.get("inherit", True) else cid
     return settings
 
@@ -64,10 +151,20 @@ async def patch_settings(body: NotificationSettingsIn, request: Request, user=De
     changes = body.model_dump(exclude_none=True, exclude={"inherit"})
     db, uid = request.app.state.db, user["id"]
     if changes:
+        await validate_notification_exceptions(db, uid, changes)
         await db.spv_settings.update_one({"user_id": uid}, {
             "$set": {f"notifications.{key}": value for key, value in changes.items()},
         }, upsert=True)
         await event(db, [uid], {"type": "notification_preferences"})
+    return await notification_settings(db, uid)
+
+
+@api.post("/notification-settings/reset")
+async def reset_settings(request: Request, user=Depends(chat_user)):
+    db, uid = request.app.state.db, user["id"]
+    await db.spv_settings.update_one({"user_id": uid}, {"$unset": {"notifications": ""}})
+    await db.spv_preferences.update_many({"user_id": uid}, {"$unset": {"notifications": ""}})
+    await event(db, [uid], {"type": "notification_preferences"})
     return await notification_settings(db, uid)
 
 

@@ -72,6 +72,85 @@ def test_settings_persist_privately_and_validate_sound(chat):
     assert chat[0].get("/api/messenger/notification-settings").status_code == 401
 
 
+def test_category_switches_and_conversation_exceptions_control_push(chat):
+    private_id, _ = setup_message(chat)
+
+    saved = call(chat, "patch", "/notification-settings", "bob", json={"private_enabled": False})
+    assert saved.status_code == 200, saved.text
+    assert asyncio.run(effective_notifications(chat[1], "bob", private_id))["enabled"] is False
+
+    enabled_exception = call(chat, "patch", "/notification-settings", "bob", json={
+        "private_exceptions": {private_id: True},
+    })
+    assert enabled_exception.status_code == 200, enabled_exception.text
+    assert asyncio.run(effective_notifications(chat[1], "bob", private_id))["enabled"] is True
+
+    muted_exception = call(chat, "patch", "/notification-settings", "bob", json={
+        "private_enabled": True, "private_exceptions": {private_id: False},
+    })
+    assert muted_exception.status_code == 200, muted_exception.text
+    assert asyncio.run(effective_notifications(chat[1], "bob", private_id))["enabled"] is False
+
+
+def test_exception_ids_must_match_the_conversation_category(chat):
+    group = call(chat, "post", "/conversations", json={
+        "kind": "group", "title": "Équipe", "member_ids": ["bob"],
+    })
+    assert group.status_code == 200, group.text
+    group_id = group.json()["id"]
+
+    wrong_kind = call(chat, "patch", "/notification-settings", "bob", json={
+        "private_exceptions": {group_id: False},
+    })
+    assert wrong_kind.status_code == 400
+
+
+def test_story_exceptions_only_accept_contacts_with_chat_history(chat):
+    setup_message(chat)
+    valid = call(chat, "patch", "/notification-settings", json={
+        "stories_exceptions": {"bob": False},
+    })
+    assert valid.status_code == 200, valid.text
+    invalid = call(chat, "patch", "/notification-settings", json={
+        "stories_exceptions": {"eve": False},
+    })
+    assert invalid.status_code == 400
+
+
+def test_group_category_switch_suppresses_push_queue(chat):
+    call(chat, "patch", "/notification-settings", "bob", json={"groups_enabled": False})
+    group = call(chat, "post", "/conversations", json={
+        "kind": "group", "title": "Équipe", "member_ids": ["bob"],
+    })
+    assert group.status_code == 200, group.text
+    group_id = group.json()["id"]
+    sent = call(chat, "post", f"/conversations/{group_id}/messages", json={
+        "text": "Message de groupe", "client_id": "group-disabled",
+    })
+    assert sent.status_code == 200, sent.text
+    assert asyncio.run(chat[1].spv_push_outbox.count_documents({})) == 0
+
+
+def test_reset_clears_global_exceptions_and_conversation_overrides(chat):
+    private_id, _ = setup_message(chat)
+    saved = call(chat, "patch", "/notification-settings", "bob", json={
+        "enabled": False, "private_enabled": False,
+        "private_exceptions": {private_id: True}, "repeat_interval_minutes": 15,
+    })
+    assert saved.status_code == 200
+    call(chat, "patch", f"/conversations/{private_id}/notification-settings", "bob", json={
+        "inherit": False, "enabled": False,
+    })
+
+    reset = call(chat, "post", "/notification-settings/reset", "bob")
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["enabled"] is True
+    assert reset.json()["private_enabled"] is True
+    assert reset.json()["private_exceptions"] == {}
+    assert reset.json()["repeat_interval_minutes"] == 60
+    assert call(chat, "get", f"/conversations/{private_id}/notification-settings", "bob").json()["inherit"] is True
+
+
 def test_conversation_settings_inherit_override_and_master_off(chat):
     cid, _ = setup_message(chat)
     path = f"/conversations/{cid}/notification-settings"
