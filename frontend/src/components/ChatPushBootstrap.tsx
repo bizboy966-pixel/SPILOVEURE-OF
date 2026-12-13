@@ -8,18 +8,32 @@ import { useChat } from "@/src/chat/ChatContext";
 import { useI18n } from "@/src/i18n";
 import { canUseWebPush, setupWebPush } from "@/src/lib/firebase";
 import { messengerApi } from "@/src/messenger/api";
+import type { Conversation } from "@/src/messenger/types";
 import { playNotificationSound, unlockNotificationAudio, type NotificationSoundSettings } from "@/src/messenger/notificationSound";
 import { chatNotificationEvent, getActiveNotificationConversation } from "@/src/messenger/notificationRuntime";
+import { storage } from "@/src/utils/storage";
 import {
   ensureNotificationServiceWorker,
   isNativeAndroidNotificationsAvailable,
   showNativeChatNotification,
 } from "@/src/messenger/nativeNotifications";
 
+type RuntimeSettings = Partial<NotificationSoundSettings> & {
+  scope?: string;
+  sound_private?: NotificationSoundSettings["sound"]; sound_group?: NotificationSoundSettings["sound"];
+  private_enabled?: boolean; groups_enabled?: boolean; channels_enabled?: boolean;
+  private_exceptions?: Record<string, boolean>; groups_exceptions?: Record<string, boolean>;
+  channels_exceptions?: Record<string, boolean>;
+  include_muted?: boolean; count_unread?: boolean; show_badge?: boolean;
+  in_app_sound?: boolean; in_app_vibration?: boolean; in_app_preview?: boolean;
+  in_chat_sound?: boolean; on_screen_notifications?: boolean;
+  keep_app_active?: boolean; background_connection?: boolean;
+  repeat_interval_minutes?: number;
+};
 type Incoming = {
   enabled: boolean; conversation_id: string; message_id: string;
   title: string; body: string; avatar?: string; conversation_title?: string;
-  settings: NotificationSoundSettings & { scope: string };
+  settings: RuntimeSettings;
 };
 
 export default function ChatPushBootstrap() {
@@ -53,9 +67,47 @@ export default function ChatPushBootstrap() {
     if (!user?.id || loading || Platform.OS !== "web" || typeof WebSocket === "undefined") return;
     let disposed = false, socket: WebSocket | null = null;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let reminderTimer: ReturnType<typeof setInterval> | undefined;
+    let backgroundConnection = true;
+    let pausedForBackground = false;
     let attempts = 0;
     const seen = new Set<string>();
     const notices = new Set<Notification>();
+    const reminders = new Map<string, { messageId: string; lastSentAt: number }>();
+    const conversationIndex = new Map<string, Conversation>();
+    let preferences: RuntimeSettings = {};
+    const cacheKey = `spiloveure:notification-settings:${user.id}`;
+    const loadPreferences = async () => {
+      let cached: RuntimeSettings = {};
+      try {
+        const raw = await storage.getItem<string>(cacheKey, "");
+        if (raw) cached = JSON.parse(raw) as RuntimeSettings;
+      } catch {}
+      try {
+        const remote = await api.get<RuntimeSettings>("/messenger/notification-settings");
+        preferences = { ...cached, ...remote };
+      } catch {
+        preferences = cached;
+      }
+      backgroundConnection = preferences.background_connection !== false
+        && preferences.keep_app_active !== false;
+    };
+    const canNotifyConversation = (chat: Conversation) => {
+      if (preferences.enabled === false) return false;
+      const category = chat.kind === "private" ? "private"
+        : chat.kind === "group" ? "groups"
+          : chat.kind === "channel" ? "channels" : null;
+      if (!category) return true;
+      const enabledKey = `${category}_enabled` as "private_enabled" | "groups_enabled" | "channels_enabled";
+      const exceptionsKey = `${category}_exceptions` as "private_exceptions" | "groups_exceptions" | "channels_exceptions";
+      const override = preferences[exceptionsKey]?.[chat.id];
+      return override ?? preferences[enabledKey] !== false;
+    };
+    const vibrateInApp = (settings: RuntimeSettings) => {
+      if (settings.in_app_vibration === false || typeof navigator === "undefined") return;
+      const vibration = (navigator as any).vibrate;
+      if (typeof vibration === "function") vibration.call(navigator, [160, 80, 160]);
+    };
     const accept = async (cid: string, mid: string) => {
       if (disposed || !cid || !mid || seen.has(mid)) return;
       seen.add(mid);
@@ -63,29 +115,56 @@ export default function ChatPushBootstrap() {
       try {
         const notice = await api.get<Incoming>(`/messenger/conversations/${encodeURIComponent(cid)}/messages/${encodeURIComponent(mid)}/notification`);
         if (disposed || !notice.enabled) return;
+        const chat = conversationIndex.get(cid) || await messengerApi.conversation(cid).catch(() => null);
+        if (disposed || !chat || !canNotifyConversation(chat)) return;
+        conversationIndex.set(cid, chat);
+        const runtimeSettings = { ...preferences, ...notice.settings };
+        if (runtimeSettings.enabled === false) return;
+        const completeSettings: NotificationSoundSettings & { scope: string } = {
+          enabled: runtimeSettings.enabled ?? true,
+          sound_enabled: runtimeSettings.sound_enabled !== false,
+          preview: runtimeSettings.preview !== false,
+          sound: runtimeSettings.sound || "default",
+          scope: runtimeSettings.scope || "global",
+        };
+        const displayNotice: Incoming = {
+          ...notice,
+          settings: { ...runtimeSettings, ...completeSettings },
+        };
         void messengerApi.markConversationDelivered(cid).catch(() => undefined);
-        if (document.visibilityState === "visible" && getActiveNotificationConversation() === cid) return;
-        // Never replace the banner being replied to when other messages arrive.
-        setQueue(old => old.length < 8 ? [...old, notice] : [old[0], ...old.slice(2), notice]);
-        if (document.visibilityState === "visible") {
-          void playNotificationSound(user.id, notice.settings.scope, notice.settings)
-            .catch(() => setSoundError(t("chat.sound_not_played")));
+        const visible = document.visibilityState === "visible";
+        const activeConversation = visible && getActiveNotificationConversation() === cid;
+        if (visible) {
+          if (!activeConversation && runtimeSettings.on_screen_notifications !== false) {
+            const safeNotice = runtimeSettings.in_app_preview === false
+              ? { ...displayNotice, title: "SPILOVEURE Chat", body: "Vous avez reçu un nouveau message.", avatar: undefined, conversation_title: undefined }
+              : displayNotice;
+            // Never replace the banner being replied to when other messages arrive.
+            setQueue(old => old.length < 8 ? [...old, safeNotice] : [old[0], ...old.slice(2), safeNotice]);
+          }
+          if (!activeConversation || runtimeSettings.in_chat_sound !== false) {
+            if (runtimeSettings.in_app_sound !== false && completeSettings.sound_enabled) {
+              void playNotificationSound(user.id, completeSettings.scope, completeSettings)
+                .catch(() => setSoundError(t("chat.sound_not_played")));
+            }
+            vibrateInApp(runtimeSettings);
+          }
         } else {
           void showNativeChatNotification(
             {
               conversationId: cid,
               messageId: mid,
-              title: notice.title,
-              body: notice.body,
-              avatar: notice.avatar,
-              conversationTitle: notice.conversation_title,
-              soundEnabled: notice.settings.sound_enabled,
-              channel: notice.conversation_title ? "group" : "private",
+              title: displayNotice.title,
+              body: displayNotice.body,
+              avatar: displayNotice.avatar,
+              conversationTitle: displayNotice.conversation_title,
+              soundEnabled: completeSettings.sound_enabled,
+              channel: chat?.kind === "private" ? "private" : "group",
             },
             targetCid => router.push(`/messenger?conversation=${encodeURIComponent(targetCid)}` as any),
           ).catch(() => undefined);
-          if (!isNativeAndroidNotificationsAvailable() && notice.settings.sound_enabled) {
-            void playNotificationSound(user.id, notice.settings.scope, notice.settings).catch(() => undefined);
+          if (!isNativeAndroidNotificationsAvailable() && completeSettings.sound_enabled) {
+            void playNotificationSound(user.id, completeSettings.scope, completeSettings).catch(() => undefined);
           }
         }
       } catch (failure) {
@@ -93,11 +172,92 @@ export default function ChatPushBootstrap() {
         console.warn("[Chat] Notification indisponible", failure);
       }
     };
-    const connect = async () => {
+    const refreshUnreadState = async () => {
       if (disposed) return;
       try {
-        const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
+        const chats = await messengerApi.conversations(false);
         if (disposed) return;
+        chats.forEach(chat => conversationIndex.set(chat.id, chat));
+        const eligible = chats.filter(chat => chat.unread > 0 && (preferences.include_muted === true || !chat.muted));
+        const totalUnread = eligible.reduce((sum, chat) => sum + chat.unread, 0);
+        const badgeValue = preferences.count_unread === false ? (totalUnread > 0 ? 1 : 0) : totalUnread;
+        const badgeApi = typeof navigator !== "undefined" ? navigator as any : null;
+        if (badgeApi && preferences.show_badge === false) void badgeApi.clearAppBadge?.().catch?.(() => undefined);
+        else if (badgeApi && badgeValue > 0) void badgeApi.setAppBadge?.(badgeValue).catch?.(() => undefined);
+        else if (badgeApi) void badgeApi.clearAppBadge?.().catch?.(() => undefined);
+
+        const repeatMinutes = preferences.repeat_interval_minutes ?? 60;
+        const activeIds = new Set<string>();
+        if (repeatMinutes > 0 && preferences.enabled !== false) {
+          const now = Date.now();
+          for (const chat of chats) {
+            if (chat.unread <= 0 || chat.muted || !canNotifyConversation(chat)
+              || chat.last_message?.sender_id === user.id) continue;
+            const messageId = chat.last_message?.id;
+            if (!messageId) continue;
+            activeIds.add(chat.id);
+            const prior = reminders.get(chat.id);
+            const reminder = prior?.messageId === messageId
+              ? prior
+              : { messageId, lastSentAt: 0 };
+            const createdAt = Date.parse(chat.last_message?.created_at || "");
+            const elapsed = Number.isFinite(createdAt) ? now - createdAt : 0;
+            const intervalMs = repeatMinutes * 60_000;
+            if (elapsed < intervalMs || now - reminder.lastSentAt < intervalMs) {
+              reminders.set(chat.id, reminder);
+              continue;
+            }
+            reminder.lastSentAt = now;
+            reminders.set(chat.id, reminder);
+            if (document.visibilityState === "visible") {
+              if (getActiveNotificationConversation() !== chat.id) {
+                if (preferences.on_screen_notifications !== false) {
+                  setQueue(old => old.length < 8 ? [...old, {
+                    enabled: true, conversation_id: chat.id, message_id: messageId,
+                    title: "SPILOVEURE Chat", body: "Vous avez des messages non lus.",
+                    conversation_title: chat.kind === "private" ? undefined : chat.title,
+                    settings: {
+                      ...preferences, enabled: true, sound_enabled: false,
+                      preview: false, sound: "default", scope: "global",
+                    },
+                  }] : old);
+                }
+                if (preferences.in_app_sound !== false && preferences.sound_enabled !== false) {
+                  const sound = chat.kind === "private"
+                    ? preferences.sound_private || preferences.sound || "default"
+                    : preferences.sound_group || preferences.sound || "default";
+                  void playNotificationSound(user.id, "global", {
+                    enabled: true, sound_enabled: true, preview: false, sound,
+                  }).catch(() => undefined);
+                }
+                vibrateInApp(preferences);
+              }
+            } else {
+              void showNativeChatNotification({
+                conversationId: chat.id,
+                messageId,
+                title: "SPILOVEURE Chat",
+                body: "Vous avez des messages non lus.",
+                conversationTitle: chat.kind === "private" ? undefined : chat.title,
+                soundEnabled: preferences.sound_enabled !== false,
+                channel: chat.kind === "private" ? "private" : "group",
+              }, targetCid => router.push(`/messenger?conversation=${encodeURIComponent(targetCid)}` as any))
+                .catch(() => undefined);
+            }
+          }
+        }
+        for (const conversationId of reminders.keys()) {
+          if (!activeIds.has(conversationId)) reminders.delete(conversationId);
+        }
+      } catch {
+        // Unread counters and repeat reminders are best-effort when the API is unavailable.
+      }
+    };
+    const connect = async () => {
+      if (disposed || pausedForBackground) return;
+      try {
+        const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
+        if (disposed || pausedForBackground) return;
         const base = (process.env.EXPO_PUBLIC_BACKEND_URL || window.location.origin).replace(/^http/, "ws").replace(/\/$/, "");
         socket = new WebSocket(`${base}/api/messenger/ws?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => { attempts = 0; };
@@ -112,17 +272,35 @@ export default function ChatPushBootstrap() {
               // Remove already visible previews immediately when privacy/mute preferences change.
               setQueue([]); setReplying(false); setText("");
               chatNotificationEvent("spv-notification-settings-changed", {});
+              void loadPreferences().then(() => {
+                syncSocketVisibility();
+                void refreshUnreadState();
+              });
             }
           } catch {}
         };
         socket.onclose = event => {
           if (event.code === 4401 || event.code === 4403) return;
-          if (!disposed) reconnect = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++));
+          if (!disposed && !pausedForBackground) reconnect = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++));
         };
         socket.onerror = () => socket?.close();
       } catch {
-        if (!disposed) reconnect = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++));
+        if (!disposed && !pausedForBackground) reconnect = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++));
       }
+    };
+    const syncSocketVisibility = () => {
+      const shouldPause = document.visibilityState !== "visible" && !backgroundConnection;
+      if (shouldPause) {
+        pausedForBackground = true;
+        if (reconnect) clearTimeout(reconnect);
+        reconnect = undefined;
+        const currentSocket = socket;
+        socket = null;
+        currentSocket?.close();
+        return;
+      }
+      pausedForBackground = false;
+      if (!socket || socket.readyState >= WebSocket.CLOSING) void connect();
     };
     const onPush = (event: Event) => {
       const data = (event as CustomEvent).detail;
@@ -137,13 +315,27 @@ export default function ChatPushBootstrap() {
     const clearNotices = () => {
       setQueue([]); setReplying(false); setText(""); setError("");
       notices.forEach(notice => notice.close()); notices.clear();
+      void loadPreferences().then(() => {
+        syncSocketVisibility();
+        void refreshUnreadState();
+      });
+    };
+    const onVisibilityChange = () => {
+      syncSocketVisibility();
+      void refreshUnreadState();
     };
     window.addEventListener("spv-chat-push", onPush);
     window.addEventListener("spv-native-notification-open", onNativeOpen);
     window.addEventListener("spv-notification-settings-changed", clearNotices);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pointerdown", unlockNotificationAudio);
     window.addEventListener("keydown", unlockNotificationAudio);
-    void connect();
+    void loadPreferences().then(() => {
+      if (disposed) return;
+      syncSocketVisibility();
+      void refreshUnreadState();
+    });
+    reminderTimer = setInterval(() => void refreshUnreadState(), 60_000);
     // Never prompt automatically: activation happens from the explicit settings button.
     if (!isNativeAndroidNotificationsAvailable() && typeof Notification !== "undefined" && Notification.permission === "granted") {
       void ensureNotificationServiceWorker();
@@ -157,11 +349,12 @@ export default function ChatPushBootstrap() {
       }).catch(failure => console.warn("[FCM Chat] Enregistrement indisponible", failure));
     }
     return () => {
-      disposed = true; clearTimeout(reconnect); socket?.close();
+      disposed = true; clearTimeout(reconnect); clearInterval(reminderTimer); socket?.close();
       notices.forEach(notice => notice.close());
       window.removeEventListener("spv-chat-push", onPush);
       window.removeEventListener("spv-native-notification-open", onNativeOpen);
       window.removeEventListener("spv-notification-settings-changed", clearNotices);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pointerdown", unlockNotificationAudio);
       window.removeEventListener("keydown", unlockNotificationAudio);
     };

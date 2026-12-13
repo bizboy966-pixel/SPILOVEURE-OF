@@ -8,6 +8,7 @@ if (Capacitor.isNativePlatform()) {
   window.__SPV_SCREEN_PROTECTION__ = registerPlugin("ScreenProtection");
   const chatNotifications = registerPlugin("ChatNotifications");
   window.__SPV_CHAT_NOTIFICATIONS__ = chatNotifications;
+  window.__SPV_MEDIA_STORAGE__ = registerPlugin("ChatMediaStorage");
   const phoneContacts = registerPlugin("PhoneContacts");
   window.__SPV_PHONE_CONTACTS__ = phoneContacts;
   if (typeof chatNotifications?.addListener === "function") {
