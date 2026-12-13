@@ -15,11 +15,11 @@ Reproduire fidèlement l’image fournie, employer le logo officiel existant et 
 
 **How to apply:** Ne pas utiliser les conversations ni les compteurs de l’image comme de fausses données réelles. Ne déclarer fonctionnelles que les capacités effectivement testées, et ne pas annoncer de chiffrement de bout en bout non implémenté.
 
-Pour les bulles de discussion, les nouvelles captures de messages texte et vocaux priment : messages envoyés vert pâle, reçus blancs. Reproduire aussi la référence WhatsApp fournie : coins doux, contour fin et pointe courbe discrète en bas à droite pour l’envoyé, en bas à gauche pour le reçu. Conserver les écrits sombres; les emojis intégrés au texte adoptent la même bulle, tandis que les stickers autonomes gardent leur présentation distincte.
+Pour les bulles de discussion, les nouvelles captures de messages texte et vocaux priment : messages envoyés vert pâle, reçus blancs. Reproduire aussi la référence WhatsApp fournie : coins doux, contour fin et petite pointe courte, légèrement courbe, raccordée au coin inférieur droit pour l’envoyé et gauche pour le reçu. Éviter toute grande aile sous la bulle. Conserver les écrits sombres; les emojis intégrés au texte adoptent la même bulle, tandis que les stickers autonomes gardent leur présentation distincte.
 
-**Why:** L’utilisateur a demandé ces couleurs et ces caractéristiques pour les messages envoyés et reçus, puis a fourni une référence précise pour les coins, les contours et les pointes de bulle.
+**Why:** L’utilisateur a demandé ces couleurs et ces caractéristiques pour les messages envoyés et reçus, puis a fourni une référence précise. Il a ensuite montré que des pointes trop longues ne correspondent pas au modèle professionnel attendu.
 
-**How to apply:** Ne pas rétablir les anciennes bulles bleues en reprenant la référence générale. Garder les pointes symétriques, sans modifier les accusés de réception ni transformer les stickers autonomes en pièces jointes ordinaires. Comparer le rendu connecté à la capture avant d’affirmer qu’il est fidèle; si le preview ne permet pas d’ouvrir une session, préciser cette limite.
+**How to apply:** Ne pas rétablir les anciennes bulles bleues en reprenant la référence générale. Garder des pointes petites, symétriques et intégrées, sans modifier les accusés de réception ni transformer les stickers autonomes en pièces jointes ordinaires. Comparer le rendu connecté à la capture avant d’affirmer qu’il est fidèle; si le preview ne permet pas d’ouvrir une session, préciser cette limite.
 
 Le panneau d’emojis se place sous le champ de message, comme un clavier ; le champ et le bouton d’envoi remontent au-dessus du panneau.
 

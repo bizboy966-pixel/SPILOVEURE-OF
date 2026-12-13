@@ -41,12 +41,12 @@ test("text stays multiline and wrapping while receipt meanings stay unchanged", 
 test("written and emoji bubbles get outlined lower-corner tails without boxing standalone stickers", () => {
   const source = read("messenger/ConversationThread.tsx");
   assert.match(source, /!stickerOnlyMessage && !mediaOnlyMessage && <Svg/);
-  assert.match(source, /width=\{18\}[\s\S]*viewBox="0 0 18 18"/);
-  assert.match(source, /M 0 0 C 2 6 8 14 17 17/);
-  assert.match(source, /M 18 0 C 16 6 10 14 1 17/);
+  assert.match(source, /width=\{12\}[\s\S]*viewBox="0 0 12 12"/);
+  assert.match(source, /M 0 0 C 1 5 6 10 12 12/);
+  assert.match(source, /M 12 0 C 11 5 6 10 0 12/);
   assert.match(source, /emojiOnlyMessage && styles\.emojiBubble/);
-  assert.match(source, /ownBubbleTail: \{ right: -8 \}/);
-  assert.match(source, /otherBubbleTail: \{ left: -8 \}/);
+  assert.match(source, /ownBubbleTail: \{ right: -6 \}/);
+  assert.match(source, /otherBubbleTail: \{ left: -6 \}/);
   assert.match(source, /borderBottomRightRadius: 5/);
   assert.match(source, /borderBottomLeftRadius: 5/);
   assert.match(source, /stickerBubble: \{[^}]*borderWidth: 0/);
