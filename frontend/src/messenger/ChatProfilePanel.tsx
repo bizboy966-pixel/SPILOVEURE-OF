@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AppState, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
 import ProfileSettingsPanel from "./ProfileSettingsPanel";
 import ProfileEditInfoPanel from "./ProfileEditInfoPanel";
@@ -43,11 +44,26 @@ export default function ChatProfilePanel(props: Props) {
   const [photoOpen, setPhotoOpen] = useState(false);
   const [appState, setAppState] = useState(AppState.currentState);
   const [publicationNotice, setPublicationNotice] = useState("");
+  const [usernameCopyStatus, setUsernameCopyStatus] = useState<"copied" | "error" | "">("");
 
   React.useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
     return () => subscription.remove();
   }, []);
+  React.useEffect(() => {
+    if (!usernameCopyStatus) return;
+    const timer = setTimeout(() => setUsernameCopyStatus(""), 1600);
+    return () => clearTimeout(timer);
+  }, [usernameCopyStatus]);
+
+  const copyUsername = async () => {
+    try {
+      await Clipboard.setStringAsync(`@${handle}`);
+      setUsernameCopyStatus("copied");
+    } catch {
+      setUsernameCopyStatus("error");
+    }
+  };
 
   const displayName = [user.profile_name, user.profile_first_name].filter(Boolean).join(" ")
     || user.full_name?.trim()
@@ -148,8 +164,26 @@ export default function ChatProfilePanel(props: Props) {
             <Text style={styles.infoLabel}>Bio</Text>
           </View>
           <View style={[styles.infoBlock, styles.lastInfoBlock]}>
-            <Text style={styles.infoValue}>@{handle}</Text>
-            <Text style={styles.infoLabel}>Nom d’utilisateur</Text>
+            <View style={styles.usernameDetails}>
+              <Text style={styles.infoValue}>@{handle}</Text>
+              <Text style={styles.infoLabel}>Nom d’utilisateur</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => void copyUsername()}
+              accessibilityRole="button"
+              accessibilityLabel="Copier le nom d’utilisateur"
+              style={styles.copyUsernameButton}
+              testID="chat-profile-copy-username"
+            >
+              <Ionicons
+                name={usernameCopyStatus === "copied" ? "checkmark-circle" : usernameCopyStatus === "error" ? "alert-circle-outline" : "copy-outline"}
+                size={17}
+                color={usernameCopyStatus === "error" ? "#c54545" : blue}
+              />
+              <Text style={[styles.copyUsernameText, usernameCopyStatus === "error" && styles.copyUsernameError]}>
+                {usernameCopyStatus === "copied" ? "Copié" : usernameCopyStatus === "error" ? "Échec" : "Copier"}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -251,7 +285,11 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   infoBlock: { paddingTop: 1, paddingBottom: 14 },
-  lastInfoBlock: { paddingBottom: 17 },
+  lastInfoBlock: { paddingBottom: 17, flexDirection: "row", alignItems: "center", gap: 10 },
+  usernameDetails: { flex: 1, minWidth: 0 },
+  copyUsernameButton: { minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 13, backgroundColor: "#edf4ff", paddingHorizontal: 11 },
+  copyUsernameText: { color: blue, fontSize: 12, fontWeight: "700" },
+  copyUsernameError: { color: "#c54545" },
   infoValue: { color: "#24262b", fontSize: 18, lineHeight: 24 },
   bioValue: { color: "#24262b", fontSize: 16, lineHeight: 23 },
   infoLabel: { color: muted, fontSize: 14, lineHeight: 20, marginTop: 3 },
