@@ -35,14 +35,6 @@ export default function Settings() {
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [savingLang, setSavingLang] = useState(false);
 
-  // Sync user's stored preference with the i18n context on login/refresh.
-  useEffect(() => {
-    const pref = user?.preferred_language;
-    if ((pref === "fr" || pref === "en") && pref !== lang) {
-      setLang(pref).catch(() => {});
-    }
-  }, [user?.preferred_language, lang, setLang]);
-
   const pickLanguage = async (next: Lang) => {
     if (next === lang) { setShowLangPicker(false); return; }
     setSavingLang(true);

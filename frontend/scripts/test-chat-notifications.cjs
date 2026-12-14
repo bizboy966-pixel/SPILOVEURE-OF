@@ -58,6 +58,18 @@ test("notification settings offer tap-to-preview and persist the selected built-
   assert.match(panel, /radio-button-on/);
 });
 
+test("notification exceptions use Actus labels, five-row search, and centered controls", () => {
+  const panel = fs.readFileSync(path.join(root, "src/messenger/NotificationSettingsPanel.tsx"), "utf8");
+  assert.match(panel, /title: "Actus"/);
+  assert.match(panel, /title: "Réactions", status: "Messages, Actus"/);
+  assert.match(panel, /placeholder="Nom d’utilisateur, e-mail ou numéro de téléphone"/);
+  assert.match(panel, /\/messenger\/contacts\/search\?q=\$\{encodeURIComponent\(query\)\}/);
+  assert.match(panel, /filteredEntries\.slice\(0, 5\)/);
+  assert.match(panel, /marginLeft: 0, padding: 12/);
+  assert.match(panel, /audienceActions: \{ flexDirection: "row", justifyContent: "center"/);
+  assert.doesNotMatch(panel, /title: "Stories"|status: "Messages, Stories"/);
+});
+
 test("conversation header follows the rounded Telegram-style back, identity and actions layout", () => {
   const thread = fs.readFileSync(path.join(root, "src/messenger/ConversationThread.tsx"), "utf8");
   assert.match(thread, /styles\.backButton/);

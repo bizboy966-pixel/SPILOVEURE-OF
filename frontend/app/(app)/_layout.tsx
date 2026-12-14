@@ -37,7 +37,7 @@ const PENDING_ALLOWED_SEGMENTS = new Set<string>([
 
 export default function AppLayout() {
   const { user, loading } = useAuth();
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, ready: languageReady, hasLocalPreference } = useI18n();
   const router = useRouter();
   const segments = useSegments() as string[];
   const [communityDone, setCommunityDone] = useState(false);
@@ -96,11 +96,12 @@ export default function AppLayout() {
     !loading && !!user && isPending && !isMessenger && !PENDING_ALLOWED_SEGMENTS.has(currentSeg);
 
   useEffect(() => {
+    if (!languageReady || loading || hasLocalPreference) return;
     const pref = user?.preferred_language;
     if ((pref === "fr" || pref === "en") && pref !== lang) {
       setLang(pref).catch(() => {});
     }
-  }, [user?.preferred_language, lang, setLang]);
+  }, [languageReady, loading, hasLocalPreference, user?.id, user?.preferred_language, lang, setLang]);
 
   useEffect(() => {
     if (loading || !inAppGroup) return;

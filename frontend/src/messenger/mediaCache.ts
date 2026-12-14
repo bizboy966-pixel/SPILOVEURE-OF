@@ -15,6 +15,13 @@ import {
   type CacheScope,
   type MediaCacheStats,
 } from "./dataStorage";
+import {
+  deleteBlobFromNativeCache,
+  getMediaStorageAvailability,
+  readBlobFromNativeCache,
+  saveBlobToNativeCache,
+  type StorageLocation,
+} from "./nativeMediaStorage";
 
 const DB_NAME = "spv_messenger_media_v1";
 const STORE_NAME = "blobs";
@@ -23,9 +30,12 @@ type StoredBlob = {
   id: string;
   fileId?: string;
   userId?: string;
-  blob: Blob;
+  blob?: Blob;
+  bytes?: number;
+  mime?: string;
   savedAt: number;
   scope?: CacheScope;
+  nativeStorageLocation?: StorageLocation;
 };
 
 const memoryUrls = new Map<string, string>();
@@ -77,34 +87,27 @@ export async function getPersistentMediaUrl(fileId: string, userId = getActiveDa
   const inMemory = memoryUrls.get(id);
   const db = await openMediaDb();
   if (!db) return inMemory || null;
-  return new Promise(resolve => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(id);
-      req.onsuccess = () => {
-        const row = req.result as StoredBlob | undefined;
-        if (row?.userId === userId && row.blob instanceof Blob && row.blob.size > 0) {
-          void isExpired(row, userId).then(expired => {
-            if (expired) {
-              void removeCachedBlob(id);
-              resolve(null);
-              return;
-            }
-            const existing = memoryUrls.get(id);
-            if (existing) { resolve(existing); return; }
-            const url = URL.createObjectURL(row.blob);
-            memoryUrls.set(id, url);
-            resolve(url);
-          });
-        } else {
-          resolve(inMemory || null);
-        }
-      };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(inMemory || null);
+  try {
+    const row = await getStoredBlobRow(db, id);
+    if (row?.userId !== userId || (!row.blob && !row.nativeStorageLocation)) return inMemory || null;
+    if (await isExpired(row, userId)) {
+      await removeCachedBlob(id);
+      return null;
     }
-  });
+    const existing = memoryUrls.get(id);
+    if (existing) return existing;
+    const blob = row.blob instanceof Blob
+      ? row.blob
+      : row.nativeStorageLocation
+        ? await readBlobFromNativeCache(id, row.nativeStorageLocation, row.mime || "application/octet-stream")
+        : null;
+    if (!blob || blob.size === 0) return null;
+    const url = URL.createObjectURL(blob);
+    memoryUrls.set(id, url);
+    return url;
+  } catch {
+    return inMemory || null;
+  }
 }
 
 async function isExpired(row: StoredBlob, userId: string, now = Date.now()): Promise<boolean> {
@@ -121,7 +124,20 @@ type CacheMeta = {
   scope: CacheScope;
   bytes: number;
   kind: ReturnType<typeof mediaKindFromMime>;
+  nativeStorageLocation?: StorageLocation;
 };
+
+function getStoredBlobRow(db: IDBDatabase, id: string): Promise<StoredBlob | undefined> {
+  return new Promise(resolve => {
+    try {
+      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(id);
+      request.onsuccess = () => resolve(request.result as StoredBlob | undefined);
+      request.onerror = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
 
 async function listCacheMeta(db: IDBDatabase, userId: string): Promise<CacheMeta[]> {
   return new Promise(resolve => {
@@ -132,14 +148,16 @@ async function listCacheMeta(db: IDBDatabase, userId: string): Promise<CacheMeta
         const cursor = request.result;
         if (!cursor) { resolve(rows); return; }
         const row = cursor.value as StoredBlob;
-        if (row?.id && row.userId === userId && row.blob instanceof Blob) {
+        if (row?.id && row.userId === userId && (row.blob instanceof Blob || row.nativeStorageLocation)) {
+          const bytes = Math.max(0, Number(row.bytes) || (row.blob instanceof Blob ? row.blob.size : 0));
           rows.push({
             id: row.id,
             userId,
             savedAt: Number(row.savedAt) || 0,
             scope: row.scope || "other",
-            bytes: Math.max(0, row.blob.size),
-            kind: mediaKindFromMime(row.blob.type),
+            bytes,
+            kind: mediaKindFromMime(row.mime || row.blob?.type || ""),
+            nativeStorageLocation: row.nativeStorageLocation,
           });
         }
         cursor.continue();
@@ -152,12 +170,16 @@ async function listCacheMeta(db: IDBDatabase, userId: string): Promise<CacheMeta
 }
 
 async function removeCachedBlob(fileId: string): Promise<void> {
+  const db = await openMediaDb();
+  const row = db ? await getStoredBlobRow(db, fileId) : undefined;
+  if (row?.nativeStorageLocation) {
+    try { await deleteBlobFromNativeCache(fileId, row.nativeStorageLocation); } catch { /* clear metadata even if removable storage is offline */ }
+  }
   const url = memoryUrls.get(fileId);
   if (url && typeof URL !== "undefined") {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
   }
   memoryUrls.delete(fileId);
-  const db = await openMediaDb();
   if (!db) return;
   await new Promise<void>(resolve => {
     try {
@@ -214,6 +236,9 @@ export async function enforceMediaCacheLimits(userId = getActiveDataStorageUserI
     }
   }
   if (!removeIds.size) return;
+  await Promise.allSettled(rows
+    .filter(row => removeIds.has(row.id) && row.nativeStorageLocation)
+    .map(row => deleteBlobFromNativeCache(row.id, row.nativeStorageLocation!)));
   for (const id of removeIds) {
     const url = memoryUrls.get(id);
     if (url && typeof URL !== "undefined") {
@@ -252,11 +277,31 @@ export async function saveMediaBlob(
   if (db) {
     const preferences = await loadDataStoragePreferences(userId);
     if (preferences.maxCacheBytes === null || blob.size <= preferences.maxCacheBytes) {
+      const previousRow = await getStoredBlobRow(db, id);
+      let nativeStorageLocation: StorageLocation | undefined;
+      try {
+        const locations = await getMediaStorageAvailability();
+        const target = preferences.storageLocation;
+        const supported = target === "phone" ? locations.phone : locations.sd;
+        if (supported && await saveBlobToNativeCache(blob, id, target)) nativeStorageLocation = target;
+      } catch {
+        // Keep the download usable by falling back to the existing app-local cache.
+      }
       await new Promise<void>(resolve => {
         try {
           const tx = db.transaction(STORE_NAME, "readwrite");
           const store = tx.objectStore(STORE_NAME);
-          store.put({ id, fileId, userId, blob, savedAt: Date.now(), scope } satisfies StoredBlob);
+          store.put({
+            id,
+            fileId,
+            userId,
+            ...(nativeStorageLocation ? {} : { blob }),
+            bytes: blob.size,
+            mime: blob.type,
+            savedAt: Date.now(),
+            scope,
+            ...(nativeStorageLocation ? { nativeStorageLocation } : {}),
+          } satisfies StoredBlob);
           // Unscoped rows from the older cache must never be served to a signed-in account.
           store.delete(fileId);
           tx.oncomplete = () => resolve();
@@ -265,6 +310,12 @@ export async function saveMediaBlob(
           resolve();
         }
       });
+      if (
+        previousRow?.nativeStorageLocation
+        && previousRow.nativeStorageLocation !== nativeStorageLocation
+      ) {
+        try { await deleteBlobFromNativeCache(id, previousRow.nativeStorageLocation); } catch {}
+      }
       await enforceMediaCacheLimits();
     }
   }
@@ -283,6 +334,10 @@ export async function clearPersistentMediaCache(userId = getActiveDataStorageUse
   }
   const db = await openMediaDb();
   if (!db) return;
+  const rows = await listCacheMeta(db, userId);
+  await Promise.allSettled(rows
+    .filter(row => row.nativeStorageLocation)
+    .map(row => deleteBlobFromNativeCache(row.id, row.nativeStorageLocation!)));
   await new Promise<void>(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");

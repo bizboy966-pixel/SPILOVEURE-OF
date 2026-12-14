@@ -55,6 +55,7 @@ export default function ChatProfilePanel(props: Props) {
   const [appState, setAppState] = useState(AppState.currentState);
   const [publicationNotice, setPublicationNotice] = useState("");
   const [usernameCopyStatus, setUsernameCopyStatus] = useState<"copied" | "error" | "">("");
+  const [settingsSubsectionOpen, setSettingsSubsectionOpen] = useState(false);
 
   React.useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
@@ -98,6 +99,10 @@ export default function ChatProfilePanel(props: Props) {
     setEditReturnView(returnTo);
     setView("edit");
   };
+  const openSettings = () => {
+    setSettingsSubsectionOpen(false);
+    setView("settings");
+  };
 
   if (view === "edit") {
     return <ProfileEditInfoPanel user={user} onBack={() => setView(editReturnView)} />;
@@ -128,20 +133,23 @@ export default function ChatProfilePanel(props: Props) {
   if (view === "settings") {
     return (
       <View style={styles.settingsScreen}>
-        <View style={styles.settingsHeader}>
-          <TouchableOpacity
-            onPress={() => setView("profile")}
-            accessibilityRole="button"
-            accessibilityLabel="Retour au profil"
-            style={styles.backButton}
-          >
-            <Ionicons name="arrow-back" size={20} color={blue} />
-          </TouchableOpacity>
-          <Text style={styles.settingsTitle}>Paramètres</Text>
-        </View>
+        {!settingsSubsectionOpen ? (
+          <View style={styles.settingsHeader}>
+            <TouchableOpacity
+              onPress={() => setView("profile")}
+              accessibilityRole="button"
+              accessibilityLabel="Retour au profil"
+              style={styles.backButton}
+            >
+              <Ionicons name="arrow-back" size={20} color={blue} />
+            </TouchableOpacity>
+            <Text style={styles.settingsTitle}>Paramètres</Text>
+          </View>
+        ) : null}
         <ProfileSettingsPanel
           key="settings"
           {...props}
+          onNestedSectionChange={setSettingsSubsectionOpen}
           onOpenProfileEdit={() => openEditInfo("settings")}
           onOpenConversationSettings={() => setView("appearance")}
           onOpenPrivacySecuritySettings={() => setView("privacy")}
@@ -204,7 +212,7 @@ export default function ChatProfilePanel(props: Props) {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionCard}
-            onPress={() => setView("settings")}
+            onPress={openSettings}
             accessibilityRole="button"
             testID="chat-profile-open-settings"
           >

@@ -4,15 +4,35 @@ const fs = require("node:fs");
 const path = require("node:path");
 const read = name => fs.readFileSync(path.join(__dirname, "../src/messenger", name), "utf8");
 
-test("profile menu contains all WhatsApp-inspired sections with real SPILOVEURE styling", () => {
+test("profile menu exposes the existing settings screens with real SPILOVEURE styling", () => {
   const home = read("ProfileSettingsHome.tsx");
   for (const section of [
-    "Appareils connectés", "Compte", "Confidentialité", "Listes", "Discussions",
-    "Apparence", "Diffusions", "Accessibilité", "Langue de l’application",
-    "Notifications", "Stockage et données",
-  ]) assert.ok(home.includes(`name: "${section}"`), `missing profile section: ${section}`);
+    "Appareils connectés", "Compte", "Confidentialité", "Paramètres des échanges",
+    "Notifications", "Stockage et données", "Dossiers d’échanges", "Langue de l’application",
+  ]) assert.ok(home.includes(`target: "${section}"`), `missing profile section: ${section}`);
   assert.match(home, /profile-settings-row-\$\{section\.slug\}/);
-  assert.match(home, /onOpen\(section\.name\)/);
+  assert.match(home, /onOpen\(target\)/);
+});
+
+test("nested settings show only the active page navigation header", () => {
+  const profile = read("ChatProfilePanel.tsx");
+  const settings = read("ProfileSettingsPanel.tsx");
+  const storage = read("DataStorageSettingsPanel.tsx");
+  assert.match(profile, /!settingsSubsectionOpen\s*\?\s*\(/);
+  assert.match(profile, /onNestedSectionChange=\{setSettingsSubsectionOpen\}/);
+  assert.match(settings, /onNestedSectionChange\?\.\(next !== null\)/);
+  assert.match(settings, /!storageNestedPageOpen\s*\?\s*<View/);
+  assert.match(settings, /onNestedPageChange=\{setStorageNestedPageOpen\}/);
+  assert.match(storage, /onNestedPageChange\?\.\(next !== "overview"\)/);
+  assert.match(storage, /const navigationBack = \(\) => navigateToPage\("overview"\)/);
+});
+
+test("proxy settings describe SPILOVEURE HTTPS without Telegram-specific terminology", () => {
+  const panel = read("DataStorageSettingsPanel.tsx");
+  const settings = read("ProfileSettingsPanel.tsx");
+  assert.match(panel, /Les paramètres proxy ne sont pas disponibles avec la connexion HTTPS sécurisée de SPILOVEURE/);
+  assert.match(settings, /Les paramètres proxy ne sont pas disponibles avec la connexion HTTPS sécurisée de SPILOVEURE/);
+  assert.doesNotMatch(`${panel}\n${settings}`, /Telegram|MTProto/i);
 });
 
 test("sessions, personal data, privacy and existing notification controls remain functional", () => {
@@ -24,6 +44,18 @@ test("sessions, personal data, privacy and existing notification controls remain
   assert.match(panel, /action\("Réinitialiser le mot de passe"/);
   assert.match(panel, /profile-settings-action-\$\{title\.normalize\("NFD"\)/);
   assert.match(panel, /SPV@\{user\.username\}/);
+});
+
+test("device settings preserve the current session, close other sessions, and avoid fake QR pairing", () => {
+  const panel = read("ProfileSettingsPanel.tsx");
+  const devices = read("ConnectedDevicesSettingsPanel.tsx");
+  assert.match(panel, /<ConnectedDevicesSettingsPanel/);
+  assert.match(panel, /const otherSessions = sessions\.filter\(session => !session\.current\)/);
+  assert.match(panel, /api\.delete\(`\/identity\/chat\/sessions\/\$\{encodeURIComponent\(session\.id\)\}/);
+  assert.match(devices, /currentSession = sessions\.find\(\(session\) => session\.current\)/);
+  assert.match(devices, /testID="close-other-sessions-button"/);
+  assert.match(devices, /QR n’est pas encore disponible/);
+  assert.match(devices, /accessibilityState=\{\{ disabled: true \}\}/);
 });
 
 test("profile settings content clears the fixed navigation and masks the email", () => {
@@ -63,7 +95,22 @@ test("native-only sound and phone-number changes are described honestly", () => 
 
 test("language choice persists locally and the user can navigate back", () => {
   const panel = read("ProfileSettingsPanel.tsx");
-  assert.match(panel, /setLang\(value\)/);
-  assert.match(panel, /testID=\{`profile-language-\$\{value\}`\}/);
+  const language = read("LanguageSettingsPanel.tsx");
+  const i18n = fs.readFileSync(path.join(__dirname, "../src/i18n/index.tsx"), "utf8");
+  const appLayout = fs.readFileSync(path.join(__dirname, "../app/(app)/_layout.tsx"), "utf8");
+  const settingsRoute = fs.readFileSync(path.join(__dirname, "../app/(app)/settings.tsx"), "utf8");
+  assert.match(panel, /section === "Langue de l’application" \? <LanguageSettingsPanel onBack=\{\(\) => setSection\(null\)\}/);
+  assert.match(language, /setLang\(value\)/);
+  assert.match(language, /testID=\{`profile-language-\$\{value\}`\}/);
+  assert.match(language, /profile-language-toggle-search/);
+  assert.match(language, /profile-language-search/);
+  assert.match(language, /const languages: Lang\[\] = \["fr", "en"\]/);
+  assert.match(language, /La traduction des messages n’est pas encore disponible/);
+  assert.match(i18n, /setHasLocalPreference\(true\)/);
+  assert.match(i18n, /const dict = DICTIONARIES\[lang\]/);
+  assert.match(appLayout, /if \(!languageReady \|\| loading \|\| hasLocalPreference\) return;/);
+  assert.doesNotMatch(settingsRoute, /Sync user's stored preference with the i18n context/);
+  assert.match(language, /KeyboardAvoidingView/);
+  assert.match(language, /paddingBottom: 150/);
   assert.match(panel, /Retour aux paramètres du profil/);
 });

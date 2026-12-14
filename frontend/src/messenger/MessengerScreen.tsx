@@ -34,6 +34,12 @@ import { getConversationListScrollStorageKey, normalizeConversationListScrollOff
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 import { hasChatAccessCode, removeChatAccessCode } from "./chatAccessCode";
 import { ChatAccessLockScreen } from "./PrivacySecuritySettings";
+import {
+  loadChatFolders,
+  matchesChatFolder,
+  subscribeToChatFolders,
+  type ChatFolder,
+} from "./chatFolders";
 
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = "#8993a4";
@@ -229,10 +235,13 @@ export default function MessengerScreen() {
   }, [sessionExpired, directUsernameParam, router, logoutMarkerChecked, explicitlyLoggedOut]);
   const [tab, setTab] = useState<Tab>("Échanges");
   const [filter, setFilter] = useState<Filter>("Tous");
+  const [chatFolders, setChatFolders] = useState<ChatFolder[]>([]);
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [foldersReadyFor, setFoldersReadyFor] = useState<string | null>(null);
   const [filterReadyFor, setFilterReadyFor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const conversationListScrollKey = user?.id
-    ? getConversationListScrollStorageKey(user.id, filter, archived, query)
+    ? getConversationListScrollStorageKey(user.id, activeFolderId || filter, archived, query)
     : "";
   const [conversationListScrollRestore, setConversationListScrollRestore] = useState<{ key: string; offset: number } | null>(null);
   useEffect(() => {
@@ -533,6 +542,50 @@ export default function MessengerScreen() {
     return () => { active = false; };
   }, [user?.id]);
   useEffect(() => {
+    const userId = user?.id;
+    if (!userId) {
+      setChatFolders([]);
+      setActiveFolderId(null);
+      setFoldersReadyFor(null);
+      return;
+    }
+    let active = true;
+    const activeFolderKey = `spv_messenger_active_folder_v1:${encodeURIComponent(userId)}`;
+    setChatFolders([]);
+    setActiveFolderId(null);
+    setFoldersReadyFor(null);
+    const unsubscribe = subscribeToChatFolders(userId, folders => {
+      if (active) setChatFolders(folders);
+    });
+    void loadChatFolders(userId).then(async folders => {
+      if (!active) return;
+      setChatFolders(folders);
+      const savedFolderId = await storage.getItem<string>(activeFolderKey, "");
+      if (!active) return;
+      setActiveFolderId(folders.some(folder => folder.id === savedFolderId) ? savedFolderId : null);
+      setFoldersReadyFor(userId);
+    }).catch(() => {
+      if (!active) return;
+      setChatFolders([]);
+      setActiveFolderId(null);
+      setFoldersReadyFor(userId);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.id]);
+  useEffect(() => {
+    if (!user?.id || foldersReadyFor !== user.id) return;
+    const activeFolderKey = `spv_messenger_active_folder_v1:${encodeURIComponent(user.id)}`;
+    void storage.setItem(activeFolderKey, activeFolderId || "");
+  }, [activeFolderId, foldersReadyFor, user?.id]);
+  useEffect(() => {
+    if (!user?.id || foldersReadyFor !== user.id || !activeFolderId) return;
+    if (chatFolders.some(folder => folder.id === activeFolderId)) return;
+    setActiveFolderId(null);
+  }, [activeFolderId, chatFolders, foldersReadyFor, user?.id]);
+  useEffect(() => {
     if (user?.id && filterReadyFor === user.id) void storage.setItem(filterStorageKey, filter);
   }, [filter, filterReadyFor, filterStorageKey, user?.id]);
   useEffect(() => { messengerApi.capabilities().then(setCapabilities).catch(() => setCapabilities(null)); }, []);
@@ -559,13 +612,19 @@ export default function MessengerScreen() {
       .finally(() => current && setSearchPeopleLoading(false)), 250);
     return () => { current = false; clearTimeout(timer); };
   }, [query, searchOpen, user?.id]);
-  const visible = useMemo(() => sortConversations(items.filter(item => {
-    const matchesFilter = ((filter === "Tous" || filter === "Messages privés") && item.kind === "private")
-      || (filter === "Groupes" && item.kind === "group")
-      || (filter === "Canaux" && item.kind === "channel");
+  const visible = useMemo(() => {
+    const activeFolder = chatFolders.find(folder => folder.id === activeFolderId);
+    return sortConversations(items.filter(item => {
+    const matchesFilter = activeFolder
+      ? matchesChatFolder(activeFolder, item)
+      : filter === "Tous"
+        || (filter === "Messages privés" && item.kind === "private")
+        || (filter === "Groupes" && item.kind === "group")
+        || (filter === "Canaux" && item.kind === "channel");
     const q = query.trim().toLowerCase();
     return matchesFilter && (!q || item.title.toLowerCase().includes(q) || item.last_message?.text?.toLowerCase().includes(q));
-  })), [items, filter, query]);
+    }));
+  }, [items, filter, query, chatFolders, activeFolderId]);
   const handleMessageSent = useCallback((message: Message) => {
     const ownerId = user?.id;
     setItems(previous => {
@@ -777,15 +836,25 @@ export default function MessengerScreen() {
   };
   const unreadConversationCount = (name: Filter) => items.filter(item =>
     item.unread > 0 && (
-      (name === "Tous" && item.kind === "private") ||
+      name === "Tous" ||
       (name === "Messages privés" && item.kind === "private") ||
       (name === "Groupes" && item.kind === "group") ||
       (name === "Canaux" && item.kind === "channel")
     )
   ).length;
   const chooseFilter = (name: Filter) => {
+    setActiveFolderId(null);
     setFilter(name);
+    if (user?.id) void storage.setItem(`spv_messenger_active_folder_v1:${encodeURIComponent(user.id)}`, "");
     if (user?.id) void storage.setItem(`spv_messenger_filter_v1:${user.id}`, name);
+  };
+  const chooseFolder = (folderId: string) => {
+    setActiveFolderId(folderId);
+    setFilter("Tous");
+    if (user?.id) {
+      void storage.setItem(`spv_messenger_active_folder_v1:${encodeURIComponent(user.id)}`, folderId);
+      void storage.setItem(`spv_messenger_filter_v1:${user.id}`, "Tous");
+    }
   };
   const openStatusFor = (authorId: string, statusId?: string) => {
     setStatusReturnTab(tab === "Actus" ? null : tab);
@@ -978,14 +1047,33 @@ export default function MessengerScreen() {
       )}
     </LinearGradient>
     <View style={styles.filters} testID="messenger-filter-row">
-       {filters.map(name => {
-         const disabledFeature = name === "Groupes" || name === "Canaux";
-         const unread = disabledFeature ? 0 : unreadConversationCount(name);
-         return <TouchableOpacity key={name} onPress={() => chooseFilter(name)} style={[styles.filter, name === "Messages privés" && styles.filterPrivate, filter === name && styles.filterActive]} accessibilityRole="button" accessibilityState={{ selected: filter === name }} accessibilityLabel={`${name}${unread ? `, ${unread} conversation${unread > 1 ? "s" : ""} non lue${unread > 1 ? "s" : ""}` : ""}`} testID={`messenger-filter-${name}`}>
-           <Text style={[styles.filterText, filter === name && styles.filterActiveText, disabledFeature && styles.filterSoon]}>{name}</Text>
-          {unread > 0 && <View style={styles.filterBadge} testID={`messenger-filter-unread-${name}`}><Text style={styles.filterBadgeText}>{unread > 99 ? "99+" : unread}</Text></View>}
-        </TouchableOpacity>;
-      })}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersContent}>
+        {filters.map(name => {
+          const disabledFeature = name === "Groupes" || name === "Canaux";
+          const unread = disabledFeature ? 0 : unreadConversationCount(name);
+          return <TouchableOpacity key={name} onPress={() => chooseFilter(name)} style={[styles.filter, name === "Messages privés" && styles.filterPrivate, !activeFolderId && filter === name && styles.filterActive]} accessibilityRole="button" accessibilityState={{ selected: !activeFolderId && filter === name }} accessibilityLabel={`${name}${unread ? `, ${unread} conversation${unread > 1 ? "s" : ""} non lue${unread > 1 ? "s" : ""}` : ""}`} testID={`messenger-filter-${name}`}>
+            <Text style={[styles.filterText, !activeFolderId && filter === name && styles.filterActiveText, disabledFeature && styles.filterSoon]}>{name}</Text>
+            {unread > 0 && <View style={styles.filterBadge} testID={`messenger-filter-unread-${name}`}><Text style={styles.filterBadgeText}>{unread > 99 ? "99+" : unread}</Text></View>}
+          </TouchableOpacity>;
+        })}
+        {chatFolders.map(folder => {
+          const selected = activeFolderId === folder.id;
+          return (
+            <TouchableOpacity
+              key={folder.id}
+              onPress={() => chooseFolder(folder.id)}
+              style={[styles.folderFilter, selected && styles.filterActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`Dossier ${folder.name}`}
+              testID={`messenger-folder-tab-${folder.id}`}
+            >
+              <Ionicons name="folder-outline" size={13} color={selected ? "#fff" : chatVisual.brand} />
+              <Text numberOfLines={1} style={[styles.filterText, selected && styles.filterActiveText]}>{folder.name}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
     </View>
     {filter === "Canaux" && capabilities?.public_channels !== false && <TouchableOpacity onPress={() => setPublicChannelsOpen(true)} style={styles.discoverChannels} testID="messenger-channel-discovery" accessibilityLabel="Découvrir les canaux publics"><Ionicons name="compass-outline" size={17} color={blue} /><Text style={styles.discoverText}>Découvrir les canaux publics</Text></TouchableOpacity>}
     {archived && <View style={styles.archiveBanner}><Text style={styles.archiveText}>Conversations archivées</Text><TouchableOpacity onPress={() => setArchived(false)}><Text style={styles.quickText}>Retour</Text></TouchableOpacity></View>}
@@ -1231,6 +1319,7 @@ const styles = StyleSheet.create({
   headerDeleteIcon: { backgroundColor: "rgba(239,68,68,.24)" },
   selectionCount: { flex: 1, color: "#fff", fontSize: 16, fontWeight: "800", marginLeft: 4 },
   filters: { flexGrow: 0, flexShrink: 0, minHeight: 46, marginHorizontal: 12, marginTop: 9, marginBottom: 7, paddingVertical: 5, paddingHorizontal: 6, flexDirection: "row", alignItems: "center", borderRadius: 17, backgroundColor: chatVisual.surface, borderWidth: 1, borderColor: chatVisual.border, shadowColor: "#283c59", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.055, shadowRadius: 9, elevation: 2 },
+  filtersContent: { flexDirection: "row", alignItems: "center", gap: 2, paddingRight: 2 },
   searchModalPage: { flex: 1, backgroundColor: chatVisual.canvas },
   searchModalHeader: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderColor: chatVisual.border },
   searchClose: { width: 38, height: 42, alignItems: "center", justifyContent: "center" },
@@ -1247,7 +1336,7 @@ const styles = StyleSheet.create({
   memberSearchName: { flex: 1, color: ink, fontSize: 13, fontWeight: "800" }, searchAction: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: "#eef4ff" },
   memberSearchEmpty: { color: muted, fontSize: 12, paddingVertical: 10 },
   discoverChannels: { marginHorizontal: 14, marginTop: 10, marginBottom: 5, minHeight: 40, borderRadius: 12, backgroundColor: "#f1f6ff", borderWidth: 1, borderColor: "#e1eafb", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, discoverText: { color: blue, fontSize: 12, fontWeight: "800" },
-  filter: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 30, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 9, marginHorizontal: 2, paddingHorizontal: 4, paddingVertical: 4, backgroundColor: "#f2f5f9" }, filterPrivate: { flexGrow: 1.55 }, filterActive: { backgroundColor: blue }, filterText: { flexShrink: 1, textAlign: "center", color: "#34445f", fontSize: 11, fontWeight: "700" }, filterActiveText: { color: "#fff" }, filterSoon: { color: "#8692a6" },
+  filter: { flexGrow: 0, flexShrink: 0, minWidth: 54, maxWidth: 138, minHeight: 30, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 9, marginHorizontal: 2, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: "#f2f5f9" }, filterPrivate: { minWidth: 105 }, folderFilter: { flexGrow: 0, flexShrink: 0, minWidth: 68, maxWidth: 138, minHeight: 30, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 9, marginHorizontal: 2, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: "#f2f5f9" }, filterActive: { backgroundColor: blue }, filterText: { flexShrink: 1, textAlign: "center", color: "#34445f", fontSize: 11, fontWeight: "700" }, filterActiveText: { color: "#fff" }, filterSoon: { color: "#8692a6" },
   filterBadge: { flexShrink: 0, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: "#e34252" }, filterBadgeText: { color: "#fff", fontSize: 10, fontWeight: "900", lineHeight: 13 },
   conversationRow: { minHeight: 86, minWidth: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 17, borderBottomWidth: 1, borderColor: chatVisual.border, gap: 13, backgroundColor: chatVisual.paper }, rowSelected: { backgroundColor: "#f1f6ff" }, rowChecked: { backgroundColor: "#e6f0ff" },
   avatarRing: { width: 54, height: 54, alignItems: "center", justifyContent: "center" }, avatarRingUnread: { width: 60, height: 60, borderRadius: 30, padding: 2, borderWidth: 2, borderColor: "#13b981" }, avatarRingSeen: { width: 60, height: 60, borderRadius: 30, padding: 2, borderWidth: 2, borderColor: "#f2a934" },
