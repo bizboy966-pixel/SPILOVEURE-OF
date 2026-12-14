@@ -123,7 +123,7 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     "Confidentialité": "privacy", "Listes": "lists", "Discussions": "chats",
     "Apparence": "appearance", "Diffusions": "broadcasts",
     "Accessibilité": "accessibility", "Langue de l’application": "language",
-    "Notifications": "notifications", "Stockage et données": "storage",
+    "Notifications": "notification_sounds", "Stockage et données": "storage",
   };
 
   const loadSessions = async () => {
