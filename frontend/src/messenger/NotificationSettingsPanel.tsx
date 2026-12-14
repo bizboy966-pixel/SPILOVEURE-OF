@@ -105,6 +105,10 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
   const [playingSound, setPlayingSound] = useState<Settings["sound"] | null>(null);
   const [activeSoundField, setActiveSoundField] = useState<SoundField>(conversationId ? "sound" : "sound_private");
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [expandedExceptions, setExpandedExceptions] = useState<string | null>(null);
+  const [expandedChoice, setExpandedChoice] = useState<string | null>(null);
+  const [soundDetailsOpen, setSoundDetailsOpen] = useState(false);
+  const [systemDetailsOpen, setSystemDetailsOpen] = useState(false);
   const globalRevision = useRef(0);
   const globalSettingsRef = useRef<Settings>({ ...defaults });
   const isNativeAndroid = isNativeAndroidNotificationsAvailable();
@@ -208,19 +212,19 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
     setNotice("");
   };
 
-  const saveGlobalField = async <K extends keyof Settings>(key: K, value: Settings[K]) => {
+  const saveGlobalPatch = async (patch: Partial<Settings>) => {
     const revision = ++globalRevision.current;
-    const next = { ...globalSettingsRef.current, [key]: value };
+    const next = { ...globalSettingsRef.current, ...patch };
     globalSettingsRef.current = next;
     setSettings(next);
     setError(""); setNotice("");
     const cacheKey = `spiloveure:notification-settings:${userId}`;
     await storage.setItem(cacheKey, JSON.stringify(next));
     try {
-      const remote = await api.patch<Partial<Settings>>("/messenger/notification-settings", { [key]: value });
+      const remote = await api.patch<Partial<Settings>>("/messenger/notification-settings", patch);
       if (revision === globalRevision.current) {
         // Only fields explicitly returned by the server may replace local values.
-        const latest = { ...globalSettingsRef.current, ...remote, [key]: value };
+        const latest = { ...globalSettingsRef.current, ...remote, ...patch };
         globalSettingsRef.current = latest;
         setSettings(latest);
         await storage.setItem(cacheKey, JSON.stringify(latest));
@@ -231,6 +235,8 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
       setError(errorText(e, "Réglage conservé sur cet appareil; synchronisation serveur en attente."));
     }
   };
+  const saveGlobalField = async <K extends keyof Settings>(key: K, value: Settings[K]) =>
+    saveGlobalPatch({ [key]: value } as Partial<Settings>);
 
   const resetGlobal = () => {
     const confirm = async () => {
@@ -592,38 +598,33 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
 
   const globalSwitch = (label: string, description: string, key: keyof Settings) => (
     <View style={styles.globalSwitchRow} key={String(key)}>
-      <View style={styles.copy}><Text style={styles.rowTitle}>{label}</Text><Text style={styles.help}>{description}</Text></View>
+      <View style={styles.copy}>
+        <Text style={styles.globalRowTitle}>{label}</Text>
+        {description ? <Text style={styles.globalRowHelp}>{description}</Text> : null}
+      </View>
       <Switch
         value={Boolean(settings[key])}
         onValueChange={value => void saveGlobalField(key, value as Settings[typeof key])}
-        trackColor={{ false: "#d6deea", true: "#9fc2ff" }}
-        thumbColor={Boolean(settings[key]) ? blue : "#f8fafc"}
+        trackColor={{ false: "#c5c9ce", true: "#299be1" }}
+        thumbColor="#ffffff"
         accessibilityLabel={label}
         testID={`messenger-global-notification-${String(key)}`}
       />
     </View>
   );
-  const globalSection = (title: string, icon: keyof typeof Ionicons.glyphMap, children: React.ReactNode, hint?: string) => (
+  const globalSection = (title: string, _icon: keyof typeof Ionicons.glyphMap, children: React.ReactNode, hint?: string) => (
     <View style={styles.globalSection}>
-      <View style={styles.globalSectionTitle}>
-        <View style={styles.sectionIcon}><Ionicons name={icon} size={16} color={blue} /></View>
-        <Text style={styles.globalSectionHeading}>{title}</Text>
-      </View>
+      <Text style={styles.globalSectionHeading}>{title}</Text>
       {hint ? <Text style={styles.sectionHint}>{hint}</Text> : null}
       {children}
     </View>
   );
   const categoryRows = [
-    { key: "private_enabled" as const, title: "Messages privés", description: "Alertes pour vos conversations individuelles.", icon: "chatbubble-ellipses-outline" as const },
-    { key: "groups_enabled" as const, title: "Groupes", description: "Nouveaux messages dans vos groupes.", icon: "people-outline" as const },
-    { key: "channels_enabled" as const, title: "Canaux", description: "Nouvelles publications des canaux suivis.", icon: "megaphone-outline" as const },
-    { key: "stories_enabled" as const, title: "Stories", description: "Nouvelles stories de vos contacts.", icon: "aperture-outline" as const },
-    { key: "reactions_enabled" as const, title: "Réactions", description: "Réactions reçues sur vos messages.", icon: "heart-outline" as const },
-  ];
-  const exceptionGroups = [
-    { key: "private_exceptions" as const, title: "Messages privés", chats: conversations.filter(c => c.kind === "private" && !c.is_saved) },
-    { key: "groups_exceptions" as const, title: "Groupes", chats: conversations.filter(c => c.kind === "group") },
-    { key: "channels_exceptions" as const, title: "Canaux", chats: conversations.filter(c => c.kind === "channel") },
+    { key: "private_enabled" as const, exceptionKey: "private_exceptions" as const, title: "Échanges privés", status: "Activées", icon: "person-circle-outline" as const, chats: conversations.filter(c => c.kind === "private" && !c.is_saved) },
+    { key: "groups_enabled" as const, exceptionKey: "groups_exceptions" as const, title: "Groupes", status: "Activées", icon: "people-outline" as const, chats: conversations.filter(c => c.kind === "group") },
+    { key: "channels_enabled" as const, exceptionKey: "channels_exceptions" as const, title: "Canaux", status: "Activées", icon: "megaphone-outline" as const, chats: conversations.filter(c => c.kind === "channel") },
+    { key: "stories_enabled" as const, exceptionKey: "stories_exceptions" as const, title: "Stories", status: "Désactivées", icon: "play-circle-outline" as const, chats: [] as Conversation[] },
+    { key: "reactions_enabled" as const, title: "Réactions", status: "Messages, Stories", icon: "heart-outline" as const, chats: [] as Conversation[] },
   ];
   const storyContacts = Array.from(new Map(
     conversations.flatMap(chat => chat.member_profiles || [])
@@ -648,93 +649,157 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
       <Ionicons name={override === undefined ? "options-outline" : override ? "notifications-outline" : "notifications-off-outline"} size={17} color={override === undefined ? muted : blue} />
     </TouchableOpacity>;
   };
+  const referenceChoice = (
+    label: string,
+    value: string,
+    expandedKey: string,
+    choices: { value: string; label: string; onChoose: () => void }[],
+    testID: string,
+  ) => <>
+    <TouchableOpacity
+      style={styles.choiceSettingRow}
+      onPress={() => setExpandedChoice(current => current === expandedKey ? null : expandedKey)}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: expandedChoice === expandedKey }}
+      testID={testID}
+    >
+      <Text style={styles.choiceSettingLabel}>{label}</Text>
+      <Text style={styles.choiceSettingValue}>{choices.find(choice => choice.value === value)?.label ?? value}</Text>
+      <Ionicons name={expandedChoice === expandedKey ? "chevron-up" : "chevron-forward"} size={17} color={muted} />
+    </TouchableOpacity>
+    {expandedChoice === expandedKey && <View style={styles.inlineChoices}>
+      {choices.map(choice => <TouchableOpacity key={choice.value} onPress={choice.onChoose} style={styles.inlineChoice}>
+        <Text style={styles.inlineChoiceText}>{choice.label}</Text>
+        <Ionicons name={value === choice.value ? "radio-button-on" : "radio-button-off"} size={19} color={blue} />
+      </TouchableOpacity>)}
+    </View>}
+  </>;
   const renderGlobalSettings = () => <>
-    <View style={styles.globalIntro}>
-      <Text style={styles.eyebrow}>SPILOVEURE CHAT · PRÉFÉRENCES</Text>
-      <Text style={styles.globalTitle}>Notifications et sons</Text>
-      <Text style={styles.globalDescription}>Choisissez ce qui mérite votre attention, partout dans SPILOVEURE Chat.</Text>
-    </View>
     {globalSection("Afficher les notifications de", "notifications-outline", <>
-      {globalSwitch("Tous les comptes", "Activer ou suspendre les alertes de tous vos comptes Chat.", "enabled")}
-      <View style={[styles.categoryGrid, !settings.enabled && styles.dimmed]}>
-        {categoryRows.map(item => <View style={styles.categoryRow} key={item.key}>
-          <View style={styles.categoryGlyph}><Ionicons name={item.icon} size={17} color={blue} /></View>
-          <View style={styles.copy}><Text style={styles.rowTitle}>{item.title}</Text><Text style={styles.help}>{item.description}</Text></View>
-          <Switch value={settings[item.key]} onValueChange={value => void saveGlobalField(item.key, value)} disabled={!settings.enabled}
-            trackColor={{ false: "#d6deea", true: "#9fc2ff" }} thumbColor={settings[item.key] ? blue : "#f8fafc"}
-            accessibilityLabel={item.title} testID={`messenger-global-category-${item.key}`} />
-        </View>)}
-      </View>
+      {globalSwitch("Tous les comptes", "", "enabled")}
     </>)}
-    {globalSection("Affichage et compteur", "albums-outline", <>
-      {globalSwitch("Badge de l’application", "Afficher le badge de notification de SPILOVEURE Chat.", "show_badge")}
-      {globalSwitch("Inclure les discussions en sourdine", "Inclure les discussions silencieuses dans le compteur.", "include_muted")}
-      {globalSwitch("Compter les messages non lus", "Afficher le nombre de messages non lus dans le badge.", "count_unread")}
-    </>)}
-    {globalSection("Pendant l’utilisation du Chat", "phone-portrait-outline", <>
-      {globalSwitch("Son dans l’application", "Jouer un son lorsque le Chat est ouvert.", "in_app_sound")}
-      {globalSwitch("Vibration", "Vibrer pour les notifications reçues dans le Chat.", "in_app_vibration")}
-      {globalSwitch("Aperçu des messages", "Afficher un extrait du message dans les alertes.", "in_app_preview")}
-      {globalSwitch("Son dans une conversation", "Jouer un son à l’arrivée d’un message dans la discussion ouverte.", "in_chat_sound")}
-      {globalSwitch("Notifications à l’écran", "Afficher les alertes dans l’interface du Chat.", "on_screen_notifications")}
+    <Text style={styles.referenceFootnote}>Désactivez ceci pour ne recevoir que les notifications du compte que vous utilisez actuellement.</Text>
+
+    {globalSection("Notifications pour les échanges", "chatbubbles-outline", <>
+      {categoryRows.map(item => {
+        const active = Boolean(settings[item.key]);
+        const exceptionCount = "exceptionKey" in item ? Object.keys(settings[item.exceptionKey]).length : 0;
+        const status = item.key === "reactions_enabled"
+          ? item.status
+          : `${active ? "Activées" : "Désactivées"}${"exceptionKey" in item ? `, ${exceptionCount} exceptions` : ""}`;
+        const canExpand = "exceptionKey" in item;
+        const expanded = expandedExceptions === item.key;
+        const chats = item.key === "stories_enabled"
+          ? storyContacts.map(person => renderExceptionRow(person.id, person.username, "stories_exceptions"))
+          : canExpand ? item.chats.map(chat => renderExceptionRow(chat.id, chat.title, item.exceptionKey)) : [];
+        return <View key={item.key}>
+          <View style={styles.categoryRow}>
+            <TouchableOpacity style={styles.categoryTapArea}
+              onPress={() => canExpand && setExpandedExceptions(current => current === item.key ? null : item.key)}
+              disabled={!canExpand} accessibilityRole={canExpand ? "button" : undefined}
+              accessibilityState={canExpand ? { expanded } : undefined}
+              testID={`messenger-global-exceptions-toggle-${item.key}`}>
+              <Ionicons name={item.icon} size={22} color="#16191d" />
+              <View style={styles.copy}>
+                <Text style={styles.globalRowTitle}>{item.title}</Text>
+                <Text style={styles.globalRowHelp}>{status}</Text>
+              </View>
+              {canExpand ? <Ionicons name={expanded ? "chevron-up" : "chevron-forward"} size={17} color={muted} /> : null}
+            </TouchableOpacity>
+            <Switch value={active} onValueChange={value => void saveGlobalField(item.key, value)} disabled={!settings.enabled}
+              trackColor={{ false: "#c5c9ce", true: "#299be1" }} thumbColor="#ffffff"
+              accessibilityLabel={item.title} testID={`messenger-global-category-${item.key}`} />
+          </View>
+          {canExpand && expanded && <View style={styles.inlineExceptionPanel}>
+            <Text style={styles.inlineExceptionTitle}>Notifications pour cette catégorie</Text>
+            <View style={styles.audienceActions}>
+              <TouchableOpacity onPress={() => {
+                void saveGlobalPatch({ [item.key]: true, [item.exceptionKey]: {} } as Partial<Settings>);
+              }} style={styles.audienceButton}><Text style={styles.audienceButtonText}>Tout le monde</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => {
+                void saveGlobalPatch({ [item.key]: false, [item.exceptionKey]: {} } as Partial<Settings>);
+              }} style={styles.audienceButton}><Text style={styles.audienceButtonText}>Personne</Text></TouchableOpacity>
+            </View>
+            <Text style={styles.inlineExceptionHint}>Touchez un contact pour créer ou retirer une exception individuelle.</Text>
+            {chats.length ? chats : <Text style={styles.emptyExceptions}>Aucune discussion disponible dans cette catégorie.</Text>}
+          </View>}
+        </View>;
+      })}
     </>)}
     {globalSection("Appels", "call-outline", <>
-      <Text style={styles.choiceLabel}>Vibration des appels</Text>
-      <View style={styles.choicePills}>{(["default", "on", "off"] as const).map(value => <TouchableOpacity key={value}
-        onPress={() => void saveGlobalField("call_vibration", value)} accessibilityRole="radio"
-        accessibilityState={{ selected: settings.call_vibration === value }} testID={`messenger-notification-call-vibration-${value}`}
-        style={[styles.choicePill, settings.call_vibration === value && styles.choicePillActive]}>
-        <Text style={[styles.choiceText, settings.call_vibration === value && styles.choiceTextActive]}>{value === "default" ? "Par défaut" : value === "on" ? "Activée" : "Désactivée"}</Text>
-      </TouchableOpacity>)}</View>
-      <Text style={styles.choiceLabel}>Sonnerie des appels</Text>
-      <View style={styles.choicePills}>{BUILT_IN_NOTIFICATION_SOUNDS.map(value => <TouchableOpacity key={value}
-        onPress={() => void saveGlobalField("call_sound", value)} accessibilityRole="radio"
-        accessibilityState={{ selected: settings.call_sound === value }} testID={`messenger-notification-call-sound-${value}`}
-        style={[styles.choicePill, settings.call_sound === value && styles.choicePillActive]}>
-        <Text style={[styles.choiceText, settings.call_sound === value && styles.choiceTextActive]}>{t(SOUND_LABEL_KEYS[value])}</Text>
-      </TouchableOpacity>)}</View>
-      <Text style={styles.sectionHint}>Les appels audio ne sont pas encore activés dans le Chat. Ces préférences sont conservées pour leur activation.</Text>
+      {referenceChoice("Vibreur", String(settings.call_vibration), "call_vibration", [
+        { value: "default", label: "Par défaut", onChoose: () => { void saveGlobalField("call_vibration", "default"); setExpandedChoice(null); } },
+        { value: "on", label: "Activé", onChoose: () => { void saveGlobalField("call_vibration", "on"); setExpandedChoice(null); } },
+        { value: "off", label: "Désactivé", onChoose: () => { void saveGlobalField("call_vibration", "off"); setExpandedChoice(null); } },
+      ], "messenger-notification-call-vibration")}
+      {referenceChoice("Sonnerie", settings.call_sound, "call_sound",
+        BUILT_IN_NOTIFICATION_SOUNDS.filter(value => value !== "custom").map(value => ({
+          value, label: t(SOUND_LABEL_KEYS[value]), onChoose: () => { void saveGlobalField("call_sound", value); setExpandedChoice(null); },
+        })), "messenger-notification-call-sound")}
+      <Text style={styles.sectionHint}>Les appels audio ne sont pas encore disponibles dans le Chat. Ce réglage est conservé pour leur activation.</Text>
+    </>)}
+    {globalSection("Compteur de notifications", "albums-outline", <>
+      {globalSwitch("Afficher le compteur", "", "show_badge")}
+      {globalSwitch("Inclure les échanges mutés", "", "include_muted")}
+      {globalSwitch("Compter les messages non lus", "", "count_unread")}
+    </>)}
+    {globalSection("Notifications dans l’application", "phone-portrait-outline", <>
+      {globalSwitch("Sons dans l’application", "", "in_app_sound")}
+      {globalSwitch("Vibrations dans l’application", "", "in_app_vibration")}
+      {globalSwitch("Aperçu dans l’application", "", "in_app_preview")}
+      {globalSwitch("Sons dans l’échange", "", "in_chat_sound")}
+      {globalSwitch("Notifications sur écran", "Afficher les notifications pendant que vous êtes dans l’application.", "on_screen_notifications")}
     </>)}
     {globalSection("Événements", "sparkles-outline", <>
-      {globalSwitch("Un contact a rejoint Spillover", "Être averti lorsqu’un contact rejoint Spillover.", "contact_joined")}
-      {globalSwitch("Messages épinglés", "Recevoir une alerte lorsqu’un message est épinglé.", "pinned_messages")}
+      {globalSwitch("Un contact a rejoint SPILOVEURE", "", "contact_joined")}
+      {globalSwitch("Messages épinglés", "", "pinned_messages")}
     </>)}
-    {globalSection("Connexion en arrière-plan", "sync-outline", <>
-      {globalSwitch("Garder l’application active", "Garder la connexion active lorsque le navigateur le permet.", "keep_app_active")}
-      {globalSwitch("Connexion en arrière-plan", "Conserver la connexion quand l’onglet passe en arrière-plan.", "background_connection")}
-      <Text style={styles.choiceLabel}>Répéter les notifications</Text>
-      <View style={styles.choicePills}>{([0, 5, 10, 15, 30, 60, 120] as const).map(value => <TouchableOpacity key={value}
-        onPress={() => void saveGlobalField("repeat_interval_minutes", value)} accessibilityRole="radio"
-        accessibilityState={{ selected: settings.repeat_interval_minutes === value }} testID={`messenger-notification-repeat-${value}`}
-        style={[styles.choicePill, settings.repeat_interval_minutes === value && styles.choicePillActive]}>
-        <Text style={[styles.choiceText, settings.repeat_interval_minutes === value && styles.choiceTextActive]}>
-          {value === 0 ? "Jamais" : value === 60 ? "1 heure" : value === 120 ? "2 heures" : `${value} min`}
-        </Text>
-      </TouchableOpacity>)}</View>
-      <Text style={styles.sectionHint}>Les rappels automatiques fonctionnent tant que le Chat reste actif. Le navigateur peut suspendre une page en arrière-plan.</Text>
-    </>)}
-    {exceptionGroups.map(group => {
-      const count = Object.keys(settings[group.key]).length;
-      return globalSection(`Exceptions · ${group.title}`, "options-outline", <>
-        <Text style={styles.sectionHint}>Réglages particuliers pour une discussion. Touchez une ligne pour passer de « par défaut » à activée, en sourdine, puis revenir au réglage général.</Text>
-        <Text style={styles.exceptionCount}>{count} exception{count === 1 ? "" : "s"}</Text>
-        {group.chats.length ? group.chats.map(chat => renderExceptionRow(chat.id, chat.title, group.key))
-          : <Text style={styles.emptyExceptions}>Aucune discussion disponible pour cette catégorie.</Text>}
-      </>, `${count} réglage${count === 1 ? "" : "s"} particulier${count === 1 ? "" : "s"}`);
-    })}
-    {globalSection("Exceptions · Stories", "people-outline", <>
-      <Text style={styles.sectionHint}>Les contacts visibles dans vos conversations peuvent être réglés individuellement.</Text>
-      <Text style={styles.exceptionCount}>{Object.keys(settings.stories_exceptions).length} exception{Object.keys(settings.stories_exceptions).length === 1 ? "" : "s"}</Text>
-      {storyContacts.length ? storyContacts.map(person => renderExceptionRow(person.id, person.username, "stories_exceptions"))
-        : <Text style={styles.emptyExceptions}>Aucun contact disponible pour le moment.</Text>}
+    {globalSection("Autres", "sync-outline", <>
+      {globalSwitch("Maintenir l’application active", "Redémarrer l’application lorsqu’elle est arrêtée. Activez pour des notifications fiables.", "keep_app_active")}
+      {globalSwitch("Connexion en arrière-plan", "Maintenir une connexion en arrière-plan à faible impact pour les notifications.", "background_connection")}
+      {referenceChoice("Répéter les notifications", settings.repeat_interval_minutes === 0 ? "0" : String(settings.repeat_interval_minutes), "repeat_interval_minutes", [0, 5, 10, 15, 30, 60, 120].map(value => ({
+        value: String(value),
+        label: value === 0 ? "Désactivé" : value === 60 ? "1 heure" : value === 120 ? "2 heures" : `${value} min`,
+        onChoose: () => { void saveGlobalField("repeat_interval_minutes", value as Settings["repeat_interval_minutes"]); setExpandedChoice(null); },
+      })), "messenger-notification-repeat")}
+      <TouchableOpacity style={styles.disclosureRow} onPress={() => setSystemDetailsOpen(value => !value)} accessibilityRole="button" accessibilityState={{ expanded: systemDetailsOpen }}>
+        <Text style={styles.rowTitle}>Notifications système</Text>
+        <Ionicons name={systemDetailsOpen ? "chevron-up" : "chevron-down"} size={18} color={muted} />
+      </TouchableOpacity>
+      {systemDetailsOpen && <View style={styles.pushBox} testID="messenger-native-notification-box">
+        <Text style={styles.rowTitle}>{isNativeAndroid ? "Notifications natives du téléphone (Android)" : "Notifications du navigateur"}</Text>
+        <Text style={styles.help}>Autorisation : {permission === "granted" ? "accordée" : permission === "denied" ? (isNativeAndroid ? "refusée dans Android" : "refusée dans le navigateur") : permission === "default" ? "non demandée" : "non prise en charge"}.</Text>
+        <Text style={styles.help} testID="messenger-notification-availability">{notificationAvailability.message}</Text>
+        {isNativeAndroid && nativeChannels && <View style={styles.nativeChannelsBox}>
+          <Text style={styles.help}>Sonnerie téléphone (privés) : {nativeChannels.privateSoundTitle || "Sonnerie par défaut"}</Text>
+          <Text style={styles.help}>Sonnerie téléphone (groupes) : {nativeChannels.groupSoundTitle || "Sonnerie par défaut"}</Text>
+          <TouchableOpacity onPress={() => void pickSystemRingtone("private")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-private"><Ionicons name="musical-notes-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (privés)</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => void pickSystemRingtone("group")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-group"><Ionicons name="musical-notes-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (groupes)</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => void openSystemNotificationSettings()} style={styles.secondaryButton} testID="messenger-notification-open-android-settings"><Ionicons name="settings-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Paramètres système Android</Text></TouchableOpacity>
+        </View>}
+        {!isNativeAndroid && <Text style={styles.help}>Les alertes système dépendent de l’autorisation du navigateur. Les réglages uniquement contrôlés par l’appareil ne sont pas présentés comme des options du Chat.</Text>}
+        <TouchableOpacity onPress={enableBrowserNotifications} disabled={pushBusy || !notificationAvailability.canRequest} style={[styles.secondaryButton, !notificationAvailability.canRequest && styles.disabled]} testID="messenger-notification-enable-browser">
+          {pushBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-outline" size={17} color={blue} />}
+          <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{pushBusy ? "Activation…" : notificationAvailability.action}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => void testNativeNotification()} disabled={nativeTestBusy || permission === "unsupported"} style={[styles.secondaryButton, permission === "unsupported" && styles.disabled]} testID="messenger-notification-test-native">
+          {nativeTestBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-circle-outline" size={17} color={blue} />}
+          <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{nativeTestBusy ? "Envoi…" : "Tester la notification native"}</Text>
+        </TouchableOpacity>
+      </View>}
     </>)}
     {globalSection("Sons des messages", "musical-notes-outline", <>
-      {toggleRow(t("chat.notifications.play_sound"), t("chat.notifications.play_sound_desc"), settings.sound_enabled, () => void saveGlobalField("sound_enabled", !settings.sound_enabled), "messenger-notification-sound-enabled", false)}
-      {toggleRow(t("chat.notifications.preview"), t("chat.notifications.preview_desc"), settings.preview, () => void saveGlobalField("preview", !settings.preview), "messenger-notification-preview", false)}
-      {renderSoundPicker("sound_private", t("chat.notifications.sound_private"))}
-      {renderSoundPicker("sound_group", t("chat.notifications.sound_group"))}
-      <Text style={styles.disclaimer}>{t("chat.notifications.sound_web_note")}</Text>
-      {(settings.sound_private === "custom" || settings.sound_group === "custom") && <View style={styles.customBox}>
+      <TouchableOpacity style={styles.disclosureRow} onPress={() => setSoundDetailsOpen(value => !value)} accessibilityRole="button" accessibilityState={{ expanded: soundDetailsOpen }}>
+        <Text style={styles.rowTitle}>Réglages des sons</Text>
+        <Ionicons name={soundDetailsOpen ? "chevron-up" : "chevron-down"} size={18} color={muted} />
+      </TouchableOpacity>
+      {soundDetailsOpen && <>
+        {globalSwitch("Activer les sons des notifications", "", "sound_enabled")}
+        {globalSwitch("Afficher l’aperçu des messages", "", "preview")}
+        {renderSoundPicker("sound_private", t("chat.notifications.sound_private"))}
+        {renderSoundPicker("sound_group", t("chat.notifications.sound_group"))}
+        <Text style={styles.disclaimer}>{t("chat.notifications.sound_web_note")}</Text>
+        {(settings.sound_private === "custom" || settings.sound_group === "custom") && <View style={styles.customBox}>
         <Text style={styles.help}>{customAvailable ? t("chat.notifications.custom_available", { name: customName || settings.custom_name || t("chat.notifications.sound_custom") }) : t("chat.notifications.custom_missing")}</Text>
         <Text style={styles.help}>{t("chat.notifications.custom_limit")}</Text>
         <TouchableOpacity onPress={() => importSound(activeSoundField)} disabled={importing} style={styles.secondaryButton} testID="messenger-notification-import-sound">
@@ -746,72 +811,51 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
             await removeCustomNotificationSound(userId, scope);
             setCustomAvailable(false);
             setCustomName("");
-            const next = { ...globalSettingsRef.current, sound_private: "default" as const, sound_group: "default" as const, custom_name: "" };
-            globalSettingsRef.current = next;
-            setSettings(next);
-            await storage.setItem(`spiloveure:notification-settings:${userId}`, JSON.stringify(next));
-            await api.patch(endpoint, { sound_private: "default", sound_group: "default", custom_name: "" });
+            await saveGlobalPatch({ sound_private: "default", sound_group: "default", custom_name: "" });
             setNotice("Son retiré de cet appareil.");
-            if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("spv-notification-settings-changed"));
           }
           catch (e: any) { setError(errorText(e, "Suppression impossible.")); }
         }} style={styles.removeButton} testID="messenger-notification-remove-sound"><Text style={styles.removeText}>{t("chat.notifications.custom_remove")}</Text></TouchableOpacity>}
-      </View>}
-      <TouchableOpacity onPress={() => void previewSound(activeSoundField)} disabled={testing || importing} style={[styles.secondaryButton, styles.testButton]} testID="messenger-notification-test-sound">
-        {testing ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="play-outline" size={17} color={blue} />}
-        <Text style={styles.secondaryText}>{testing ? t("chat.notifications.testing") : t("chat.notifications.test")}</Text>
+        </View>}
+        <TouchableOpacity onPress={() => void previewSound(activeSoundField)} disabled={testing || importing} style={[styles.secondaryButton, styles.testButton]} testID="messenger-notification-test-sound">
+          {testing ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="play-outline" size={17} color={blue} />}
+          <Text style={styles.secondaryText}>{testing ? t("chat.notifications.testing") : t("chat.notifications.test")}</Text>
+        </TouchableOpacity>
+      </>}
+    </>)}
+    {globalSection("Réinitialiser", "refresh-outline", <>
+      <TouchableOpacity onPress={resetGlobal} style={styles.resetRow} testID="messenger-notification-reset">
+        <Text style={styles.rowTitle}>Réinitialiser toutes les notifications</Text>
+        <Text style={styles.help}>Annuler tous les réglages personnalisés pour les contacts, groupes et canaux.</Text>
       </TouchableOpacity>
     </>)}
-    <View style={styles.pushBox} testID="messenger-native-notification-box">
-      <Text style={styles.rowTitle}>{isNativeAndroid ? "Notifications natives du téléphone (Android)" : "Notifications du navigateur"}</Text>
-      <Text style={styles.help}>Autorisation : {permission === "granted" ? "accordée" : permission === "denied" ? (isNativeAndroid ? "refusée dans Android" : "refusée dans le navigateur") : permission === "default" ? "non demandée" : "non prise en charge"}.</Text>
-      <Text style={styles.help} testID="messenger-notification-availability">{notificationAvailability.message}</Text>
-      {isNativeAndroid && nativeChannels && <View style={styles.nativeChannelsBox}>
-        <Text style={styles.help}>Sonnerie téléphone (privés) : {nativeChannels.privateSoundTitle || "Sonnerie par défaut"}</Text>
-        <Text style={styles.help}>Sonnerie téléphone (groupes) : {nativeChannels.groupSoundTitle || "Sonnerie par défaut"}</Text>
-        <TouchableOpacity onPress={() => void pickSystemRingtone("private")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-private"><Ionicons name="musical-notes-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (privés)</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => void pickSystemRingtone("group")} disabled={!!nativeRingtoneBusy} style={styles.secondaryButton} testID="messenger-notification-pick-ringtone-group"><Ionicons name="musical-notes-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Choisir la sonnerie du téléphone (groupes)</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => void openSystemNotificationSettings()} style={styles.secondaryButton} testID="messenger-notification-open-android-settings"><Ionicons name="settings-outline" size={17} color={blue} /><Text style={styles.secondaryText}>Paramètres système Android</Text></TouchableOpacity>
-      </View>}
-      {!isNativeAndroid && <Text style={styles.help}>Les alertes système du navigateur dépendent de l’autorisation accordée par votre navigateur. Les options système non contrôlables depuis le Chat ne sont pas présentées comme des réglages de l’application.</Text>}
-      <TouchableOpacity onPress={enableBrowserNotifications} disabled={pushBusy || !notificationAvailability.canRequest} style={[styles.secondaryButton, !notificationAvailability.canRequest && styles.disabled]} testID="messenger-notification-enable-browser">
-        {pushBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-outline" size={17} color={blue} />}
-        <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{pushBusy ? "Activation…" : notificationAvailability.action}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => void testNativeNotification()} disabled={nativeTestBusy || permission === "unsupported"} style={[styles.secondaryButton, permission === "unsupported" && styles.disabled]} testID="messenger-notification-test-native">
-        {nativeTestBusy ? <ActivityIndicator size="small" color={blue} /> : <Ionicons name="notifications-circle-outline" size={17} color={blue} />}
-        <Text style={[styles.secondaryText, { flexShrink: 1 }]}>{nativeTestBusy ? "Envoi…" : "Tester la notification native"}</Text>
-      </TouchableOpacity>
-    </View>
-    <TouchableOpacity onPress={() => { if (typeof window !== "undefined") window.open(`${window.location.origin}/messenger`, "_blank", "noopener,noreferrer"); }}
-      style={styles.secondaryButton} testID="messenger-notification-open-tab"><Ionicons name="open-outline" size={17} color={blue} /><Text style={styles.secondaryText}>{t("chat.notifications.open_tab")}</Text></TouchableOpacity>
-    <TouchableOpacity onPress={resetGlobal} style={styles.resetButton} testID="messenger-notification-reset">
-      <Ionicons name="refresh-outline" size={16} color={chatVisual.danger} /><Text style={styles.resetText}>Réinitialiser tous les réglages</Text>
-    </TouchableOpacity>
     {error ? <Text accessibilityRole="alert" style={styles.error} testID="messenger-notification-error">{error}</Text> : null}
     {notice ? <Text style={styles.success} testID="messenger-notification-notice">{notice}</Text> : null}
   </>;
 
-  return <View style={styles.wrapper} testID={isConversation ? "messenger-conversation-notification-settings" : "messenger-global-notification-settings"}>
+  if (!isConversation) {
+    return <View style={styles.globalPage} testID="messenger-global-notification-settings">
+      {loading
+        ? <View style={styles.loading}><ActivityIndicator color={blue} /><Text style={styles.help}>{t("chat.notifications.loading")}</Text></View>
+        : renderGlobalSettings()}
+    </View>;
+  }
+
+  return <View style={styles.wrapper} testID="messenger-conversation-notification-settings">
     <TouchableOpacity onPress={() => setOpen(value => !value)} style={styles.collapsible} accessibilityRole="button" accessibilityState={{ expanded: open }} testID={isConversation ? "messenger-conversation-notification-settings-toggle" : "messenger-global-notification-settings-toggle"}>
       <View style={styles.headingIcon}><Ionicons name="notifications-outline" size={17} color={blue} /></View>
-      <View style={styles.headingCopy}><Text style={styles.heading}>{isConversation ? t("chat.notifications.heading_conversation") : "Notifications et sons"}</Text><Text style={styles.headingSub}>{isConversation ? t("chat.notifications.subtitle_conversation") : "Réglages généraux de Spillover Chat"}</Text></View>
+      <View style={styles.headingCopy}><Text style={styles.heading}>{t("chat.notifications.heading_conversation")}</Text><Text style={styles.headingSub}>{t("chat.notifications.subtitle_conversation")}</Text></View>
       <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={muted} />
     </TouchableOpacity>
     {open && <View style={styles.body}>
-      {loading ? <View style={styles.loading}><ActivityIndicator color={blue} /><Text style={styles.help}>{t("chat.notifications.loading")}</Text></View> : isConversation ? <>
-        {isConversation && toggleRow(t("chat.notifications.inherit"), t("chat.notifications.inherit_desc"), settings.inherit !== false, () => change({ inherit: settings.inherit === false }), "messenger-notification-inherit", false)}
+      {loading ? <View style={styles.loading}><ActivityIndicator color={blue} /><Text style={styles.help}>{t("chat.notifications.loading")}</Text></View> : <>
+        {toggleRow(t("chat.notifications.inherit"), t("chat.notifications.inherit_desc"), settings.inherit !== false, () => change({ inherit: settings.inherit === false }), "messenger-notification-inherit", false)}
         {controlsDisabled && <Text style={styles.inheritNote}>{t("chat.notifications.inherited_note")}</Text>}
         {toggleRow(t("chat.notifications.enabled"), t("chat.notifications.enabled_desc"), settings.enabled, () => change({ enabled: !settings.enabled }), "messenger-notification-enabled")}
         {toggleRow(t("chat.notifications.play_sound"), t("chat.notifications.play_sound_desc"), settings.sound_enabled, () => change({ sound_enabled: !settings.sound_enabled }), "messenger-notification-sound-enabled")}
         {toggleRow(t("chat.notifications.preview"), t("chat.notifications.preview_desc"), settings.preview, () => change({ preview: !settings.preview }), "messenger-notification-preview")}
 
-        {isConversation
-          ? renderSoundPicker("sound", t("chat.notifications.sound"))
-          : <>
-            {renderSoundPicker("sound_private", t("chat.notifications.sound_private"))}
-            {renderSoundPicker("sound_group", t("chat.notifications.sound_group"))}
-          </>}
+        {renderSoundPicker("sound", t("chat.notifications.sound"))}
         <Text style={styles.disclaimer}>{t("chat.notifications.sound_web_note")}</Text>
         {(isConversation ? settings.sound === "custom" : settings.sound_private === "custom" || settings.sound_group === "custom") && <View style={styles.customBox}>
           <Text style={styles.help}>{customAvailable ? t("chat.notifications.custom_available", { name: customName || settings.custom_name || t("chat.notifications.sound_custom") }) : t("chat.notifications.custom_missing")}</Text>
@@ -869,12 +913,13 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
         <TouchableOpacity onPress={save} disabled={saving || !loaded || importing} style={[styles.saveButton, (saving || !loaded || importing) && styles.disabled]} testID="messenger-notification-save">
           {saving ? <ActivityIndicator size="small" color="#fff" /> : null}<Text style={styles.saveText}>{saving ? t("chat.notifications.saving") : t("chat.notifications.save")}</Text>
         </TouchableOpacity>
-      </> : renderGlobalSettings()}
+      </>}
     </View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
+  globalPage: { width: "100%", paddingBottom: 12 },
   wrapper: { borderWidth: 1, borderColor: chatVisual.border, borderRadius: 17, backgroundColor: chatVisual.surface, marginVertical: 10, overflow: "hidden" },
   collapsible: { minHeight: 66, flexDirection: "row", alignItems: "center", paddingHorizontal: 15, gap: 11 },
   headingIcon: { width: 36, height: 36, borderRadius: 13, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center" },
@@ -896,27 +941,29 @@ const styles = StyleSheet.create({
   error: { color: "#bf3e45", fontSize: 11, lineHeight: 16, marginTop: 9 }, success: { color: "#16805f", fontSize: 11, lineHeight: 16, marginTop: 9 },
   saveButton: { minHeight: 44, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 7, backgroundColor: blue, borderRadius: 12, marginTop: 15 },
   saveText: { color: "#fff", fontWeight: "800", fontSize: 12 },
-  globalIntro: { paddingTop: 17, paddingBottom: 19, borderBottomWidth: 1, borderColor: chatVisual.border },
-  eyebrow: { color: blue, fontSize: 9, letterSpacing: 1.15, fontWeight: "900" },
-  globalTitle: { color: ink, fontSize: 23, fontWeight: "900", letterSpacing: -0.7, marginTop: 5 },
-  globalDescription: { color: muted, fontSize: 12, lineHeight: 18, marginTop: 5, maxWidth: 330 },
-  globalSection: { marginTop: 15, backgroundColor: chatVisual.surfaceSoft, borderColor: chatVisual.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingTop: 11, paddingBottom: 9 },
-  globalSectionTitle: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 5 },
-  sectionIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center" },
-  globalSectionHeading: { color: ink, fontSize: 13, fontWeight: "900", letterSpacing: -0.15 },
-  sectionHint: { color: muted, fontSize: 10, lineHeight: 15, marginTop: 3, marginBottom: 5 },
-  globalSwitchRow: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7, borderBottomWidth: 1, borderColor: chatVisual.border },
-  categoryGrid: { marginTop: 3, borderTopWidth: 1, borderColor: chatVisual.border },
-  categoryRow: { minHeight: 59, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderColor: chatVisual.border, paddingVertical: 7 },
-  categoryGlyph: { width: 30, height: 30, borderRadius: 10, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center" },
-  dimmed: { opacity: 0.46 },
-  choiceLabel: { color: muted, fontSize: 10, fontWeight: "800", marginTop: 10, marginBottom: 5 },
-  choicePills: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingBottom: 4 },
-  choicePill: { minHeight: 31, justifyContent: "center", paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: chatVisual.borderStrong, backgroundColor: chatVisual.paper },
-  choicePillActive: { backgroundColor: chatVisual.surfaceBlue, borderColor: blue },
-  choiceText: { color: muted, fontSize: 10, fontWeight: "700" },
-  choiceTextActive: { color: blue, fontWeight: "900" },
-  exceptionCount: { color: blue, fontSize: 10, fontWeight: "900", marginVertical: 5 },
+  globalSection: { marginTop: 13, backgroundColor: "#ffffff", borderColor: "#e4e7eb", borderWidth: 1, borderRadius: 19, paddingHorizontal: 20, paddingTop: 15, paddingBottom: 3, overflow: "hidden" },
+  globalSectionHeading: { color: "#388bbd", fontSize: 14, fontWeight: "800", letterSpacing: -0.1, marginBottom: 7 },
+  sectionHint: { color: muted, fontSize: 12, lineHeight: 18, marginTop: 4, marginBottom: 8 },
+  globalSwitchRow: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderColor: "#e8e9eb" },
+  categoryRow: { minHeight: 74, flexDirection: "row", alignItems: "center", gap: 7, borderBottomWidth: 1, borderColor: "#e8e9eb", paddingVertical: 8 },
+  categoryTapArea: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: "row", alignItems: "center", gap: 13 },
+  globalRowTitle: { color: "#17191c", fontSize: 15, fontWeight: "500" },
+  globalRowHelp: { color: "#858a8e", fontSize: 13, lineHeight: 17, marginTop: 3 },
+  referenceFootnote: { color: "#81868b", fontSize: 13, lineHeight: 19, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 3 },
+  choiceSettingRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: 1, borderColor: "#e8e9eb" },
+  choiceSettingLabel: { flex: 1, color: ink, fontSize: 15, fontWeight: "500" },
+  choiceSettingValue: { color: "#3989b8", fontSize: 15, fontWeight: "500" },
+  inlineChoices: { paddingLeft: 4, borderBottomWidth: 1, borderColor: "#e8e9eb" },
+  inlineChoice: { minHeight: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8 },
+  inlineChoiceText: { color: ink, fontSize: 14 },
+  inlineExceptionPanel: { marginVertical: 9, marginLeft: 35, padding: 12, borderRadius: 13, backgroundColor: "#f6f8fb" },
+  inlineExceptionTitle: { color: ink, fontSize: 12, fontWeight: "800" },
+  inlineExceptionHint: { color: muted, fontSize: 11, lineHeight: 16, marginBottom: 7 },
+  audienceActions: { flexDirection: "row", gap: 8, marginVertical: 9 },
+  audienceButton: { minHeight: 33, borderRadius: 17, paddingHorizontal: 13, justifyContent: "center", backgroundColor: "#eaf4fa" },
+  audienceButtonText: { color: "#3487b8", fontSize: 11, fontWeight: "800" },
+  disclosureRow: { minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderColor: "#e8e9eb" },
+  resetRow: { paddingVertical: 10, minHeight: 56, justifyContent: "center" },
   exceptionRow: { minHeight: 47, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderColor: chatVisual.border, paddingVertical: 5 },
   exceptionAvatar: { width: 29, height: 29, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: chatVisual.surfaceBlue },
   exceptionInitial: { color: blue, fontSize: 12, fontWeight: "900" },
