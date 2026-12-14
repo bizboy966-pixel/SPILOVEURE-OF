@@ -5,12 +5,12 @@ import { protectedFileUrl } from "./api";
 import type { Attachment } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 
-function StickerThumbnail({ file, darkMode }: { file: Attachment; darkMode: boolean }) {
+function StickerThumbnail({ file, darkMode, userId }: { file: Attachment; darkMode: boolean; userId: string }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     let active = true;
     let objectUrl = "";
-    protectedFileUrl(file.id).then(value => {
+    protectedFileUrl(file.id, { scope: "other", mime: file.mime, name: file.name, userId }).then(value => {
       objectUrl = value;
       if (active) setUrl(value);
       else URL.revokeObjectURL(value);
@@ -19,7 +19,7 @@ function StickerThumbnail({ file, darkMode }: { file: Attachment; darkMode: bool
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [file.id]);
+  }, [file.id, file.mime, file.name, userId]);
   return url
     ? <Image source={{ uri: url }} resizeMode="contain" style={styles.stickerImage} />
     : <View style={[styles.thumbnailLoading, darkMode && styles.thumbnailLoadingDark]}><Ionicons name="image-outline" size={24} color={darkMode ? "#b6c4d8" : "#7d879a"} /></View>;
@@ -35,9 +35,10 @@ type Props = {
   onSelect: (file: Attachment) => void;
   onCreate?: () => void;
   showCreate?: boolean;
+  userId: string;
 };
 
-export default function StickerPickerPanel({ stickers, savedStickers, packStickers, builtinStickers, darkMode, error, onSelect, onCreate, showCreate = true }: Props) {
+export default function StickerPickerPanel({ stickers, savedStickers, packStickers, builtinStickers, darkMode, error, onSelect, onCreate, showCreate = true, userId }: Props) {
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLowerCase();
   const savedIds = new Set(savedStickers.map(file => file.id));
@@ -72,25 +73,25 @@ export default function StickerPickerPanel({ stickers, savedStickers, packSticke
         {!!shownSaved.length && <Text style={[styles.groupTitle, darkMode && styles.textMutedDark]}>Enregistrés</Text>}
         {shownSaved.map(file => (
           <TouchableOpacity key={`saved-${file.id}`} onPress={() => onSelect(file)} style={[styles.stickerTile, darkMode && styles.tileDark]} accessibilityRole="button" accessibilityLabel={`Envoyer le sticker enregistré ${file.name}`} testID={`messenger-sticker-saved-${file.id}`}>
-            <StickerThumbnail file={file} darkMode={darkMode} />
+          <StickerThumbnail file={file} darkMode={darkMode} userId={userId} />
           </TouchableOpacity>
         ))}
         {!!shownUserPack.length && <Text style={[styles.groupTitle, darkMode && styles.textMutedDark]}>Mon pack de stickers</Text>}
         {shownUserPack.map(file => (
           <TouchableOpacity key={`pack-${file.id}`} onPress={() => onSelect(file)} style={[styles.stickerTile, darkMode && styles.tileDark]} accessibilityRole="button" accessibilityLabel={`Envoyer le sticker de mon pack ${file.name}`}>
-            <StickerThumbnail file={file} darkMode={darkMode} />
+          <StickerThumbnail file={file} darkMode={darkMode} userId={userId} />
           </TouchableOpacity>
         ))}
         {!!shownRecent.length && <Text style={[styles.groupTitle, darkMode && styles.textMutedDark]}>Récents</Text>}
         {shownRecent.map(file => (
           <TouchableOpacity key={`recent-${file.id}`} onPress={() => onSelect(file)} style={[styles.stickerTile, darkMode && styles.tileDark]} accessibilityRole="button" accessibilityLabel={`Envoyer le sticker ${file.name}`} testID={`messenger-sticker-${file.id}`}>
-            <StickerThumbnail file={file} darkMode={darkMode} />
+          <StickerThumbnail file={file} darkMode={darkMode} userId={userId} />
           </TouchableOpacity>
         ))}
         {!!shownBuiltin.length && <Text style={[styles.groupTitle, darkMode && styles.textMutedDark]}>Pack libre · Twemoji</Text>}
         {shownBuiltin.map(file => (
           <TouchableOpacity key={file.id} onPress={() => onSelect(file)} style={[styles.stickerTile, darkMode && styles.tileDark]} accessibilityRole="button" accessibilityLabel={`Envoyer ${file.name}`}>
-            <StickerThumbnail file={file} darkMode={darkMode} />
+          <StickerThumbnail file={file} darkMode={darkMode} userId={userId} />
           </TouchableOpacity>
         ))}
         {showCreate && <Text style={styles.attribution}>Twemoji © Twitter et contributeurs · CC BY 4.0{'\n'}github.com/twitter/twemoji · creativecommons.org/licenses/by/4.0/</Text>}

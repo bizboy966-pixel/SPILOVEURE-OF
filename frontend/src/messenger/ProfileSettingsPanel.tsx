@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -10,6 +10,7 @@ import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import NotificationSettingsPanel from "./NotificationSettingsPanel";
 import ProfileSettingsHome from "./ProfileSettingsHome";
+import DataStorageSettingsPanel from "./DataStorageSettingsPanel";
 import ChatListsManager from "./ChatListsManager";
 import {
   DEFAULT_CHAT_APPEARANCE,
@@ -25,6 +26,25 @@ import {
   type DisplayNameColor,
 } from "./chatAppearance";
 import { chatProfileUrl } from "./userLinks";
+import {
+  DEFAULT_DATA_STORAGE_PREFERENCES,
+  getNetworkStatus,
+  loadDataStoragePreferences,
+  loadDataUsageStats,
+  normalizeDataStoragePreferences,
+  resetDataUsageStats,
+  saveDataStoragePreferences,
+  setActiveDataStorageUserId,
+  type DataStoragePreferences,
+  type DataUsageStats,
+  type MediaCacheStats,
+  type NetworkKind,
+  type NetworkStatus,
+  type ServerStorageUsage,
+} from "./dataStorage";
+import { clearPersistentMediaCache, enforceMediaCacheLimits, getPersistentMediaCacheStats } from "./mediaCache";
+import { messengerApi } from "./api";
+import { isNativeGalleryAvailable } from "./nativeMediaStorage";
 import type { Conversation, Message } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 
@@ -44,7 +64,6 @@ type Settings = {
   high_contrast: boolean; reduce_motion: boolean; auto_load_media: boolean;
   default_disappearing_seconds: number;
 };
-type StorageUsage = { file_count: number; used_bytes: number; daily_upload_limit_bytes: number; max_file_bytes: number };
 type Props = {
   user: { id: string; username: string; account_username?: string; chat_username?: string; email?: string; phone?: string; country?: string; profile_photo?: string; full_name?: string; profile_name?: string; profile_first_name?: string; bio?: string };
   initialSection?: ProfileSection;
@@ -92,13 +111,24 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [error, setError] = useState("");
   const [linkCopied, setLinkCopied] = useState(false);
-  const [storageUsage, setStorageUsage] = useState<StorageUsage | null>(null);
+  const [serverStorage, setServerStorage] = useState<ServerStorageUsage | null>(null);
+  const [storagePreferences, setStoragePreferences] = useState<DataStoragePreferences>(DEFAULT_DATA_STORAGE_PREFERENCES);
+  const storagePreferencesRef = useRef(storagePreferences);
+  const [cacheStats, setCacheStats] = useState<MediaCacheStats | null>(null);
+  const [usageStats, setUsageStats] = useState<DataUsageStats | null>(null);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus>({ kind: "unknown", available: false, online: true });
   const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState("");
   const [chatUsername, setChatUsername] = useState(user.chat_username || user.username);
   const [usernameSaving, setUsernameSaving] = useState(false);
   const [usernameNotice, setUsernameNotice] = useState("");
   const personalLink = chatProfileUrl(user.username);
   useEffect(() => setChatUsername(user.chat_username || user.username), [user.id, user.username, user.chat_username]);
+  useEffect(() => {
+    setActiveDataStorageUserId(user.id);
+    storagePreferencesRef.current = DEFAULT_DATA_STORAGE_PREFERENCES;
+    setStoragePreferences(DEFAULT_DATA_STORAGE_PREFERENCES);
+  }, [user.id]);
   const saveChatUsername = async () => {
     const username = chatUsername.trim().replace(/^(?:SPV@|@)/i, "");
     if (!/^[\p{L}\p{N}_.-]{2,60}$/u.test(username)) {
@@ -160,14 +190,66 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     void load();
     return () => { active = false; };
   }, [section, user.id, onAppearanceChange]);
+  const refreshDataStorage = async () => {
+    if (!user.id) return;
+    setActiveDataStorageUserId(user.id);
+    setStorageLoading(true);
+    setStorageError("");
+    const results = await Promise.allSettled([
+      loadDataStoragePreferences(user.id),
+      (async () => {
+        if (typeof indexedDB === "undefined") throw new Error("Le cache IndexedDB n’est pas disponible.");
+        await enforceMediaCacheLimits(user.id);
+        return getPersistentMediaCacheStats();
+      })(),
+      loadDataUsageStats(user.id),
+      getNetworkStatus(),
+      api.get<ServerStorageUsage>("/messenger/storage"),
+    ]);
+    const [preferencesResult, cacheResult, usageResult, networkResult, serverResult] = results;
+    if (preferencesResult.status === "fulfilled") {
+      storagePreferencesRef.current = preferencesResult.value;
+      setStoragePreferences(preferencesResult.value);
+    }
+    setCacheStats(cacheResult.status === "fulfilled" ? cacheResult.value : null);
+    setUsageStats(usageResult.status === "fulfilled" ? usageResult.value : null);
+    setNetworkStatus(networkResult.status === "fulfilled"
+      ? networkResult.value
+      : { kind: "unknown", available: false, online: true });
+    setServerStorage(serverResult.status === "fulfilled" ? serverResult.value : null);
+    const localError = [preferencesResult, cacheResult, usageResult]
+      .find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
+    if (localError) setStorageError("Certaines mesures locales ne sont pas disponibles sur cet appareil.");
+    setStorageLoading(false);
+  };
   useEffect(() => {
     if (section !== "Stockage et données") return;
-    setStorageLoading(true);
-    api.get<StorageUsage>("/messenger/storage")
-      .then(setStorageUsage)
-      .catch((e: any) => setError(e?.detail || "Le stockage ne peut pas être consulté."))
-      .finally(() => setStorageLoading(false));
-  }, [section]);
+    void refreshDataStorage();
+  }, [section, user.id]);
+
+  const saveStoragePreferences = async (changes: Partial<DataStoragePreferences>) => {
+    const current = storagePreferencesRef.current;
+    const next = normalizeDataStoragePreferences({
+      ...current,
+      ...changes,
+      autoDownload: changes.autoDownload ? { ...current.autoDownload, ...changes.autoDownload } : current.autoDownload,
+      saveToGallery: changes.saveToGallery ? { ...current.saveToGallery, ...changes.saveToGallery } : current.saveToGallery,
+      retentionDays: changes.retentionDays ? { ...current.retentionDays, ...changes.retentionDays } : current.retentionDays,
+    });
+    storagePreferencesRef.current = next;
+    setStoragePreferences(next);
+    try {
+      await saveDataStoragePreferences(user.id, next);
+      await enforceMediaCacheLimits(user.id);
+      setCacheStats(typeof indexedDB === "undefined" ? null : await getPersistentMediaCacheStats());
+      setStorageError("");
+    } catch {
+      storagePreferencesRef.current = current;
+      setStoragePreferences(current);
+      setStorageError("Le réglage n’a pas pu être enregistré localement.");
+      throw new Error("Le réglage n’a pas pu être enregistré.");
+    }
+  };
 
   const updatePrivacy = async (key: "show_presence" | "allow_contacts" | "high_contrast" | "reduce_motion" | "auto_load_media") => {
     const next = { ...settings, [key]: !settings[key] };
@@ -293,11 +375,19 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       })}</View>
     </View>
   );
-  const formatBytes = (bytes: number) => {
-    if (!bytes) return "0 o";
-    const units = ["o", "Ko", "Mo", "Go"];
-    const order = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-    return `${(bytes / 1024 ** order).toFixed(order ? 1 : 0)} ${units[order]}`;
+  const clearAllDrafts = async () => {
+    const [activeConversations, archivedConversations] = await Promise.all([
+      messengerApi.conversations(false),
+      messengerApi.conversations(true),
+    ]);
+    const drafts = [...new Map([...activeConversations, ...archivedConversations]
+      .filter(conversation => Boolean(conversation.draft?.trim()))
+      .map(conversation => [conversation.id, conversation])).values()];
+    const results = await Promise.allSettled(drafts.map(conversation =>
+      messengerApi.patchConversation(conversation.id, { draft: "" }),
+    ));
+    const failed = results.filter(result => result.status === "rejected").length;
+    if (failed) throw new Error(`Impossible de supprimer ${failed} brouillon${failed === 1 ? "" : "s"}.`);
   };
   const exportHistory = async () => {
     if (typeof document === "undefined") {
@@ -439,22 +529,14 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
           {info(t("chat.notifications.browser_scope"), t("chat.notifications.browser_scope_desc"))}
         </>;
       case "Stockage et données":
-        return <>
-          {storageLoading ? <ActivityIndicator color={blue} /> : storageUsage ? <>
-            <View style={styles.storageCard}>
-              <Text style={styles.rowTitle}>Fichiers envoyés par votre compte</Text>
-              <Text style={styles.storageAmount}>{formatBytes(storageUsage.used_bytes)}</Text>
-              <Text style={styles.secondary}>{storageUsage.file_count} fichier{storageUsage.file_count === 1 ? "" : "s"} · quota quotidien d’envoi {formatBytes(storageUsage.daily_upload_limit_bytes)}</Text>
-            </View>
-            <TouchableOpacity onPress={() => {
-              setStorageLoading(true);
-              api.get<StorageUsage>("/messenger/storage").then(setStorageUsage).catch((e: any) => setError(e?.detail || "Actualisation impossible.")).finally(() => setStorageLoading(false));
-            }} style={styles.refresh}><Text style={styles.actionText}>Actualiser l’utilisation</Text><Ionicons name="refresh-outline" size={18} color={blue} /></TouchableOpacity>
-          </> : null}
-          {switchRow("Charger les médias automatiquement", "Désactivez cette option pour ouvrir les photos et vidéos uniquement à votre demande.", "auto_load_media")}
-          {info("Réseau mobile et itinérance", "Le Chat Web ne peut pas détecter de façon fiable le Wi-Fi, les données mobiles ou l’itinérance. Ce réglage contrôle uniquement le chargement automatique dans le Chat.")}
-        </>;
+        return null;
     }
+  };
+
+  const detectedNetworks: Partial<Record<NetworkKind, boolean>> = {
+    mobile: networkStatus.available && networkStatus.kind === "mobile",
+    wifi: networkStatus.available && networkStatus.kind === "wifi",
+    roaming: networkStatus.available && networkStatus.kind === "roaming",
   };
 
   return <View style={[styles.root, settings.appearance === "dark" && { backgroundColor: "#111827" }]}>
@@ -486,12 +568,55 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
         }
         if (isProfileSection(name)) setSection(name);
       }}
-    /> : <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail">
+    /> : section === "Stockage et données" ? <View style={styles.storageDetail}>
+      <View style={[styles.header, styles.storageHeader]}>
+        <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
+          <Ionicons name="arrow-back" size={20} color={blue} />
+        </TouchableOpacity>
+        <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
+      </View>
+      <DataStorageSettingsPanel
+        preferences={storagePreferences}
+        autoLoadEnabled={settings.auto_load_media !== false}
+        cacheStats={cacheStats}
+        usageStats={usageStats}
+        serverStorage={serverStorage}
+        networkAvailability={detectedNetworks}
+        availability={{
+          network: { mobile: true, wifi: true, roaming: true },
+          streamingMedia: true,
+          saveToGallery: isNativeGalleryAvailable(),
+          cacheManagement: typeof indexedDB !== "undefined",
+          drafts: true,
+          callDataSaver: false,
+          proxy: false,
+        }}
+        proxyInfo={{
+          available: false,
+          enabled: false,
+          description: "Les proxys MTProto de Telegram ne sont pas compatibles avec la connexion HTTPS de SPILOVEURE.",
+        }}
+        loading={storageLoading}
+        error={storageError}
+        onRefresh={refreshDataStorage}
+        onPreferencesChange={saveStoragePreferences}
+        onAutoLoadChange={enabled => updateSetting("auto_load_media", enabled)}
+        onClearCache={async () => {
+          await clearPersistentMediaCache(user.id);
+          setCacheStats(await getPersistentMediaCacheStats());
+        }}
+        onClearDrafts={clearAllDrafts}
+        onResetUsage={async () => {
+          const empty = await resetDataUsageStats(user.id);
+          setUsageStats(empty);
+        }}
+      />
+    </View> : <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail">
       <View style={styles.header}>
         <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
           <Ionicons name="arrow-back" size={20} color={blue} />
         </TouchableOpacity>
-         <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
+        <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {renderSection()}
@@ -507,6 +632,8 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
   detail: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas, paddingHorizontal: 18, paddingTop: 22 },
+  storageDetail: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
+  storageHeader: { paddingHorizontal: 18, paddingTop: 22, marginBottom: 12 },
   detailContent: { paddingBottom: 120 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 16 },
   back: { width: 42, height: 42, borderRadius: 14, backgroundColor: chatVisual.surfaceBlue, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: chatVisual.border },

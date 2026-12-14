@@ -16,6 +16,7 @@ import { messengerApi, messengerErrorMessage } from "./api";
 import { chatVisual } from "./chatVisualTokens";
 
 type Props = {
+  userId: string;
   file: File | null;
   onClose: () => void;
   onPublishedStatus?: () => void;
@@ -23,7 +24,7 @@ type Props = {
 
 const blue = chatVisual.brand;
 
-export default function HomeCameraCaptureModal({ file, onClose, onPublishedStatus }: Props) {
+export default function HomeCameraCaptureModal({ userId, file, onClose, onPublishedStatus }: Props) {
   const [objectUrl, setObjectUrl] = useState("");
   const [caption, setCaption] = useState("");
   const [publishing, setPublishing] = useState(false);
@@ -91,7 +92,7 @@ export default function HomeCameraCaptureModal({ file, onClose, onPublishedStatu
     setError("");
     setNotice("");
     try {
-      const uploaded = await messengerApi.feedFile(file);
+      const uploaded = await messengerApi.feedFile(file, "stories", userId);
       await api.post("/messenger/statuses", {
         text: caption.trim(),
         attachments: [uploaded],

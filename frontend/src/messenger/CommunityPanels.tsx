@@ -9,6 +9,7 @@ import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import ChatProfilePanel from "./ChatProfilePanel";
 import { chatVisual } from "./chatVisualTokens";
 import { isNativePhoneContactsAvailable, readDevicePhoneContacts, requestPhoneContactsPermission, syncNativeChatActions } from "./phoneContacts";
+import { useDataStoragePolicy } from "./useDataStoragePolicy";
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
 const isPhoneQuery = (value: string) => /^[+\d\s().-]+$/.test(value) && value.replace(/\D/g, "").length >= 7;
@@ -169,6 +170,7 @@ type FeedProps = {
   onStatusReply?: (authorId: string, text: string, statusId: string, voice?: Blob) => Promise<void>;
 };
 export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAuthor, requestedStatusId, onStatusRequestConsumed, onStatusViewerClose, onUnreadCount, onStatusReply }: FeedProps) {
+  const { shouldAutoDownload } = useDataStoragePolicy(userId);
   const [posts, setPosts] = useState<Post[]>([]);
   const [text, setText] = useState("");
   const [canPublish, setCanPublish] = useState(false);
@@ -210,7 +212,7 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
         const uploaded: Attachment[] = [];
         for (const file of Array.from(input.files || [])) {
           if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} dépasse 20 Mo.`);
-          uploaded.push(await messengerApi.feedFile(file));
+          uploaded.push(await messengerApi.feedFile(file, "other", userId));
         }
         setAttachments(old => [...old, ...uploaded]);
       } catch (e: any) { setError(e?.detail || e.message || "Téléversement impossible."); }
@@ -234,7 +236,14 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
       {loading ? <ActivityIndicator color={blue} style={{ marginTop: 25 }} /> : posts.length === 0 ? <Text style={styles.empty}>Aucune actualité pour le moment.</Text> : posts.map(post => <View key={post.id} style={styles.postCard}>
         <View style={styles.postHeader}><View style={styles.avatar}><Text style={styles.avatarText}>S</Text></View><View style={{ flex: 1 }}><View style={styles.officialTitle}><Text style={styles.personName}>{post.author_name}</Text><Ionicons name="checkmark-circle" size={16} color={blue} /></View><Text style={styles.personMeta}>{new Date(post.created_at).toLocaleString()} · Actualité officielle</Text></View>{post.author_id === userId && <TouchableOpacity onPress={async () => { if (typeof window === "undefined" || window.confirm("Supprimer cette actualité ?")) { await api.delete(`/messenger/feed/${encodeURIComponent(post.id)}`).then(load).catch(e => setError(e?.detail || "Suppression impossible.")); } }}><Ionicons name="trash-outline" size={18} color={muted} /></TouchableOpacity>}</View>
         {!!post.text && <Text style={styles.postText}>{post.text}</Text>}
-        {post.attachments?.map(file => <ProtectedMessageMedia key={file.id} file={file} onOpen={() => {}} />)}
+        {post.attachments?.map(file => <ProtectedMessageMedia
+          key={file.id}
+          file={file}
+          userId={userId}
+          scope="other"
+          autoLoad={shouldAutoDownload(file.mime, file.size)}
+          onOpen={() => {}}
+        />)}
         <View style={styles.postActions}><TouchableOpacity onPress={() => api.post(`/messenger/feed/${encodeURIComponent(post.id)}/reaction`, { emoji: "👍" }).then(load).catch(e => setError(e?.detail || "Réaction impossible."))} style={styles.postAction}><Text style={styles.action}>👍 J’aime</Text></TouchableOpacity><Text style={styles.personMeta}>{Object.values(post.reactions || {}).reduce((n, a) => n + a.length, 0)} réactions · {post.comments.length} commentaires</Text></View>
         {post.comments.map(item => <View key={item.id} style={styles.comment}><Text style={styles.commentText}><Text style={{ fontWeight: "800" }}>{item.username} </Text>{item.text}</Text></View>)}
         <View style={styles.commentRow}><TextInput value={comment[post.id] || ""} onChangeText={v => setComment(old => ({ ...old, [post.id]: v }))} placeholder="Écrire un commentaire" style={styles.commentInput} /><TouchableOpacity onPress={() => addComment(post.id)}><Ionicons name="send" size={19} color={blue} /></TouchableOpacity></View>

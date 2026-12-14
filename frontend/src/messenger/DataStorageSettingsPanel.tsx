@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import Svg, { Circle } from "react-native-svg";
 import { chatVisual } from "./chatVisualTokens";
 import type {
   CacheScope,
@@ -28,12 +29,14 @@ type DataStorageAvailability = {
   saveToGallery?: boolean;
   cacheManagement?: boolean;
   drafts?: boolean;
+  callDataSaver?: boolean;
   proxy?: boolean;
 };
 type ProxyInfo = { available: boolean; enabled?: boolean; description?: string };
 
 export type DataStorageSettingsPanelProps = {
   preferences: DataStoragePreferences;
+  autoLoadEnabled: boolean;
   cacheStats: MediaCacheStats | null;
   usageStats: DataUsageStats | null;
   serverStorage?: ServerStorageUsage | null;
@@ -44,6 +47,7 @@ export type DataStorageSettingsPanelProps = {
   error?: string | null;
   onRefresh: () => void | Promise<void>;
   onPreferencesChange: (changes: Partial<DataStoragePreferences>) => void | Promise<void>;
+  onAutoLoadChange: (enabled: boolean) => void | Promise<void>;
   onClearCache: () => void | Promise<void>;
   onClearDrafts: () => void | Promise<void>;
   onResetUsage: () => void | Promise<void>;
@@ -110,7 +114,6 @@ const RETENTION_OPTIONS = [
   { label: "3 mois", value: 90 },
 ];
 const CACHE_LIMITS = [
-  { label: "2 Go", value: 2 * 1024 ** 3 },
   { label: "5 Go", value: 5 * 1024 ** 3 },
   { label: "16 Go", value: 16 * 1024 ** 3 },
   { label: "32 Go", value: 32 * 1024 ** 3 },
@@ -129,7 +132,7 @@ const FILTER_LABELS: Record<UsageFilter, string> = {
   roaming: "Itinérance",
 };
 const CACHE_FILTER_LABELS: Record<CacheFilter, string> = {
-  chats: "Discussions",
+  chats: "Échanges",
   media: "Médias",
   files: "Fichiers",
 };
@@ -162,6 +165,7 @@ function emptyEntry(): MediaKindStats {
 
 export default function DataStorageSettingsPanel({
   preferences,
+  autoLoadEnabled,
   cacheStats,
   usageStats,
   serverStorage,
@@ -172,6 +176,7 @@ export default function DataStorageSettingsPanel({
   error,
   onRefresh,
   onPreferencesChange,
+  onAutoLoadChange,
   onClearCache,
   onClearDrafts,
   onResetUsage,
@@ -182,6 +187,7 @@ export default function DataStorageSettingsPanel({
   const [cacheFilter, setCacheFilter] = useState<CacheFilter>("media");
   const [dialog, setDialog] = useState<DialogState>(null);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   const cacheRows = useMemo(() => MEDIA_KINDS.map(kind => ({
     kind,
@@ -189,25 +195,24 @@ export default function DataStorageSettingsPanel({
   })), [cacheStats]);
 
   const filteredUsage = useMemo(() => {
-    const selectedNetworks = usageFilter === "all" ? NETWORKS : [usageFilter];
-    const availableNetworks = selectedNetworks.filter(network =>
-      networkAvailability[network] === true && availability.network?.[network] !== false,
-    );
-    const hasMeasurement = !!usageStats && availableNetworks.length > 0;
+    const hasKindBreakdown = usageFilter === "all"
+      || MEDIA_KINDS.some(kind => (usageStats?.byNetworkKind?.[usageFilter as Exclude<NetworkKind, "unknown">]?.[kind]?.uploadBytes ?? 0)
+        + (usageStats?.byNetworkKind?.[usageFilter as Exclude<NetworkKind, "unknown">]?.[kind]?.downloadBytes ?? 0) > 0);
     const totals = MEDIA_KINDS.reduce((acc, kind) => {
-      acc[kind] = usageFilter === "all"
-        ? {
-            upload: usageStats?.byKind?.[kind]?.uploadBytes ?? 0,
-            download: usageStats?.byKind?.[kind]?.downloadBytes ?? 0,
-          }
-        : { upload: 0, download: 0 };
+      const source = usageFilter === "all"
+        ? usageStats?.byKind?.[kind]
+        : usageStats?.byNetworkKind?.[usageFilter as Exclude<NetworkKind, "unknown">]?.[kind];
+      acc[kind] = { upload: source?.uploadBytes ?? 0, download: source?.downloadBytes ?? 0 };
       return acc;
     }, {} as Record<MediaKind, { upload: number; download: number }>);
-    const networkTotal = usageFilter === "all"
-      ? MEDIA_KINDS.reduce((sum, kind) => sum + totals[kind].upload + totals[kind].download, 0)
-      : (usageStats?.byNetwork?.[usageFilter]?.uploadBytes ?? 0) + (usageStats?.byNetwork?.[usageFilter]?.downloadBytes ?? 0);
-    return { availableNetworks, hasMeasurement, totals, networkTotal, breakdownAvailable: usageFilter === "all" };
-  }, [availability.network, networkAvailability, usageStats, usageFilter]);
+    const kindTotal = MEDIA_KINDS.reduce((sum, kind) => sum + totals[kind].upload + totals[kind].download, 0);
+    const networkTotal = usageFilter === "all" || hasKindBreakdown
+      ? kindTotal
+      : (usageStats?.byNetwork?.[usageFilter as Exclude<NetworkKind, "unknown">]?.uploadBytes ?? 0)
+        + (usageStats?.byNetwork?.[usageFilter as Exclude<NetworkKind, "unknown">]?.downloadBytes ?? 0);
+    const hasMeasurement = Boolean(usageStats?.trackingStartedAt && networkTotal > 0);
+    return { hasMeasurement, totals, networkTotal, breakdownAvailable: usageFilter === "all" || hasKindBreakdown };
+  }, [usageStats, usageFilter]);
 
   const cacheTotal = cacheRows.reduce((sum, row) => sum + row.bytes, 0);
   const cacheCount = cacheStats?.fileCount ?? cacheRows.reduce((sum, row) => sum + row.count, 0);
@@ -215,9 +220,12 @@ export default function DataStorageSettingsPanel({
 
   const runAction = async (action: () => void | Promise<void>) => {
     setBusy(true);
+    setActionError("");
     try {
       await action();
       setDialog(null);
+    } catch (error: any) {
+      setActionError(error?.message || "L’opération n’a pas pu aboutir. Réessayez.");
     } finally {
       setBusy(false);
     }
@@ -353,31 +361,28 @@ export default function DataStorageSettingsPanel({
             <SectionCard title="Téléchargement automatique des médias" icon="download-outline">
               {NETWORKS.map(network => {
                 const rule = preferences.autoDownload[network];
-                const available = networkAvailability[network] === true && availability.network?.[network] !== false;
+                const supported = availability.network?.[network] !== false;
+                const connected = networkAvailability[network] === true;
                 return (
                   <View key={network} style={styles.settingRow}>
                     <View style={styles.flexOne}>
                       <Text style={styles.rowTitle}>{NETWORK_LABELS[network]}</Text>
-                      {available ? (
-                        <Text style={styles.rowCaption}>
-                          {rule?.enabled
-                            ? DOWNLOAD_LIMITS.map(limit => `${limit.label} ${rule[limit.key]} Mo`).join(" · ")
-                            : "Désactivé"}
-                        </Text>
-                      ) : (
-                        <Text style={styles.unavailableCaption}>Ce réseau ne peut pas être détecté sur cet appareil.</Text>
-                      )}
+                      <Text style={styles.rowCaption}>
+                        {supported
+                          ? `${rule?.enabled ? DOWNLOAD_LIMITS.map(limit => `${limit.label} ${rule[limit.key]} Mo`).join(" · ") : "Désactivé"}${connected ? " · Réseau actuel" : ""}`
+                          : "La détection du réseau n’est pas prise en charge."}
+                      </Text>
                     </View>
                     <Switch
-                      value={available && !!rule?.enabled}
+                      value={supported && !!rule?.enabled}
                       onValueChange={value => setAutoDownload(network, value)}
-                      disabled={!available}
+                      disabled={!supported}
                       trackColor={{ false: chatVisual.borderStrong, true: "#9bbdf2" }}
-                      thumbColor={available && rule?.enabled ? chatVisual.brand : "#f8fafc"}
+                      thumbColor={supported && rule?.enabled ? chatVisual.brand : "#f8fafc"}
                       accessibilityLabel={`${NETWORK_LABELS[network]} : téléchargement automatique`}
                       testID={`auto-download-${network}`}
                     />
-                    {available && rule?.enabled ? (
+                    {supported && rule?.enabled ? (
                       <Pressable
                         onPress={() => setDialog({ kind: "download", network })}
                         accessibilityRole="button"
@@ -391,6 +396,16 @@ export default function DataStorageSettingsPanel({
                   </View>
                 );
               })}
+              <SettingSwitch
+                title="Activer le chargement automatique"
+                subtitle={autoLoadEnabled ? "Les règles par réseau et les limites sont appliquées." : "Les médias s’ouvrent à votre demande."}
+                value={autoLoadEnabled}
+                onValueChange={onAutoLoadChange}
+                testID="auto-load-media-master"
+              />
+              {!NETWORKS.some(network => networkAvailability[network] === true) ? (
+                <UnavailableNote>Le type de connexion n’est pas détectable actuellement. Le téléchargement automatique est suspendu; vous pouvez ouvrir les médias manuellement.</UnavailableNote>
+              ) : null}
             </SectionCard>
 
             <SectionCard title="Enregistrer dans la galerie" icon="images-outline">
@@ -420,14 +435,15 @@ export default function DataStorageSettingsPanel({
               {availability.streamingMedia === false ? (
                 <UnavailableNote>La lecture en streaming n’est pas disponible sur cette plateforme.</UnavailableNote>
               ) : (
-                <Text style={styles.helperText}>La lecture en continu peut démarrer avant la fin du téléchargement, selon le format du média.</Text>
+                <Text style={styles.helperText}>Les vidéos et fichiers audio compatibles peuvent être lus directement depuis leur lien protégé. Les flux directs ne sont pas inclus dans les mesures de transfert.</Text>
               )}
             </SectionCard>
 
             <SectionCard title="Appels" icon="call-outline">
               <Pressable
                 style={styles.valueRow}
-                onPress={() => setDialog({ kind: "callSaver" })}
+                onPress={() => availability.callDataSaver !== false && setDialog({ kind: "callSaver" })}
+                disabled={availability.callDataSaver === false}
                 accessibilityRole="button"
                 accessibilityLabel="Choisir quand économiser les données pendant les appels"
                 testID="call-data-saver"
@@ -441,6 +457,7 @@ export default function DataStorageSettingsPanel({
                 </Text>
                 <Ionicons name="chevron-forward" size={17} color={chatVisual.muted} />
               </Pressable>
+              {availability.callDataSaver === false ? <UnavailableNote>Les appels ne sont pas encore disponibles dans le Chat; ce réglage ne peut pas être appliqué.</UnavailableNote> : null}
             </SectionCard>
 
             <SectionCard title="Proxy" icon="git-network-outline">
@@ -449,7 +466,7 @@ export default function DataStorageSettingsPanel({
                 iconColor={chatVisual.brand}
                 title="Paramètres de proxy"
                 subtitle={proxyInfo?.available === false || availability.proxy === false
-                  ? "Non pris en charge sur cette plateforme"
+                  ? "Non compatible avec la connexion SPILOVEURE"
                   : proxyInfo?.enabled ? "Proxy activé" : "État de la connexion non détectable"}
                 onPress={() => setPage("proxy")}
                 testID="open-proxy-settings"
@@ -474,18 +491,21 @@ export default function DataStorageSettingsPanel({
           <>
             <SectionCard title="Cache local" icon="hardware-chip-outline">
               <View style={styles.cacheSummary}>
-                <View style={styles.cacheNumberWrap}>
-                  <Text style={styles.eyebrow}>UTILISÉ SUR CET APPAREIL</Text>
-                  <Text style={styles.heroNumber}>{cacheStats ? formatBytes(cacheTotal) : "—"}</Text>
-                  <Text style={styles.rowCaption}>{cacheStats ? `${cacheCount.toLocaleString("fr-FR")} éléments en cache` : "Statistiques de cache indisponibles"}</Text>
-                </View>
-                <View style={styles.cacheRing}>
-                  <MaterialCommunityIcons name="database-outline" size={26} color={chatVisual.brand} />
-                  <Text style={styles.cacheRingLabel}>{cacheStats ? "Local" : "—"}</Text>
-                </View>
+                <DonutChart
+                  rows={cacheRows.map(row => ({ key: row.kind, color: mediaColor(row.kind), value: row.bytes }))}
+                  total={cacheTotal}
+                  centerLabel={cacheStats ? formatBytes(cacheTotal) : "—"}
+                  centerCaption="cache local"
+                  size={160}
+                  strokeWidth={20}
+                  available={Boolean(cacheStats)}
+                />
               </View>
-              <View style={styles.meterTrack}>
-                <View style={[styles.meterFill, { width: `${cacheStats && cacheTotal > 0 ? 100 : 0}%` }]} />
+              <View style={styles.usageSummary}>
+                <Text style={styles.rowTitle}>Utilisation du stockage</Text>
+                <Text style={styles.rowCaption}>
+                  {cacheStats ? `${cacheCount.toLocaleString("fr-FR")} éléments conservés sur cet appareil.` : "Statistiques de cache indisponibles."}
+                </Text>
               </View>
               {cacheRows.map(row => (
                 <View style={styles.breakdownRow} key={row.kind}>
@@ -583,7 +603,19 @@ export default function DataStorageSettingsPanel({
             <SectionCard title="Transferts mesurés" icon="swap-vertical-outline">
               <View style={styles.usageSummary}>
                 <Text style={styles.eyebrow}>{usageFilter === "all" ? "TOTAL MESURÉ" : FILTER_LABELS[usageFilter].toLocaleUpperCase("fr-FR")}</Text>
-                <Text style={styles.heroNumber}>{filteredUsage.hasMeasurement ? formatBytes(usageTotal) : "—"}</Text>
+                <DonutChart
+                  rows={MEDIA_KINDS.map(kind => ({
+                    key: kind,
+                    color: mediaColor(kind),
+                    value: filteredUsage.totals[kind].upload + filteredUsage.totals[kind].download,
+                  }))}
+                  total={usageTotal}
+                  centerLabel={filteredUsage.hasMeasurement ? formatBytes(usageTotal) : "—"}
+                  centerCaption="mesurés"
+                  size={154}
+                  strokeWidth={19}
+                  available={filteredUsage.hasMeasurement}
+                />
                 <Text style={styles.rowCaption}>
                   {usageStats?.trackingStartedAt ? `Mesuré depuis le ${new Date(usageStats.trackingStartedAt).toLocaleString("fr-FR")}` : "Période de mesure indisponible"}
                 </Text>
@@ -621,23 +653,31 @@ export default function DataStorageSettingsPanel({
                   body={usageStats ? "Ce réseau n’est pas détectable ou aucune donnée mesurée n’est disponible pour la période." : "Les transferts apparaîtront ici lorsqu’une mesure fiable sera fournie par la plateforme."}
                 />
               )}
-              <Text style={styles.helperText}>Seuls les transferts effectivement mesurés sont affichés. Aucune estimation réseau n’est ajoutée.</Text>
+              <Text style={styles.helperText}>Les transferts effectivement mesurés sont affichés; leur ventilation dépend de la détection du réseau. Les liens directs, médias éphémères et flux en streaming ne sont pas mesurés. Les transferts de réseau inconnu restent inclus dans « Tout ».</Text>
             </SectionCard>
 
             <SectionCard title="Réseaux disponibles" icon="cellular-outline">
               {NETWORKS.map(network => {
-                const available = networkAvailability[network] === true && availability.network?.[network] !== false;
+                const supported = availability.network?.[network] !== false;
+                const connected = networkAvailability[network] === true;
                 const amount = (usageStats?.byNetwork?.[network]?.uploadBytes ?? 0) + (usageStats?.byNetwork?.[network]?.downloadBytes ?? 0);
                 return (
                   <View style={styles.availabilityRow} key={network}>
-                    <View style={[styles.networkDot, available ? styles.networkDotAvailable : styles.networkDotUnknown]} />
+                    <View style={[styles.networkDot, connected ? styles.networkDotAvailable : styles.networkDotUnknown]} />
                     <Text style={styles.rowTitleFlex}>{NETWORK_LABELS[network]}</Text>
-                    <Text style={available && usageStats ? styles.valueText : styles.rowCaption}>
-                      {available && usageStats ? formatBytes(amount) : "Non détectable"}
+                    <Text style={usageStats && amount > 0 ? styles.valueText : styles.rowCaption}>
+                      {usageStats && amount > 0
+                        ? formatBytes(amount)
+                        : supported ? "Aucune mesure" : "Non détectable"}
                     </Text>
                   </View>
                 );
               })}
+              <Text style={styles.helperText}>
+                {NETWORKS.some(network => networkAvailability[network] === true)
+                  ? "Le point bleu indique le réseau détecté actuellement; les montants conservent les mesures passées."
+                  : "Le type de réseau actuel n’est pas détectable sur cet appareil."}
+              </Text>
             </SectionCard>
             <Pressable
               onPress={() => void onRefresh()}
@@ -669,16 +709,20 @@ export default function DataStorageSettingsPanel({
                 <Ionicons name={proxyInfo?.enabled ? "shield-checkmark-outline" : "shield-outline"} size={23} color={proxyInfo?.enabled ? chatVisual.success : chatVisual.muted} />
               </View>
               <View style={styles.flexOne}>
-                <Text style={styles.rowTitle}>{proxyInfo?.enabled ? "Proxy activé" : "Aucun état confirmé"}</Text>
+                <Text style={styles.rowTitle}>
+                  {proxyInfo?.available === false || availability.proxy === false
+                    ? "Proxy non compatible"
+                    : proxyInfo?.enabled ? "Proxy activé" : "Aucun état confirmé"}
+                </Text>
                 <Text style={styles.rowCaption}>
                   {proxyInfo?.description ?? (proxyInfo?.available === false || availability.proxy === false
-                    ? "Les paramètres proxy ne sont pas pris en charge sur cette plateforme."
+                    ? "La configuration MTProto de Telegram ne peut pas être appliquée à la connexion HTTPS de SPILOVEURE."
                     : "L’application ne dispose pas d’informations de connexion proxy.")}
                 </Text>
               </View>
             </View>
             {proxyInfo?.available === false || availability.proxy === false ? (
-              <UnavailableNote>La configuration proxy n’est pas prise en charge ici.</UnavailableNote>
+              <UnavailableNote>{proxyInfo?.description || "Les proxys MTProto de Telegram ne sont pas compatibles avec la connexion HTTPS de SPILOVEURE."}</UnavailableNote>
             ) : (
               <>
                 <Text style={styles.helperText}>Les détails proxy sont gérés par les paramètres de connexion disponibles pour votre compte. Aucun serveur ni état de connexion n’est supposé.</Text>
@@ -724,6 +768,7 @@ export default function DataStorageSettingsPanel({
         description={dialogDescription(dialog)}
         onClose={() => !busy && setDialog(null)}
       >
+        {actionError ? <UnavailableNote>{actionError}</UnavailableNote> : null}
         {dialog?.kind === "retention" ? RETENTION_OPTIONS.map(option => (
           <ChoiceRow
             key={option.value}
@@ -977,6 +1022,68 @@ function FilteredScopeRows({ scopes, stats }: { scopes: CacheScope[]; stats: Med
   );
 }
 
+function DonutChart({
+  rows,
+  total,
+  centerLabel,
+  centerCaption,
+  size,
+  strokeWidth,
+  available,
+}: {
+  rows: { key: string; color: string; value: number }[];
+  total: number;
+  centerLabel: string;
+  centerCaption?: string;
+  size: number;
+  strokeWidth: number;
+  available: boolean;
+}) {
+  const center = size / 2;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const segments = rows.filter(row => row.value > 0 && Number.isFinite(row.value)).map(row => {
+    const length = total > 0 ? circumference * row.value / total : 0;
+    const segment = { ...row, length, offset };
+    offset += length;
+    return segment;
+  });
+
+  return (
+    <View style={[styles.donutWrap, { width: size, height: size }]}>
+      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <Circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="none"
+          stroke={chatVisual.surfaceBlue}
+          strokeWidth={strokeWidth}
+        />
+        {available ? segments.map(segment => (
+          <Circle
+            key={segment.key}
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke={segment.color}
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${Math.max(0, segment.length - 2)} ${circumference}`}
+            strokeDashoffset={-segment.offset}
+            transform={`rotate(-90 ${center} ${center})`}
+          />
+        )) : null}
+      </Svg>
+      <View style={styles.donutCenter} pointerEvents="none">
+        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.donutMain}>{centerLabel}</Text>
+        {centerCaption ? <Text style={styles.donutCaption}>{centerCaption}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
 function UnavailableNote({ children }: { children: React.ReactNode }) {
   return (
     <View style={styles.unavailableNote}>
@@ -1175,8 +1282,12 @@ const styles = StyleSheet.create({
   cacheNumberWrap: { flex: 1 },
   eyebrow: { color: chatVisual.muted, fontSize: 10, fontWeight: "800", letterSpacing: 1 },
   heroNumber: { color: chatVisual.ink, fontSize: 32, lineHeight: 39, fontWeight: "800", letterSpacing: -1 },
-  cacheRing: { width: 68, height: 68, borderRadius: 34, borderWidth: 5, borderColor: chatVisual.surfaceBlue, justifyContent: "center", alignItems: "center", marginRight: 3 },
+  cacheRing: { width: 80, height: 80, justifyContent: "center", alignItems: "center", marginRight: 1 },
   cacheRingLabel: { color: chatVisual.muted, fontSize: 9, fontWeight: "700", marginTop: 1 },
+  donutWrap: { alignItems: "center", justifyContent: "center", position: "relative" },
+  donutCenter: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  donutMain: { color: chatVisual.ink, fontSize: 19, lineHeight: 23, fontWeight: "800", letterSpacing: -0.5, textAlign: "center" },
+  donutCaption: { color: chatVisual.muted, fontSize: 10, marginTop: 1, textAlign: "center" },
   meterTrack: { height: 5, backgroundColor: chatVisual.surfaceBlue, borderRadius: 4, marginBottom: 9, overflow: "hidden" },
   meterFill: { height: "100%", backgroundColor: chatVisual.brand, borderRadius: 4 },
   breakdownRow: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: 1, borderBottomColor: chatVisual.border },
@@ -1196,7 +1307,7 @@ const styles = StyleSheet.create({
   segmentTextSelected: { color: chatVisual.brandDeep },
   filteredRows: { marginTop: 8 },
   filteredRow: { minHeight: 51, borderTopWidth: 1, borderColor: chatVisual.border, flexDirection: "row", alignItems: "center", gap: 10 },
-  usageSummary: { paddingVertical: 12, paddingBottom: 16, alignItems: "center", borderBottomWidth: 1, borderBottomColor: chatVisual.border, marginBottom: 2 },
+  usageSummary: { paddingVertical: 14, paddingBottom: 16, alignItems: "center", borderBottomWidth: 1, borderBottomColor: chatVisual.border, marginBottom: 2, gap: 7 },
   usageRow: { minHeight: 68, borderBottomWidth: 1, borderBottomColor: chatVisual.border, flexDirection: "row", alignItems: "center", gap: 10 },
   usageLabelLine: { flexDirection: "row", alignItems: "center", gap: 8 },
   shareLabel: { color: chatVisual.muted, fontSize: 11, fontWeight: "700" },

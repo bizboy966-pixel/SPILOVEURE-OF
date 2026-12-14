@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import { chatVisual } from "./chatVisualTokens";
 import type { Attachment, Message } from "./types";
+import type { CacheScope } from "./dataStorage";
 
 type Preview = {
   label: string;
@@ -51,12 +52,18 @@ export default function ReplyAttachmentPreview({
   maxLines = 2,
   onThumbnailPress,
   testID,
+  userId,
+  scope = "other",
+  autoLoad = true,
 }: {
   message?: Message;
   dark?: boolean;
   maxLines?: number;
   onThumbnailPress?: () => void;
   testID?: string;
+  userId?: string;
+  scope?: CacheScope;
+  autoLoad?: boolean;
 }) {
   const preview = getPreview(message);
   return (
@@ -68,9 +75,11 @@ export default function ReplyAttachmentPreview({
       {preview.thumbnail ? (
         <ProtectedMessageMedia
           file={preview.thumbnail}
+          userId={userId}
+          scope={scope}
           compact
           maxWidth={46}
-          autoLoad
+          autoLoad={autoLoad}
           onOpen={() => onThumbnailPress?.()}
         />
       ) : null}

@@ -68,6 +68,11 @@ function harness(platform) {
     },
     "./NavigationTransition": { useNavigationTransition: () => ({ active: false }) },
     "./notificationRuntime": { setActiveNotificationConversation: noop },
+    "./chatAccessCode": { hasChatAccessCode: async () => false, removeChatAccessCode: noop },
+    "./chatAppearance": {
+      mergeChatAppearance: value => value || {},
+      readChatAppearanceCache: async () => null,
+    },
     "./useBackNavigation": { useBackLayer: noop },
     "./conversationOrder": { sortConversations: conversations => conversations },
     "./conversationListPosition": {

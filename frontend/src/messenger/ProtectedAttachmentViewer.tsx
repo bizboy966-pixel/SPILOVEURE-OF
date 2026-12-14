@@ -5,6 +5,7 @@ import { protectedFileUrl } from "./api";
 import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
 import { useBackLayer } from "./useBackNavigation";
 import type { Attachment } from "./types";
+import type { CacheScope } from "./dataStorage";
 
 export type AttachmentPreview = {
   url: string; mime: string; name: string; fileId?: string;
@@ -16,12 +17,22 @@ export async function openProtectedAttachment(
   file: Attachment,
   onPreview: (preview: AttachmentPreview) => void,
   loadedUrl?: string,
+  scope: CacheScope = "other",
+  userId?: string,
 ) {
   const isDisplayMedia = file.mime.startsWith("image/") || file.mime.startsWith("audio/") || file.mime.startsWith("video/");
   const instantUrl = isDisplayMedia
-    ? (loadedUrl || (!file.view_once ? getMemoryCachedMediaUrl(file.id) || undefined : undefined))
-    : (!file.view_once ? getMemoryCachedMediaUrl(file.id) || undefined : undefined);
-  const url = instantUrl || await protectedFileUrl(file.id, { download: !isDisplayMedia, cache: !file.view_once });
+    ? (loadedUrl || (!file.view_once ? getMemoryCachedMediaUrl(file.id, userId) || undefined : undefined))
+    : (!file.view_once ? getMemoryCachedMediaUrl(file.id, userId) || undefined : undefined);
+  const url = instantUrl || await protectedFileUrl(file.id, {
+    download: !isDisplayMedia,
+    cache: !file.view_once,
+    scope,
+    mime: file.mime,
+    name: file.name,
+    viewOnce: Boolean(file.view_once),
+    userId,
+  });
   if (isDisplayMedia) {
     onPreview({
       url,
