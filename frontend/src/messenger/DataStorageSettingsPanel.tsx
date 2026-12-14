@@ -25,6 +25,7 @@ import type {
 
 type DataStorageAvailability = {
   network?: Partial<Record<NetworkKind, boolean>>;
+  storageLocations?: { phone: boolean; sd: boolean; nativeCache: boolean };
   streamingMedia?: boolean;
   saveToGallery?: boolean;
   cacheManagement?: boolean;
@@ -51,6 +52,7 @@ export type DataStorageSettingsPanelProps = {
   onClearCache: () => void | Promise<void>;
   onClearDrafts: () => void | Promise<void>;
   onResetUsage: () => void | Promise<void>;
+  onNestedPageChange?: (isOpen: boolean) => void;
   onOpenProxySettings?: () => void;
 };
 
@@ -59,6 +61,7 @@ type UsageFilter = "all" | "mobile" | "wifi" | "roaming";
 type CacheFilter = "chats" | "media" | "files";
 type DownloadLimitKey = typeof DOWNLOAD_LIMITS[number]["key"];
 type DialogState =
+  | { kind: "storageLocation" }
   | { kind: "retention"; scope: CacheScope }
   | { kind: "maxCache" }
   | { kind: "callSaver" }
@@ -77,6 +80,7 @@ const DOWNLOAD_LIMITS = [
   { key: "voiceMb", label: "Audio et messages vocaux" },
   { key: "filesMb", label: "Fichiers" },
 ] as const;
+const PROXY_UNAVAILABLE_MESSAGE = "Les paramètres proxy ne sont pas disponibles avec la connexion HTTPS sécurisée de SPILOVEURE.";
 
 const MEDIA_LABELS: Record<MediaKind, string> = {
   documents: "Documents",
@@ -180,12 +184,14 @@ export default function DataStorageSettingsPanel({
   onClearCache,
   onClearDrafts,
   onResetUsage,
+  onNestedPageChange,
   onOpenProxySettings,
 }: DataStorageSettingsPanelProps) {
   const [page, setPage] = useState<DetailPage>("overview");
   const [usageFilter, setUsageFilter] = useState<UsageFilter>("all");
   const [cacheFilter, setCacheFilter] = useState<CacheFilter>("media");
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [selectedStorageLocation, setSelectedStorageLocation] = useState<DataStoragePreferences["storageLocation"]>(preferences.storageLocation);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
 
@@ -272,7 +278,11 @@ export default function DataStorageSettingsPanel({
     : page === "usage" ? "Utilisation des données"
       : page === "proxy" ? "Proxy" : null;
 
-  const navigationBack = () => setPage("overview");
+  const navigateToPage = (next: DetailPage) => {
+    setPage(next);
+    onNestedPageChange?.(next !== "overview");
+  };
+  const navigationBack = () => navigateToPage("overview");
 
   return (
     <View style={styles.root} testID="data-storage-settings-panel">
@@ -329,7 +339,7 @@ export default function DataStorageSettingsPanel({
                 iconColor={chatVisual.brand}
                 title="Utilisation du stockage"
                 subtitle={cacheStats ? `${formatBytes(cacheTotal)} sur cet appareil · ${cacheCount.toLocaleString("fr-FR")} éléments` : "Mesure locale indisponible"}
-                onPress={() => setPage("cache")}
+                onPress={() => navigateToPage("cache")}
                 testID="open-storage-detail"
               />
               <NavigationRow
@@ -337,16 +347,33 @@ export default function DataStorageSettingsPanel({
                 iconColor={chatVisual.success}
                 title="Utilisation des données"
                 subtitle={usageStats ? "Transferts mesurés par type et réseau" : "Statistiques non disponibles"}
-                onPress={() => setPage("usage")}
+                onPress={() => navigateToPage("usage")}
                 testID="open-data-usage"
               />
-              <InfoRow
-                icon="phone-portrait-outline"
-                iconColor={chatVisual.gold}
-                title="Emplacement de stockage"
-                value={preferences.storageLocation === "app" ? "Stockage de l’application" : "Indisponible"}
-                detail="Les médias en cache restent dans l’espace privé de l’application."
-              />
+              <Pressable
+                style={styles.navigationRow}
+                onPress={() => {
+                  setSelectedStorageLocation(preferences.storageLocation);
+                  setDialog({ kind: "storageLocation" });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Emplacement de stockage. ${preferences.storageLocation === "sd" ? "Carte SD" : availability.storageLocations?.nativeCache ? "Téléphone" : "Stockage local de l’application"}`}
+                testID="storage-location"
+              >
+                <View style={[styles.rowIcon, { backgroundColor: "#fbf4e8" }]}>
+                  <Ionicons name="phone-portrait-outline" size={18} color={chatVisual.gold} />
+                </View>
+                <View style={styles.flexOne}>
+                  <Text style={styles.rowTitle}>Emplacement de stockage</Text>
+                  <Text style={styles.rowCaption}>Choisir où enregistrer les nouveaux médias en cache</Text>
+                </View>
+                <Text style={styles.valueText}>
+                  {preferences.storageLocation === "sd"
+                    ? "Carte SD"
+                    : availability.storageLocations?.nativeCache ? "Téléphone" : "Stockage local"}
+                </Text>
+                <Ionicons name="chevron-forward" size={17} color={chatVisual.muted} />
+              </Pressable>
               <InfoRow
                 icon="cloud-outline"
                 iconColor={chatVisual.brand}
@@ -468,7 +495,7 @@ export default function DataStorageSettingsPanel({
                 subtitle={proxyInfo?.available === false || availability.proxy === false
                   ? "Non compatible avec la connexion SPILOVEURE"
                   : proxyInfo?.enabled ? "Proxy activé" : "État de la connexion non détectable"}
-                onPress={() => setPage("proxy")}
+                onPress={() => navigateToPage("proxy")}
                 testID="open-proxy-settings"
               />
             </SectionCard>
@@ -715,14 +742,14 @@ export default function DataStorageSettingsPanel({
                     : proxyInfo?.enabled ? "Proxy activé" : "Aucun état confirmé"}
                 </Text>
                 <Text style={styles.rowCaption}>
-                  {proxyInfo?.description ?? (proxyInfo?.available === false || availability.proxy === false
-                    ? "La configuration MTProto de Telegram ne peut pas être appliquée à la connexion HTTPS de SPILOVEURE."
-                    : "L’application ne dispose pas d’informations de connexion proxy.")}
+                  {proxyInfo?.available === false || availability.proxy === false
+                    ? PROXY_UNAVAILABLE_MESSAGE
+                    : proxyInfo?.description ?? "L’application ne dispose pas d’informations de connexion proxy."}
                 </Text>
               </View>
             </View>
             {proxyInfo?.available === false || availability.proxy === false ? (
-              <UnavailableNote>{proxyInfo?.description || "Les proxys MTProto de Telegram ne sont pas compatibles avec la connexion HTTPS de SPILOVEURE."}</UnavailableNote>
+              <UnavailableNote>{PROXY_UNAVAILABLE_MESSAGE}</UnavailableNote>
             ) : (
               <>
                 <Text style={styles.helperText}>Les détails proxy sont gérés par les paramètres de connexion disponibles pour votre compte. Aucun serveur ni état de connexion n’est supposé.</Text>
@@ -769,6 +796,37 @@ export default function DataStorageSettingsPanel({
         onClose={() => !busy && setDialog(null)}
       >
         {actionError ? <UnavailableNote>{actionError}</UnavailableNote> : null}
+        {dialog?.kind === "storageLocation" ? (
+          <>
+            <ChoiceRow
+              label={availability.storageLocations?.nativeCache ? "Sur le téléphone" : "Stockage local de l’application"}
+              selected={selectedStorageLocation === "phone"}
+              onPress={() => setSelectedStorageLocation("phone")}
+              testID="storage-location-phone"
+            />
+            <ChoiceRow
+              label="Sur le stockage SD"
+              selected={selectedStorageLocation === "sd"}
+              disabled={!availability.storageLocations?.sd}
+              onPress={() => setSelectedStorageLocation("sd")}
+              testID="storage-location-sd"
+            />
+            {!availability.storageLocations?.nativeCache ? (
+              <UnavailableNote>Le choix du téléphone ou de la carte SD nécessite l’application Android mise à jour. Les réglages du navigateur restent dans son stockage local.</UnavailableNote>
+            ) : !availability.storageLocations?.sd ? (
+              <UnavailableNote>Aucune carte SD accessible n’est détectée. Insérez une carte puis rouvrez ce réglage.</UnavailableNote>
+            ) : null}
+            <Text style={styles.helperText}>Le nouvel emplacement s’applique aux prochains médias enregistrés. Les éléments déjà en cache restent à leur emplacement actuel.</Text>
+            <ConfirmActions
+              busy={busy}
+              confirmLabel="Enregistrer"
+              disabled={selectedStorageLocation === "sd" && !availability.storageLocations?.sd}
+              onCancel={() => setDialog(null)}
+              onConfirm={() => void runAction(() => onPreferencesChange({ storageLocation: selectedStorageLocation }))}
+              testID="save-storage-location"
+            />
+          </>
+        ) : null}
         {dialog?.kind === "retention" ? RETENTION_OPTIONS.map(option => (
           <ChoiceRow
             key={option.value}
@@ -1130,13 +1188,14 @@ function ChoiceDialog({
   );
 }
 
-function ChoiceRow({ label, selected, onPress, testID }: { label: string; selected: boolean; onPress: () => void; testID: string }) {
+function ChoiceRow({ label, selected, onPress, testID, disabled = false }: { label: string; selected: boolean; onPress: () => void; testID: string; disabled?: boolean }) {
   return (
     <Pressable
       onPress={onPress}
-      style={styles.choiceRow}
+      disabled={disabled}
+      style={[styles.choiceRow, disabled && styles.actionDisabled]}
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
       testID={testID}
     >
       <Text style={[styles.choiceText, selected && styles.choiceSelected]}>{label}</Text>
@@ -1149,6 +1208,7 @@ function ConfirmActions({
   busy,
   confirmLabel,
   destructive,
+  disabled = false,
   onCancel,
   onConfirm,
   testID,
@@ -1156,19 +1216,20 @@ function ConfirmActions({
   busy: boolean;
   confirmLabel: string;
   destructive?: boolean;
+  disabled?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   testID: string;
 }) {
   return (
     <View style={styles.confirmActions}>
-      <Pressable onPress={onCancel} style={styles.cancelButton} accessibilityRole="button" testID={`${testID}-cancel`}>
+      <Pressable onPress={onCancel} disabled={busy} style={styles.cancelButton} accessibilityRole="button" testID={`${testID}-cancel`}>
         <Text style={styles.cancelText}>Annuler</Text>
       </Pressable>
       <Pressable
         onPress={onConfirm}
-        disabled={busy}
-        style={[styles.confirmButton, destructive && styles.confirmDestructive]}
+        disabled={busy || disabled}
+        style={[styles.confirmButton, destructive && styles.confirmDestructive, (busy || disabled) && styles.actionDisabled]}
         accessibilityRole="button"
         testID={testID}
       >
@@ -1180,6 +1241,7 @@ function ConfirmActions({
 
 function dialogTitle(dialog: DialogState): string {
   if (!dialog) return "";
+  if (dialog.kind === "storageLocation") return "Emplacement de stockage";
   if (dialog.kind === "retention") return `Conservation · ${SCOPE_LABELS[dialog.scope]}`;
   if (dialog.kind === "maxCache") return "Taille maximale du cache";
   if (dialog.kind === "callSaver") return "Économiser les données";
@@ -1191,6 +1253,7 @@ function dialogTitle(dialog: DialogState): string {
 
 function dialogDescription(dialog: DialogState): string {
   if (!dialog) return "";
+  if (dialog.kind === "storageLocation") return "Choisissez où conserver les prochains médias du Chat.";
   if (dialog.kind === "retention") return "Choisissez combien de temps conserver les copies locales non consultées.";
   if (dialog.kind === "maxCache") return "Les médias les plus anciens pourront être retirés pour rester sous cette limite.";
   if (dialog.kind === "callSaver") return "Sélectionnez les réseaux sur lesquels réduire la consommation des appels.";
@@ -1249,7 +1312,7 @@ function scopeTint(scope: CacheScope): string {
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 38, gap: 13 },
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 172, gap: 13 },
   subHeader: {
     minHeight: 56, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 11,
     backgroundColor: chatVisual.paper, borderBottomWidth: 1, borderBottomColor: chatVisual.border,
@@ -1278,7 +1341,7 @@ const styles = StyleSheet.create({
   valueRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 59, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: chatVisual.border },
   dangerAction: { minHeight: 58, borderRadius: chatVisual.radiusMd, paddingHorizontal: 16, backgroundColor: chatVisual.paper, borderWidth: 1, borderColor: "#f1dfe1", flexDirection: "row", alignItems: "center", gap: 11 },
   dangerActionText: { flex: 1, color: chatVisual.danger, fontWeight: "700", fontSize: 14 },
-  cacheSummary: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10 },
+  cacheSummary: { flexDirection: "row", alignItems: "center", justifyContent: "center", paddingVertical: 10 },
   cacheNumberWrap: { flex: 1 },
   eyebrow: { color: chatVisual.muted, fontSize: 10, fontWeight: "800", letterSpacing: 1 },
   heroNumber: { color: chatVisual.ink, fontSize: 32, lineHeight: 39, fontWeight: "800", letterSpacing: -1 },

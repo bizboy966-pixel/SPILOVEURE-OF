@@ -1,17 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { api } from "@/src/api";
-import { useI18n, LANG_LABELS, type Lang } from "@/src/i18n";
+import { useI18n, LANG_LABELS } from "@/src/i18n";
 import { useChat } from "@/src/chat/ChatContext";
 import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import NotificationSettingsPanel from "./NotificationSettingsPanel";
 import ProfileSettingsHome from "./ProfileSettingsHome";
 import DataStorageSettingsPanel from "./DataStorageSettingsPanel";
+import ConnectedDevicesSettingsPanel from "./ConnectedDevicesSettingsPanel";
+import ChatFoldersSettingsPanel from "./ChatFoldersSettingsPanel";
 import ChatListsManager from "./ChatListsManager";
+import { loadChatFolders, type ChatFolder } from "./chatFolders";
 import {
   DEFAULT_CHAT_APPEARANCE,
   confirmedAppearanceKeys,
@@ -44,14 +48,15 @@ import {
 } from "./dataStorage";
 import { clearPersistentMediaCache, enforceMediaCacheLimits, getPersistentMediaCacheStats } from "./mediaCache";
 import { messengerApi } from "./api";
-import { isNativeGalleryAvailable } from "./nativeMediaStorage";
+import { getMediaStorageAvailability, isNativeGalleryAvailable, type MediaStorageAvailability } from "./nativeMediaStorage";
 import type { Conversation, Message } from "./types";
 import { chatVisual } from "./chatVisualTokens";
+import LanguageSettingsPanel from "./LanguageSettingsPanel";
 
 type ProfileSection =
   | "Appareils connectés" | "Compte" | "Confidentialité" | "Listes" | "Discussions"
   | "Apparence" | "Diffusions" | "Accessibilité" | "Langue de l’application"
-  | "Notifications" | "Stockage et données";
+  | "Notifications" | "Stockage et données" | "Dossiers d’échanges";
 
 type Session = {
   id: string; device: string; device_name?: string | null; created_at: string; last_seen: string;
@@ -75,6 +80,7 @@ type Props = {
   onOpenProfileEdit?: () => void;
   onOpenConversationSettings?: () => void;
   onOpenPrivacySecuritySettings?: () => void;
+  onNestedSectionChange?: (isOpen: boolean) => void;
   displayNameColor?: DisplayNameColor;
 };
 
@@ -90,14 +96,20 @@ const maskEmail = (email?: string) => {
 const isProfileSection = (name: string): name is ProfileSection => [
   "Appareils connectés", "Compte", "Confidentialité", "Listes", "Discussions",
   "Apparence", "Diffusions", "Accessibilité", "Langue de l’application",
-  "Notifications", "Stockage et données",
+  "Notifications", "Stockage et données", "Dossiers d’échanges",
 ].includes(name);
 
-export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit, onOpenConversationSettings, onOpenPrivacySecuritySettings, displayNameColor = "default" }: Props) {
+export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit, onOpenConversationSettings, onOpenPrivacySecuritySettings, onNestedSectionChange, displayNameColor = "default" }: Props) {
   const router = useRouter();
-  const { logout, refresh: refreshChat } = useChat();
-  const { lang, setLang, t } = useI18n();
-  const [section, setSection] = useState<ProfileSection | null>(initialSection || null);
+  const { refresh: refreshChat } = useChat();
+  const { lang, t } = useI18n();
+  const [section, setSectionState] = useState<ProfileSection | null>(initialSection || null);
+  const [storageNestedPageOpen, setStorageNestedPageOpen] = useState(false);
+  const setSection = (next: ProfileSection | null) => {
+    setSectionState(next);
+    setStorageNestedPageOpen(false);
+    onNestedSectionChange?.(next !== null);
+  };
   const [photoOpen, setPhotoOpen] = useState(false);
   const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>({
@@ -109,6 +121,8 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   const [busy, setBusy] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionActionId, setSessionActionId] = useState<string | null>(null);
+  const [closingOtherSessions, setClosingOtherSessions] = useState(false);
   const [error, setError] = useState("");
   const [linkCopied, setLinkCopied] = useState(false);
   const [serverStorage, setServerStorage] = useState<ServerStorageUsage | null>(null);
@@ -117,8 +131,13 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   const [cacheStats, setCacheStats] = useState<MediaCacheStats | null>(null);
   const [usageStats, setUsageStats] = useState<DataUsageStats | null>(null);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>({ kind: "unknown", available: false, online: true });
+  const [storageLocations, setStorageLocations] = useState<MediaStorageAvailability>({ phone: true, sd: false, nativeCache: false });
   const [storageLoading, setStorageLoading] = useState(false);
   const [storageError, setStorageError] = useState("");
+  const [chatFolders, setChatFolders] = useState<ChatFolder[]>([]);
+  const [folderConversations, setFolderConversations] = useState<Conversation[]>([]);
+  const [folderLoading, setFolderLoading] = useState(false);
+  const [folderError, setFolderError] = useState("");
   const [chatUsername, setChatUsername] = useState(user.chat_username || user.username);
   const [usernameSaving, setUsernameSaving] = useState(false);
   const [usernameNotice, setUsernameNotice] = useState("");
@@ -156,13 +175,15 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     "Notifications": "notification_sounds", "Stockage et données": "storage",
   };
 
-  const loadSessions = async () => {
+  const loadSessions = async (): Promise<boolean> => {
     setSessionsLoading(true);
     try {
       setSessions(await api.get<Session[]>("/identity/chat/sessions", { auth: false, credentials: "include" }));
       setError("");
+      return true;
     } catch (e: any) {
       setError(e?.detail || "Sessions indisponibles.");
+      return false;
     } finally {
       setSessionsLoading(false);
     }
@@ -204,9 +225,10 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       })(),
       loadDataUsageStats(user.id),
       getNetworkStatus(),
+      getMediaStorageAvailability(),
       api.get<ServerStorageUsage>("/messenger/storage"),
     ]);
-    const [preferencesResult, cacheResult, usageResult, networkResult, serverResult] = results;
+    const [preferencesResult, cacheResult, usageResult, networkResult, locationsResult, serverResult] = results;
     if (preferencesResult.status === "fulfilled") {
       storagePreferencesRef.current = preferencesResult.value;
       setStoragePreferences(preferencesResult.value);
@@ -216,6 +238,7 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     setNetworkStatus(networkResult.status === "fulfilled"
       ? networkResult.value
       : { kind: "unknown", available: false, online: true });
+    setStorageLocations(locationsResult.status === "fulfilled" ? locationsResult.value : { phone: true, sd: false, nativeCache: false });
     setServerStorage(serverResult.status === "fulfilled" ? serverResult.value : null);
     const localError = [preferencesResult, cacheResult, usageResult]
       .find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
@@ -226,6 +249,36 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     if (section !== "Stockage et données") return;
     void refreshDataStorage();
   }, [section, user.id]);
+
+  useEffect(() => {
+    if (section !== "Dossiers d’échanges") return;
+    let active = true;
+    setFolderLoading(true);
+    setFolderError("");
+    void Promise.all([
+      loadChatFolders(user.id),
+      messengerApi.conversations(false),
+      messengerApi.conversations(true),
+    ]).then(([folders, currentConversations, archivedConversations]) => {
+      if (!active) return;
+      setChatFolders(folders);
+      const conversationsById = new Map<string, Conversation>();
+      for (const conversation of [...currentConversations, ...archivedConversations]) {
+        conversationsById.set(conversation.id, conversation);
+      }
+      setFolderConversations(Array.from(conversationsById.values()));
+    }).catch((error: any) => {
+      if (active) setFolderError(error?.detail || "Impossible de charger les dossiers et les échanges.");
+    }).finally(() => {
+      if (active) setFolderLoading(false);
+    });
+    return () => { active = false; };
+  }, [section, user.id]);
+
+  const updateChatFolders = (next: ChatFolder[]) => {
+    setChatFolders(next);
+    setFolderError("");
+  };
 
   const saveStoragePreferences = async (changes: Partial<DataStoragePreferences>) => {
     const current = storagePreferencesRef.current;
@@ -310,11 +363,35 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     }
   };
   const revokeSession = async (id: string) => {
+    if (sessionActionId || closingOtherSessions) return;
+    setSessionActionId(id);
+    setError("");
     try {
       await api.delete(`/identity/chat/sessions/${encodeURIComponent(id)}`, { auth: false, credentials: "include" });
-      await loadSessions();
-    } catch (e: any) {
-      setError(e?.detail || "Révocation impossible.");
+      if (!(await loadSessions())) throw new Error("La session a été fermée, mais la liste n’a pas pu être actualisée.");
+    } finally {
+      setSessionActionId(null);
+    }
+  };
+  const closeOtherSessions = async () => {
+    if (sessionActionId || closingOtherSessions) return;
+    const otherSessions = sessions.filter(session => !session.current);
+    if (!otherSessions.length) return;
+    setClosingOtherSessions(true);
+    setError("");
+    let failed = 0;
+    try {
+      for (const session of otherSessions) {
+        try {
+          await api.delete(`/identity/chat/sessions/${encodeURIComponent(session.id)}`, { auth: false, credentials: "include" });
+        } catch {
+          failed += 1;
+        }
+      }
+      if (!(await loadSessions())) throw new Error("Les sessions ont été traitées, mais la liste n’a pas pu être actualisée.");
+      if (failed) throw new Error(`${failed} session${failed > 1 ? "s" : ""} n’ont pas pu être fermée${failed > 1 ? "s" : ""}. Actualisez la liste et réessayez.`);
+    } finally {
+      setClosingOtherSessions(false);
     }
   };
   const copyPersonalLink = async () => {
@@ -429,18 +506,6 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   const renderSection = () => {
     if (!section) return null;
     switch (section) {
-      case "Appareils connectés":
-        return <>
-          {info("Appareils actuellement actifs", "Seuls les appareils ayant utilisé le Chat récemment apparaissent ici. Les sessions déconnectées ou inactives sont masquées.")}
-          <TouchableOpacity onPress={() => void loadSessions()} style={styles.refresh}><Text style={styles.actionText}>Actualiser</Text><Ionicons name="refresh-outline" size={18} color={blue} /></TouchableOpacity>
-          {sessionsLoading && !sessions.length ? <ActivityIndicator color={blue} /> : null}
-          {sessions.map(session => <View key={session.id} style={styles.settingRow}>
-            <View style={styles.infoCopy}><Text style={styles.rowTitle}>{session.device || "Appareil inconnu · Navigateur inconnu"}{session.current ? " · Cet appareil" : ""}{session.device_name ? ` (${session.device_name})` : ""}</Text><Text style={styles.secondary}>Dernière activité : {new Date(session.last_seen).toLocaleString()}</Text></View>
-            {!session.current && <TouchableOpacity onPress={() => void revokeSession(session.id)} accessibilityRole="button" accessibilityLabel="Terminer cette session"><Text style={styles.dangerText}>Déconnecter</Text></TouchableOpacity>}
-          </View>)}
-          {!sessionsLoading && sessions.length === 0 ? <Text style={styles.secondary}>Aucune session disponible.</Text> : null}
-          {action("Se déconnecter de cet appareil", async () => { await logout(); router.replace("/(auth)/login" as any); }, "log-out-outline")}
-        </>;
       case "Compte":
         return <>
           {info("Identifiants", "L’e-mail, le nom d’utilisateur ou le numéro de téléphone permettent de se connecter avec le même mot de passe.")}
@@ -516,13 +581,6 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
           {switchRow("Réduire les animations", "Limiter les mouvements décoratifs du Chat.", "reduce_motion")}
           {info("Zoom et lecteur d’écran", "Le zoom global et le lecteur d’écran restent aussi contrôlés par les réglages d’accessibilité de votre navigateur ou appareil.")}
         </>;
-      case "Langue de l’application":
-        return <>
-          {info(t("chat.profile.language_saved_title"), t("chat.profile.language_saved_desc"))}
-          {(["fr", "en"] as Lang[]).map(value => <TouchableOpacity key={value} onPress={() => void setLang(value)} accessibilityRole="radio" accessibilityState={{ selected: lang === value }} testID={`profile-language-${value}`} style={styles.settingRow}>
-            <Text style={[styles.rowTitle, styles.infoCopy]}>{LANG_LABELS[value].flag}  {LANG_LABELS[value].native}</Text><Ionicons name={lang === value ? "radio-button-on" : "radio-button-off"} size={20} color={blue} />
-          </TouchableOpacity>)}
-        </>;
       case "Notifications":
         return <>
           <NotificationSettingsPanel userId={user.id} />
@@ -569,12 +627,12 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
         if (isProfileSection(name)) setSection(name);
       }}
     /> : section === "Stockage et données" ? <View style={styles.storageDetail}>
-      <View style={[styles.header, styles.storageHeader]}>
+      {!storageNestedPageOpen ? <View style={[styles.header, styles.storageHeader]}>
         <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
           <Ionicons name="arrow-back" size={20} color={blue} />
         </TouchableOpacity>
         <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
-      </View>
+      </View> : null}
       <DataStorageSettingsPanel
         preferences={storagePreferences}
         autoLoadEnabled={settings.auto_load_media !== false}
@@ -584,6 +642,7 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
         networkAvailability={detectedNetworks}
         availability={{
           network: { mobile: true, wifi: true, roaming: true },
+          storageLocations,
           streamingMedia: true,
           saveToGallery: isNativeGalleryAvailable(),
           cacheManagement: typeof indexedDB !== "undefined",
@@ -594,10 +653,11 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
         proxyInfo={{
           available: false,
           enabled: false,
-          description: "Les proxys MTProto de Telegram ne sont pas compatibles avec la connexion HTTPS de SPILOVEURE.",
+          description: "Les paramètres proxy ne sont pas disponibles avec la connexion HTTPS sécurisée de SPILOVEURE.",
         }}
         loading={storageLoading}
         error={storageError}
+        onNestedPageChange={setStorageNestedPageOpen}
         onRefresh={refreshDataStorage}
         onPreferencesChange={saveStoragePreferences}
         onAutoLoadChange={enabled => updateSetting("auto_load_media", enabled)}
@@ -611,16 +671,50 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
           setUsageStats(empty);
         }}
       />
-    </View> : <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail">
-      <View style={styles.header}>
+    </View> : section === "Appareils connectés" ? <View style={styles.storageDetail}>
+      <View style={[styles.header, styles.storageHeader]}>
         <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
           <Ionicons name="arrow-back" size={20} color={blue} />
         </TouchableOpacity>
-        <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
+        <Text style={styles.title}>Appareils</Text>
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      {renderSection()}
-    </ScrollView>}
+      <ConnectedDevicesSettingsPanel
+        sessions={sessions}
+        loading={sessionsLoading}
+        error={error}
+        busySessionId={sessionActionId}
+        closingOthers={closingOtherSessions}
+        onRefresh={() => void loadSessions()}
+        onRevokeSession={revokeSession}
+        onCloseOtherSessions={closeOtherSessions}
+      />
+    </View> : section === "Dossiers d’échanges" ? <View style={styles.storageDetail}>
+      <View style={[styles.header, styles.storageHeader]}>
+        <TouchableOpacity onPress={() => { setFolderError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
+          <Ionicons name="arrow-back" size={20} color={blue} />
+        </TouchableOpacity>
+        <Text style={styles.title}>Dossiers</Text>
+      </View>
+      {folderError ? <Text style={styles.error}>{folderError}</Text> : null}
+      <ChatFoldersSettingsPanel
+        userId={user.id}
+        folders={chatFolders}
+        conversations={folderConversations}
+        loading={folderLoading}
+        onFoldersChange={updateChatFolders}
+      />
+    </View> : section === "Langue de l’application" ? <LanguageSettingsPanel onBack={() => setSection(null)} /> : <KeyboardAvoidingView style={styles.detailKeyboard} behavior="padding" keyboardVerticalOffset={0}>
+      <ScrollView style={styles.detail} contentContainerStyle={styles.detailContent} testID="profile-settings-detail" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => { setError(""); setSection(null); }} accessibilityRole="button" accessibilityLabel="Retour aux paramètres du profil" style={styles.back}>
+            <Ionicons name="arrow-back" size={20} color={blue} />
+          </TouchableOpacity>
+          <Text style={styles.title}>{sectionTitleKey[section] ? t(`chat.profile.${sectionTitleKey[section]}`) : section}</Text>
+        </View>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {renderSection()}
+      </ScrollView>
+    </KeyboardAvoidingView>}
     <ProfilePhotoManager mode="chat" visible={photoOpen} onClose={() => setPhotoOpen(false)} />
     <ProfilePhotoViewer
       photo={photoViewerOpen && user.profile_photo ? { uri: user.profile_photo, label: user.profile_name || user.username } : null}
@@ -632,6 +726,7 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
   detail: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas, paddingHorizontal: 18, paddingTop: 22 },
+  detailKeyboard: { flex: 1, minHeight: 0 },
   storageDetail: { flex: 1, minHeight: 0, backgroundColor: chatVisual.canvas },
   storageHeader: { paddingHorizontal: 18, paddingTop: 22, marginBottom: 12 },
   detailContent: { paddingBottom: 120 },

@@ -67,6 +67,7 @@ const settingsSections = [
     icon: "folder",
     color: "#159ce2",
     slug: "dossiers-echanges",
+    target: "Dossiers d’échanges",
   },
   {
     title: "chat.settings.devices",
@@ -178,13 +179,14 @@ export default function ProfileSettingsHome({
         </View>
 
         <View style={[styles.settingsListCard, dark && styles.cardDark]}>
-          {settingsSections.map((section, index) => (
-            <Pressable
+          {settingsSections.map((section, index) => {
+            const target = "target" in section ? section.target : undefined;
+            return <Pressable
               key={section.slug}
               testID={`profile-settings-row-${section.slug}`}
-              onPress={section.target ? () => onOpen(section.target) : undefined}
-              disabled={!section.target}
-              accessibilityRole={section.target ? "button" : undefined}
+              onPress={target ? () => onOpen(target) : undefined}
+              disabled={!target}
+              accessibilityRole={target ? "button" : undefined}
               accessibilityLabel={`${t(section.title)}. ${section.slug === "langue" ? language || t(section.description) : t(section.description)}`}
               style={({ pressed }) => [
                 styles.settingsRow,
@@ -201,8 +203,8 @@ export default function ProfileSettingsHome({
                   {section.slug === "langue" ? language || t(section.description) : t(section.description)}
                 </Text>
               </View>
-            </Pressable>
-          ))}
+            </Pressable>;
+          })}
         </View>
       </View>
     </ScrollView>

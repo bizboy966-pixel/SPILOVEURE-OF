@@ -34,3 +34,6 @@
 - [Statistiques financières admin](finance-statistics-policy.md) — séparer les nouveaux crédits; ancien solde d’abord puis prorata; bénéfice de 500 XOF par première activation payée L1.
 - [Recadrage des vidéos du Chat](chat-video-editing.md) — réencoder les vidéos recadrées, mais conserver l’original intact en HD sans modification.
 - [Confidentialité et sécurité du Chat](privacy-security-policy.md) — pas de clés d’accès; double authentification désactivée par défaut; visibilité avec exceptions.
+- [Emplacement du cache média Chat](chat-media-storage-location.md) — le choix téléphone/SD s’applique aux nouveaux médias; ne pas déplacer l’ancien cache automatiquement.
+- [Identité SPILOVEURE distincte](spiloveure-brand-separation.md) — ne pas présenter les fonctions génériques de SPILOVEURE comme Telegram.
+- [Préférence de langue locale](language-preference.md) — une langue déjà choisie sur l’appareil ne doit pas être écrasée par l’ancienne préférence du compte.

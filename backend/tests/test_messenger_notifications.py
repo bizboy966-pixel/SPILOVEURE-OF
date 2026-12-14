@@ -26,6 +26,7 @@ def chat():
         for uid in ("alice", "bob", "eve"):
             await db.users.insert_one({
                 "id": uid, "username": uid.title(), "email": f"{uid}@example.com",
+                "phone": "+228 90 11 22 33" if uid == "bob" else f"+228 90 00 00 {uid}",
                 "role": "user", "status": "active", "email_verified": True,
                 "email_verified_address": f"{uid}@example.com",
             })
@@ -115,6 +116,25 @@ def test_story_exceptions_only_accept_contacts_with_chat_history(chat):
         "stories_exceptions": {"eve": False},
     })
     assert invalid.status_code == 400
+
+
+def test_contact_search_matches_private_fields_without_returning_them(chat):
+    setup_message(chat)
+
+    email_match = call(chat, "get", "/contacts/search?q=BOB%40EXAMPLE")
+    assert email_match.status_code == 200, email_match.text
+    assert [person["id"] for person in email_match.json()["matches"]] == ["bob"]
+    assert "email" not in email_match.json()["matches"][0]
+    assert "phone" not in email_match.json()["matches"][0]
+
+    phone_match = call(chat, "get", "/contacts/search?q=%2B228%2090112233")
+    assert phone_match.status_code == 200, phone_match.text
+    assert [person["id"] for person in phone_match.json()["matches"]] == ["bob"]
+
+    unrelated = call(chat, "get", "/contacts/search?q=eve%40example.com")
+    assert unrelated.status_code == 200
+    assert unrelated.json()["matches"] == []
+    assert call(chat, "get", "/contacts/search?q=a").status_code == 422
 
 
 def test_group_category_switch_suppresses_push_queue(chat):

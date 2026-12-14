@@ -20,7 +20,7 @@ export type DataStoragePreferences = {
   callDataSaver: "off" | "mobile" | "roaming" | "always";
   retentionDays: Record<CacheScope, number | null>;
   maxCacheBytes: number | null;
-  storageLocation: "app";
+  storageLocation: "phone" | "sd";
 };
 
 export type MediaKindStats = { bytes: number; count: number };
@@ -65,7 +65,7 @@ export const DEFAULT_DATA_STORAGE_PREFERENCES: DataStoragePreferences = {
   callDataSaver: "roaming",
   retentionDays: { private: null, groups: 30, channels: 7, stories: 2, other: 30 },
   maxCacheBytes: null,
-  storageLocation: "app",
+  storageLocation: "phone",
 };
 
 const MEDIA_KINDS: MediaKind[] = ["documents", "voice", "photos", "videos", "music", "other"];
@@ -134,7 +134,7 @@ export function normalizeDataStoragePreferences(value: unknown): DataStoragePref
     },
     saveToGallery: { ...base.saveToGallery, ...(raw.saveToGallery || {}) },
     retentionDays: { ...base.retentionDays, ...(raw.retentionDays || {}) },
-    storageLocation: "app",
+    storageLocation: raw.storageLocation === "sd" ? "sd" : "phone",
   };
 }
 

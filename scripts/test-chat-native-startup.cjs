@@ -73,6 +73,11 @@ function harness(platform) {
       mergeChatAppearance: value => value || {},
       readChatAppearanceCache: async () => null,
     },
+    "./chatFolders": {
+      loadChatFolders: async () => [],
+      subscribeToChatFolders: () => noop,
+      matchesChatFolder: () => false,
+    },
     "./useBackNavigation": { useBackLayer: noop },
     "./conversationOrder": { sortConversations: conversations => conversations },
     "./conversationListPosition": {

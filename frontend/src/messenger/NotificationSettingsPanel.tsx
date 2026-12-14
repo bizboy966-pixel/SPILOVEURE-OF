@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/src/api";
 import { storage } from "@/src/utils/storage";
@@ -106,6 +106,10 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
   const [activeSoundField, setActiveSoundField] = useState<SoundField>(conversationId ? "sound" : "sound_private");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [expandedExceptions, setExpandedExceptions] = useState<string | null>(null);
+  const [exceptionSearch, setExceptionSearch] = useState("");
+  const [contactMatches, setContactMatches] = useState<Array<{ id: string; username: string; avatar?: string; online?: boolean; last_seen?: string }>>([]);
+  const [contactSearchUnavailable, setContactSearchUnavailable] = useState(false);
+  const [contactSearchLoading, setContactSearchLoading] = useState(false);
   const [expandedChoice, setExpandedChoice] = useState<string | null>(null);
   const [soundDetailsOpen, setSoundDetailsOpen] = useState(false);
   const [systemDetailsOpen, setSystemDetailsOpen] = useState(false);
@@ -205,6 +209,44 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
       document.removeEventListener("visibilitychange", updatePermission);
     };
   }, [isNativeAndroid]);
+  useEffect(() => {
+    const query = exceptionSearch.trim();
+    const digits = query.replace(/\D/g, "");
+    const privateIdentifierQuery = query.includes("@") || (digits.length >= 3 && !/[a-z]/i.test(query));
+    if (!expandedExceptions || !privateIdentifierQuery) {
+      setContactMatches([]);
+      setContactSearchUnavailable(false);
+      setContactSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setContactMatches([]);
+    setContactSearchUnavailable(false);
+    setContactSearchLoading(false);
+    const timer = setTimeout(async () => {
+      setContactSearchLoading(true);
+      try {
+        const result = await api.get<{ matches: Array<{ id: string; username: string; avatar?: string; online?: boolean; last_seen?: string }> }>(
+          `/messenger/contacts/search?q=${encodeURIComponent(query)}`,
+        );
+        if (!cancelled) {
+          setContactMatches(Array.isArray(result?.matches) ? result.matches : []);
+          setContactSearchUnavailable(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setContactMatches([]);
+          setContactSearchUnavailable(true);
+        }
+      } finally {
+        if (!cancelled) setContactSearchLoading(false);
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [exceptionSearch, expandedExceptions]);
 
   const change = (patch: Partial<Settings>) => {
     setSettings(current => ({ ...current, ...patch }));
@@ -623,14 +665,18 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
     { key: "private_enabled" as const, exceptionKey: "private_exceptions" as const, title: "Échanges privés", status: "Activées", icon: "person-circle-outline" as const, chats: conversations.filter(c => c.kind === "private" && !c.is_saved) },
     { key: "groups_enabled" as const, exceptionKey: "groups_exceptions" as const, title: "Groupes", status: "Activées", icon: "people-outline" as const, chats: conversations.filter(c => c.kind === "group") },
     { key: "channels_enabled" as const, exceptionKey: "channels_exceptions" as const, title: "Canaux", status: "Activées", icon: "megaphone-outline" as const, chats: conversations.filter(c => c.kind === "channel") },
-    { key: "stories_enabled" as const, exceptionKey: "stories_exceptions" as const, title: "Stories", status: "Désactivées", icon: "play-circle-outline" as const, chats: [] as Conversation[] },
-    { key: "reactions_enabled" as const, title: "Réactions", status: "Messages, Stories", icon: "heart-outline" as const, chats: [] as Conversation[] },
+    { key: "stories_enabled" as const, exceptionKey: "stories_exceptions" as const, title: "Actus", status: "Désactivées", icon: "play-circle-outline" as const, chats: [] as Conversation[] },
+    { key: "reactions_enabled" as const, title: "Réactions", status: "Messages, Actus", icon: "heart-outline" as const, chats: [] as Conversation[] },
   ];
   const storyContacts = Array.from(new Map(
     conversations.flatMap(chat => chat.member_profiles || [])
       .filter(person => person.id !== userId)
       .map(person => [person.id, person]),
   ).values());
+  const normalizedSearch = exceptionSearch.trim().toLocaleLowerCase("fr-FR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const privateIdentifierQuery = exceptionSearch.includes("@")
+    || (exceptionSearch.replace(/\D/g, "").length >= 3 && !/[a-z]/i.test(exceptionSearch));
+  const remoteContactIds = new Set(contactMatches.map(person => person.id));
   const renderExceptionRow = (id: string, title: string, exceptionKey: "private_exceptions" | "groups_exceptions" | "channels_exceptions" | "stories_exceptions") => {
     const override = settings[exceptionKey][id];
     const categoryDefault = exceptionKey === "private_exceptions" ? settings.private_enabled
@@ -683,19 +729,43 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
     {globalSection("Notifications pour les échanges", "chatbubbles-outline", <>
       {categoryRows.map(item => {
         const active = Boolean(settings[item.key]);
-        const exceptionCount = "exceptionKey" in item ? Object.keys(settings[item.exceptionKey]).length : 0;
+        const exceptionKey = item.key === "private_enabled" ? "private_exceptions"
+          : item.key === "groups_enabled" ? "groups_exceptions"
+            : item.key === "channels_enabled" ? "channels_exceptions"
+              : item.key === "stories_enabled" ? "stories_exceptions" : null;
+        const exceptionCount = exceptionKey ? Object.keys(settings[exceptionKey]).length : 0;
         const status = item.key === "reactions_enabled"
           ? item.status
-          : `${active ? "Activées" : "Désactivées"}${"exceptionKey" in item ? `, ${exceptionCount} exceptions` : ""}`;
-        const canExpand = "exceptionKey" in item;
+          : `${active ? "Activées" : "Désactivées"}${exceptionKey ? `, ${exceptionCount} exceptions` : ""}`;
+        const canExpand = exceptionKey !== null;
         const expanded = expandedExceptions === item.key;
-        const chats = item.key === "stories_enabled"
-          ? storyContacts.map(person => renderExceptionRow(person.id, person.username, "stories_exceptions"))
-          : canExpand ? item.chats.map(chat => renderExceptionRow(chat.id, chat.title, item.exceptionKey)) : [];
+        const entries: Array<{ id: string; title: string; personIds: string[]; searchable: string }> = item.key === "stories_enabled"
+          ? storyContacts.map(person => ({ id: person.id, title: person.username, personIds: [person.id], searchable: person.username }))
+          : canExpand ? item.chats.map(chat => ({
+            id: chat.id,
+            title: chat.title,
+            personIds: (chat.member_profiles || []).filter(person => person.id !== userId).map(person => person.id),
+            searchable: [chat.title, ...(chat.member_profiles || []).map(person => person.username)].join(" "),
+          })) : [];
+        const filteredEntries = normalizedSearch
+          ? entries.filter(entry => {
+            const searchable = entry.searchable
+              .toLocaleLowerCase("fr-FR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            return searchable.includes(normalizedSearch) || entry.personIds.some(id => remoteContactIds.has(id));
+          })
+          : entries;
+        const shownEntries = filteredEntries.slice(0, 5);
+        const exceptionRows = shownEntries.map(entry => renderExceptionRow(entry.id, entry.title, exceptionKey!));
         return <View key={item.key}>
           <View style={styles.categoryRow}>
             <TouchableOpacity style={styles.categoryTapArea}
-              onPress={() => canExpand && setExpandedExceptions(current => current === item.key ? null : item.key)}
+              onPress={() => {
+                if (!canExpand) return;
+                setExpandedExceptions(expandedExceptions === item.key ? null : item.key);
+                setExceptionSearch("");
+                setContactMatches([]);
+                setContactSearchUnavailable(false);
+              }}
               disabled={!canExpand} accessibilityRole={canExpand ? "button" : undefined}
               accessibilityState={canExpand ? { expanded } : undefined}
               testID={`messenger-global-exceptions-toggle-${item.key}`}>
@@ -714,14 +784,41 @@ export default function NotificationSettingsPanel({ userId, conversationId }: Pr
             <Text style={styles.inlineExceptionTitle}>Notifications pour cette catégorie</Text>
             <View style={styles.audienceActions}>
               <TouchableOpacity onPress={() => {
-                void saveGlobalPatch({ [item.key]: true, [item.exceptionKey]: {} } as Partial<Settings>);
-              }} style={styles.audienceButton}><Text style={styles.audienceButtonText}>Tout le monde</Text></TouchableOpacity>
+                void saveGlobalPatch({ [item.key]: true, [exceptionKey!]: {} } as Partial<Settings>);
+              }} style={styles.audienceButton} accessibilityLabel="Activer les notifications pour tout le monde" testID={`messenger-notification-exceptions-everyone-${item.key}`}><Text style={styles.audienceButtonText}>Tout le monde</Text></TouchableOpacity>
               <TouchableOpacity onPress={() => {
-                void saveGlobalPatch({ [item.key]: false, [item.exceptionKey]: {} } as Partial<Settings>);
-              }} style={styles.audienceButton}><Text style={styles.audienceButtonText}>Personne</Text></TouchableOpacity>
+                void saveGlobalPatch({ [item.key]: false, [exceptionKey!]: {} } as Partial<Settings>);
+              }} style={styles.audienceButton} accessibilityLabel="Désactiver les notifications pour tout le monde" testID={`messenger-notification-exceptions-nobody-${item.key}`}><Text style={styles.audienceButtonText}>Personne</Text></TouchableOpacity>
             </View>
             <Text style={styles.inlineExceptionHint}>Touchez un contact pour créer ou retirer une exception individuelle.</Text>
-            {chats.length ? chats : <Text style={styles.emptyExceptions}>Aucune discussion disponible dans cette catégorie.</Text>}
+            <View style={styles.exceptionSearchWrap}>
+              <Ionicons name="search-outline" size={17} color={muted} />
+              <TextInput
+                value={exceptionSearch}
+                onChangeText={setExceptionSearch}
+                placeholder="Nom d’utilisateur, e-mail ou numéro de téléphone"
+                placeholderTextColor={muted}
+                style={styles.exceptionSearchInput}
+                accessibilityLabel={`Rechercher dans ${item.title}`}
+                testID={`messenger-notification-exception-search-${item.key}`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+              {contactSearchLoading ? <ActivityIndicator size="small" color={blue} /> : null}
+              {!!exceptionSearch && <TouchableOpacity onPress={() => setExceptionSearch("")} accessibilityRole="button" accessibilityLabel="Effacer la recherche" testID={`messenger-notification-exception-search-clear-${item.key}`}>
+                <Ionicons name="close-circle" size={17} color={muted} />
+              </TouchableOpacity>}
+            </View>
+            {contactSearchUnavailable && privateIdentifierQuery && <Text style={styles.searchBackendNote} accessibilityRole="alert" testID="messenger-notification-contact-search-unavailable">
+              La recherche par e-mail ou téléphone nécessite une mise à jour du serveur. Les noms restent recherchés sur cet appareil.
+            </Text>}
+            {exceptionRows.length ? exceptionRows : <Text style={styles.emptyExceptions}>
+              {normalizedSearch ? "Aucun résultat pour cette recherche." : "Aucune discussion disponible dans cette catégorie."}
+            </Text>}
+            {filteredEntries.length > 5 && <Text style={styles.refineSearchHint} testID={`messenger-notification-exception-refine-${item.key}`}>
+              {exceptionSearch.trim() ? "Plusieurs résultats — précisez votre recherche." : "Plus de discussions — recherchez un nom pour affiner."}
+            </Text>}
           </View>}
         </View>;
       })}
@@ -956,12 +1053,16 @@ const styles = StyleSheet.create({
   inlineChoices: { paddingLeft: 4, borderBottomWidth: 1, borderColor: "#e8e9eb" },
   inlineChoice: { minHeight: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8 },
   inlineChoiceText: { color: ink, fontSize: 14 },
-  inlineExceptionPanel: { marginVertical: 9, marginLeft: 35, padding: 12, borderRadius: 13, backgroundColor: "#f6f8fb" },
+  inlineExceptionPanel: { marginVertical: 9, marginLeft: 0, padding: 12, borderRadius: chatVisual.radiusMd, backgroundColor: chatVisual.surfaceSoft, borderWidth: 1, borderColor: chatVisual.border },
   inlineExceptionTitle: { color: ink, fontSize: 12, fontWeight: "800" },
   inlineExceptionHint: { color: muted, fontSize: 11, lineHeight: 16, marginBottom: 7 },
-  audienceActions: { flexDirection: "row", gap: 8, marginVertical: 9 },
-  audienceButton: { minHeight: 33, borderRadius: 17, paddingHorizontal: 13, justifyContent: "center", backgroundColor: "#eaf4fa" },
-  audienceButtonText: { color: "#3487b8", fontSize: 11, fontWeight: "800" },
+  audienceActions: { flexDirection: "row", justifyContent: "center", gap: 10, marginVertical: 10 },
+  audienceButton: { minHeight: 36, minWidth: 112, borderRadius: 18, paddingHorizontal: 15, alignItems: "center", justifyContent: "center", backgroundColor: chatVisual.surfaceBlue, borderWidth: 1, borderColor: chatVisual.border },
+  audienceButtonText: { color: chatVisual.brand, fontSize: 11, fontWeight: "800" },
+  exceptionSearchWrap: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, marginBottom: 5, borderRadius: chatVisual.radiusSm, borderWidth: 1, borderColor: chatVisual.borderStrong, backgroundColor: chatVisual.paper },
+  exceptionSearchInput: { flex: 1, minWidth: 0, paddingVertical: 8, color: chatVisual.ink, fontSize: 12 },
+  searchBackendNote: { color: chatVisual.muted, fontSize: 10, lineHeight: 15, paddingVertical: 5 },
+  refineSearchHint: { color: chatVisual.brandDeep, fontSize: 10, lineHeight: 15, paddingTop: 8, textAlign: "center" },
   disclosureRow: { minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderColor: "#e8e9eb" },
   resetRow: { paddingVertical: 10, minHeight: 56, justifyContent: "center" },
   exceptionRow: { minHeight: 47, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderColor: chatVisual.border, paddingVertical: 5 },

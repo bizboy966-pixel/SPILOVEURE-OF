@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { DICTIONARIES, fr, Lang } from "./translations";
 
@@ -14,6 +14,7 @@ type Ctx = {
   setLang: (l: Lang) => Promise<void>;
   t: (key: string, vars?: Record<string, string | number>) => string;
   ready: boolean;
+  hasLocalPreference: boolean;
 };
 
 const I18nContext = createContext<Ctx>({
@@ -21,6 +22,7 @@ const I18nContext = createContext<Ctx>({
   setLang: async () => {},
   t: (k) => k,
   ready: false,
+  hasLocalPreference: false,
 });
 
 function interpolate(s: string, vars?: Record<string, string | number>) {
@@ -31,6 +33,8 @@ function interpolate(s: string, vars?: Record<string, string | number>) {
 export function I18nProvider({ children, initialLang }: { children: React.ReactNode; initialLang?: Lang }) {
   const [lang, setLangState] = useState<Lang>(initialLang || DEFAULT_LANG);
   const [ready, setReady] = useState(false);
+  const [hasLocalPreference, setHasLocalPreference] = useState(false);
+  const latestChoice = useRef<Lang | null>(null);
 
   useEffect(() => {
     if (typeof document !== "undefined") document.documentElement.lang = lang;
@@ -38,17 +42,25 @@ export function I18nProvider({ children, initialLang }: { children: React.ReactN
 
   // Boot: read the cached preference from AsyncStorage so the UI doesn't flash.
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
         const stored = (await AsyncStorage.getItem(STORAGE_KEY)) as Lang | null;
-        if (stored === "fr" || stored === "en") setLangState(stored);
+        if (!active || latestChoice.current) return;
+        if (stored === "fr" || stored === "en") {
+          setLangState(stored);
+          setHasLocalPreference(true);
+        }
       } catch {}
-      setReady(true);
+      if (active) setReady(true);
     })();
+    return () => { active = false; };
   }, []);
 
   const setLang = useCallback(async (l: Lang) => {
+    latestChoice.current = l;
     setLangState(l);
+    setHasLocalPreference(true);
     try { await AsyncStorage.setItem(STORAGE_KEY, l); } catch {}
   }, []);
 
@@ -61,7 +73,10 @@ export function I18nProvider({ children, initialLang }: { children: React.ReactN
     [lang],
   );
 
-  const value = useMemo<Ctx>(() => ({ lang, setLang, t, ready }), [lang, setLang, t, ready]);
+  const value = useMemo<Ctx>(
+    () => ({ lang, setLang, t, ready, hasLocalPreference }),
+    [lang, setLang, t, ready, hasLocalPreference],
+  );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

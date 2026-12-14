@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -92,6 +92,47 @@ async def contacts(request: Request, user=Depends(chat_user)):
         "sent": [r["peer_id"] for r in own if r["status"] == "pending"],
         "blocked": await profile_list(db, [r["peer_id"] for r in blocks], uid),
     }
+
+
+@api.get("/contacts/search")
+async def search_conversation_contacts(
+    request: Request,
+    q: str = Query(min_length=2, max_length=120),
+    user=Depends(chat_user),
+):
+    """Search existing conversation participants without returning private identifiers."""
+    db, uid = request.app.state.db, user["id"]
+    query = q.strip().lstrip("@").casefold()
+    if not query:
+        return {"matches": []}
+
+    conversations = await db.spv_conversations.find(
+        {"members": uid}, {"members": 1},
+    ).limit(300).to_list(300)
+    candidate_ids = list({
+        member
+        for conversation in conversations
+        for member in conversation.get("members", [])
+        if isinstance(member, str) and member != uid
+    })
+    if not candidate_ids:
+        return {"matches": []}
+
+    escaped_query = re.escape(query)
+    conditions = [
+        {field: {"$regex": escaped_query, "$options": "i"}}
+        for field in ("username", "chat_username", "account_username", "email")
+    ]
+    digits = re.sub(r"\D", "", q)
+    if len(digits) >= 3 and not re.search(r"[^\d\s()+./-]", q):
+        phone_pattern = "[^0-9]*".join(re.escape(digit) for digit in digits)
+        conditions.append({"phone": {"$regex": phone_pattern}})
+
+    matches = await db.users.find(
+        {"id": {"$in": candidate_ids}, "$or": conditions},
+        {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1},
+    ).limit(50).to_list(50)
+    return {"matches": await people_views(db, matches, uid)}
 
 
 @api.post("/contacts/{peer}")
