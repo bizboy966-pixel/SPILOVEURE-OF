@@ -604,6 +604,11 @@ export default function MessengerScreen() {
       new File([voice], `reponse-statut-${Date.now()}.${voice.type.includes("ogg") ? "ogg" : voice.type.includes("mp4") ? "m4a" : "webm"}`, {
         type: voice.type || "audio/webm",
       }),
+      undefined,
+      false,
+      false,
+      "private",
+      user?.id,
     )] : [];
     await messengerApi.send(conversation.id, {
       text,
@@ -1156,6 +1161,7 @@ export default function MessengerScreen() {
       }}
     />
     <HomeCameraCaptureModal
+      userId={user?.id || ""}
       file={homeCapturedFile}
       onClose={() => setHomeCapturedFile(null)}
       onPublishedStatus={() => {

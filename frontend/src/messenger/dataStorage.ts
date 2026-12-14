@@ -35,6 +35,7 @@ export type DataUsageStats = {
   trackingStartedAt: number | null;
   byKind: Record<MediaKind, TransferTotals>;
   byNetwork: Record<NetworkKind, TransferTotals>;
+  byNetworkKind: Record<NetworkKind, Record<MediaKind, TransferTotals>>;
 };
 export type ServerStorageUsage = {
   file_count: number;
@@ -99,12 +100,21 @@ function blankNetworkTotals(): Record<NetworkKind, TransferTotals> {
   return Object.fromEntries(NETWORK_KINDS.map(kind => [kind, { uploadBytes: 0, downloadBytes: 0 }])) as Record<NetworkKind, TransferTotals>;
 }
 
+function blankNetworkKindTotals(): Record<NetworkKind, Record<MediaKind, TransferTotals>> {
+  return Object.fromEntries(NETWORK_KINDS.map(network => [network, blankTotals()])) as Record<NetworkKind, Record<MediaKind, TransferTotals>>;
+}
+
 export function emptyMediaCacheStats(): MediaCacheStats {
   return { totalBytes: 0, fileCount: 0, byKind: blankKindStats(), byScope: blankScopeStats() };
 }
 
 export function emptyDataUsageStats(): DataUsageStats {
-  return { trackingStartedAt: null, byKind: blankTotals(), byNetwork: blankNetworkTotals() };
+  return {
+    trackingStartedAt: null,
+    byKind: blankTotals(),
+    byNetwork: blankNetworkTotals(),
+    byNetworkKind: blankNetworkKindTotals(),
+  };
 }
 
 export function normalizeDataStoragePreferences(value: unknown): DataStoragePreferences {
@@ -174,7 +184,7 @@ export function mediaKindFromMime(mime = "", name = ""): MediaKind {
   const filename = name.toLowerCase();
   if (type.startsWith("image/")) return "photos";
   if (type.startsWith("video/")) return "videos";
-  if (type === "audio/ogg" || type === "audio/opus" || filename.includes("voice")) return "voice";
+  if (type === "audio/ogg" || type === "audio/opus" || /voice|vocal/.test(filename)) return "voice";
   if (type.startsWith("audio/")) return "music";
   if (type.includes("pdf") || type.includes("text") || type.includes("document")
     || type.includes("spreadsheet") || type.includes("presentation") || type.includes("zip")) return "documents";
@@ -226,8 +236,9 @@ export function shouldAutoDownload(
   network: NetworkKind,
   mime: string,
   sizeBytes: number,
+  online = true,
 ): boolean {
-  if (network === "unknown") return true;
+  if (!online || network === "unknown" || sizeBytes <= 0) return false;
   const rule = preferences.autoDownload[network];
   if (!rule?.enabled) return false;
   const kind = mediaKindFromMime(mime);
@@ -254,10 +265,15 @@ export async function loadDataUsageStats(userId: string): Promise<DataUsageStats
   const raw = await storage.getItem<string>(accountKey(USAGE_PREFIX, userId), "");
   const parsed = parseJson<Partial<DataUsageStats>>(raw, {});
   const defaults = emptyDataUsageStats();
+  const byNetworkKind = Object.fromEntries(NETWORK_KINDS.map(network => [
+    network,
+    { ...defaults.byNetworkKind[network], ...(parsed.byNetworkKind?.[network] || {}) },
+  ])) as Record<NetworkKind, Record<MediaKind, TransferTotals>>;
   return {
     trackingStartedAt: parsed.trackingStartedAt ?? null,
     byKind: { ...defaults.byKind, ...(parsed.byKind || {}) },
     byNetwork: { ...defaults.byNetwork, ...(parsed.byNetwork || {}) },
+    byNetworkKind,
   };
 }
 
@@ -265,11 +281,13 @@ export async function recordDataTransfer(
   bytes: number,
   mime: string,
   direction: TransferDirection,
+  explicitUserId = activeUserId,
+  name = "",
 ): Promise<void> {
-  const userId = activeUserId;
+  const userId = explicitUserId;
   if (!userId || !Number.isFinite(bytes) || bytes <= 0) return;
   const amount = Math.floor(bytes);
-  const kind = mediaKindFromMime(mime);
+  const kind = mediaKindFromMime(mime, name);
   const network = (await getNetworkStatus()).kind;
   transferQueue = transferQueue.then(async () => {
     const key = accountKey(USAGE_PREFIX, userId);
@@ -278,15 +296,27 @@ export async function recordDataTransfer(
     const parsed = parseJson<Partial<DataUsageStats>>(raw, current);
     const byKind = { ...current.byKind, ...(parsed.byKind || {}) };
     const byNetwork = { ...current.byNetwork, ...(parsed.byNetwork || {}) };
+    const byNetworkKind = {
+      ...current.byNetworkKind,
+      ...(parsed.byNetworkKind || {}),
+    };
     const kindTotals = byKind[kind] || { uploadBytes: 0, downloadBytes: 0 };
     const networkTotals = byNetwork[network] || { uploadBytes: 0, downloadBytes: 0 };
+    const networkKindTotals = {
+      ...blankTotals(),
+      ...(byNetworkKind[network] || {}),
+    };
+    const currentNetworkKind = networkKindTotals[kind] || { uploadBytes: 0, downloadBytes: 0 };
     const field = direction === "upload" ? "uploadBytes" : "downloadBytes";
     byKind[kind] = { ...kindTotals, [field]: kindTotals[field] + amount };
     byNetwork[network] = { ...networkTotals, [field]: networkTotals[field] + amount };
+    networkKindTotals[kind] = { ...currentNetworkKind, [field]: currentNetworkKind[field] + amount };
+    byNetworkKind[network] = networkKindTotals;
     const next: DataUsageStats = {
       trackingStartedAt: current.trackingStartedAt || Date.now(),
       byKind,
       byNetwork,
+      byNetworkKind,
     };
     await storage.setItem(key, JSON.stringify(next));
   }).catch(error => {
@@ -297,6 +327,7 @@ export async function recordDataTransfer(
 
 export async function resetDataUsageStats(userId: string): Promise<DataUsageStats> {
   const empty = emptyDataUsageStats();
+  await transferQueue;
   if (userId) await storage.setItem(accountKey(USAGE_PREFIX, userId), JSON.stringify(empty));
   return empty;
 }

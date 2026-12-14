@@ -1,5 +1,13 @@
 import { api, reportChatUnauthorized } from "@/src/api";
 import { getPersistentMediaUrl, saveMediaBlob } from "./mediaCache";
+import {
+  galleryScopeEnabled,
+  getActiveDataStorageUserId,
+  loadDataStoragePreferences,
+  recordDataTransfer,
+  type CacheScope,
+} from "./dataStorage";
+import { saveBlobToGallery } from "./nativeMediaStorage";
 import type { Attachment, Conversation, Message, Person, PublicChannel, ScheduledMessage, MessengerCapabilities } from "./types";
 
 export const messengerApi = {
@@ -36,7 +44,7 @@ export const messengerApi = {
     api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/read`, {}),
   markMessagePlayed: (conversationId: string, messageId: string) =>
     api.post(`/messenger/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/played`, {}),
-  file: (id: string, file: File, durationSeconds?: number, viewOnce = false, sticker = false) =>
+  file: (id: string, file: File, durationSeconds?: number, viewOnce = false, sticker = false, scope: CacheScope = "other", userId?: string) =>
     uploadChatFile(
       `/messenger/conversations/${encodeURIComponent(id)}/files/upload-url`,
       `/messenger/conversations/${encodeURIComponent(id)}/files`,
@@ -51,9 +59,11 @@ export const messengerApi = {
         ...(viewOnce ? { view_once: "true" } : {}),
         ...(sticker ? { sticker: "true" } : {}),
       },
+      scope,
+      userId,
     ),
-  feedFile: (file: File) =>
-    uploadChatFile("/messenger/feed/files/upload-url", "/messenger/feed/files", file, {}, {}),
+  feedFile: (file: File, scope: CacheScope = "other", userId?: string) =>
+    uploadChatFile("/messenger/feed/files/upload-url", "/messenger/feed/files", file, {}, {}, scope, userId),
   stickers: () => api.get<Attachment[]>("/messenger/stickers"),
   stickerPack: () => api.get<Attachment[]>("/messenger/sticker-pack"),
   myStickerPack: () => api.get<Attachment[]>("/messenger/sticker-pack/mine"),
@@ -203,6 +213,8 @@ async function uploadChatFile(
   file: File,
   metadata: Record<string, string | number | boolean>,
   legacyFields: Record<string, string | number>,
+  scope: CacheScope,
+  userId?: string,
 ): Promise<Attachment> {
   const capabilities = await getMessengerCapabilities();
   if (capabilities.r2_direct_uploads === undefined) {
@@ -210,7 +222,8 @@ async function uploadChatFile(
     // prepared. The updated backend reports false if its R2 credentials are
     // missing, in which case we fail rather than silently storing locally.
     const uploaded = await api.upload<Attachment>(legacyPath, file, "file", legacyFields);
-    if (!metadata.view_once && uploaded?.id) void saveMediaBlob(uploaded.id, file);
+    await recordDataTransfer(file.size, file.type, "upload", userId, file.name);
+    if (!metadata.view_once && uploaded?.id) void saveMediaBlob(uploaded.id, file, scope, userId);
     return uploaded;
   }
   if (!capabilities.r2_direct_uploads) {
@@ -242,7 +255,8 @@ async function uploadChatFile(
     throw error;
   }
   const completed = await api.post<Attachment>(`/messenger/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
-  if (!metadata.view_once && completed?.id) void saveMediaBlob(completed.id, file);
+  await recordDataTransfer(file.size, file.type, "upload", userId, file.name);
+  if (!metadata.view_once && completed?.id) void saveMediaBlob(completed.id, file, scope, userId);
   return completed;
 }
 
@@ -281,10 +295,18 @@ async function readBlobWithProgress(
 export type ProtectedFileOptions = {
   download?: boolean;
   cache?: boolean;
+  scope?: CacheScope;
+  mime?: string;
+  name?: string;
+  stream?: boolean;
+  viewOnce?: boolean;
+  allowGallerySave?: boolean;
+  userId?: string;
   onProgress?: (percent: number) => void;
 };
 
 const inflightDownloads = new Map<string, Promise<string>>();
+const gallerySavedKeys = new Set<string>();
 
 export async function protectedFileUrl(
   fileId: string,
@@ -295,16 +317,47 @@ export async function protectedFileUrl(
     ? { download: downloadOrOptions, cache: true }
     : { download: false, cache: true, ...downloadOrOptions };
   const allowCache = options.cache !== false && !options.download;
+  const userId = options.userId || getActiveDataStorageUserId();
+  const scope = options.scope || "other";
+  const cacheRequestKey = `${encodeURIComponent(userId)}::${fileId}`;
 
   if (allowCache) {
-    const cached = await getPersistentMediaUrl(fileId);
+    const cached = await getPersistentMediaUrl(fileId, userId);
     if (cached) {
       options.onProgress?.(100);
       return cached;
     }
-    const existing = inflightDownloads.get(fileId);
+  }
+  const preferences = await loadDataStoragePreferences(userId);
+  const shouldStream = options.stream ?? (
+    preferences.streamingMedia
+    && /^(audio|video)\//i.test(options.mime || "")
+    && !galleryScopeEnabled(preferences, scope, options.mime || "")
+  );
+  if (allowCache && !shouldStream) {
+    const existing = inflightDownloads.get(cacheRequestKey);
     if (existing && !options.onProgress) return existing;
   }
+
+  const createMediaUrl = async (blob: Blob, cache: boolean): Promise<string> => {
+    const mime = options.mime || blob.type || "application/octet-stream";
+    await recordDataTransfer(blob.size, mime, "download", userId, options.name);
+    const url = cache
+      ? await saveMediaBlob(fileId, blob, scope, userId)
+      : URL.createObjectURL(blob);
+    const galleryKey = `${cacheRequestKey}:${scope}`;
+    if (
+      cache && !options.viewOnce && options.allowGallerySave !== false
+      && !gallerySavedKeys.has(galleryKey)
+      && galleryScopeEnabled(preferences, scope, mime)
+    ) {
+      gallerySavedKeys.add(galleryKey);
+      void saveBlobToGallery(blob, options.name || fileId).catch(() => {
+        gallerySavedKeys.delete(galleryKey);
+      });
+    }
+    return url;
+  };
 
   const run = async (): Promise<string> => {
     const base = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/+$/, "");
@@ -321,7 +374,7 @@ export async function protectedFileUrl(
         if (legacyResponse.status === 401) reportChatUnauthorized();
         if (!legacyResponse.ok) throw await responseError(legacyResponse, "Impossible d’ouvrir ce fichier");
         const blob = await readBlobWithProgress(legacyResponse, options.onProgress);
-        return allowCache ? saveMediaBlob(fileId, blob) : URL.createObjectURL(blob);
+        return createMediaUrl(blob, allowCache);
       }
       const query = options.download ? "?download=true" : "";
       const response = await fetch(`${base}/api/messenger/files/${encodeURIComponent(fileId)}/url${query}`, {
@@ -331,6 +384,10 @@ export async function protectedFileUrl(
       if (!response.ok) throw await responseError(response, "Impossible d’obtenir le lien du fichier");
       const result = await response.json();
       if (result.direct && typeof result.url === "string") {
+        if (shouldStream && !options.download) {
+          options.onProgress?.(100);
+          return result.url;
+        }
         if (!allowCache) {
           options.onProgress?.(100);
           return result.url;
@@ -339,7 +396,7 @@ export async function protectedFileUrl(
           const directResponse = await fetch(result.url, { mode: "cors", credentials: "omit", signal: controller?.signal });
           if (directResponse.ok) {
             const blob = await readBlobWithProgress(directResponse, options.onProgress);
-            return saveMediaBlob(fileId, blob);
+            return createMediaUrl(blob, true);
           }
         } catch {
           // If CORS blocks direct blob caching, fall back to the signed URL.
@@ -354,7 +411,7 @@ export async function protectedFileUrl(
       if (fileResponse.status === 401) reportChatUnauthorized();
       if (!fileResponse.ok) throw await responseError(fileResponse, "Impossible de télécharger le fichier");
       const blob = await readBlobWithProgress(fileResponse, options.onProgress);
-      return allowCache ? saveMediaBlob(fileId, blob) : URL.createObjectURL(blob);
+      return createMediaUrl(blob, allowCache);
     } catch (error: any) {
       if (controller?.signal.aborted) throw new Error("Le chargement du fichier a expiré. Réessayez.");
       throw error;
@@ -363,9 +420,9 @@ export async function protectedFileUrl(
     }
   };
 
-  if (allowCache && !inflightDownloads.has(fileId)) {
-    const promise = run().finally(() => inflightDownloads.delete(fileId));
-    inflightDownloads.set(fileId, promise);
+  if (allowCache && !shouldStream && !inflightDownloads.has(cacheRequestKey)) {
+    const promise = run().finally(() => inflightDownloads.delete(cacheRequestKey));
+    inflightDownloads.set(cacheRequestKey, promise);
     return promise;
   }
   return run();

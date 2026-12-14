@@ -6,6 +6,17 @@ import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhe
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
+import {
+  DEFAULT_DATA_STORAGE_PREFERENCES,
+  getNetworkStatus,
+  loadDataStoragePreferences,
+  setActiveDataStorageUserId,
+  shouldAutoDownload,
+  subscribeDataStoragePreferences,
+  type CacheScope,
+  type DataStoragePreferences,
+  type NetworkKind,
+} from "./dataStorage";
 import type { Attachment, ContactState, Conversation, ConversationScrollPosition, Message, Person, ReadReceipts } from "./types";
 import {
   cacheableMessage, getCachedMessages, getMemoryCachedMessages, getQueuedMessages, removeQueuedMessage,
@@ -51,6 +62,18 @@ type Props = {
   focusMessageId?: string;
 };
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
+function cacheScopeForConversation(kind: Conversation["kind"]): CacheScope {
+  if (kind === "private") return "private";
+  if (kind === "group") return "groups";
+  if (kind === "channel") return "channels";
+  return "other";
+}
+function replyPreviewAttachment(message?: Message): Attachment | undefined {
+  const attachments = message?.attachments || [];
+  const sticker = attachments.find(file => file.sticker || file.name.toLowerCase().startsWith("sticker-"));
+  if (sticker) return sticker;
+  return attachments.find(file => file.mime.startsWith("image/") && !file.view_once);
+}
 type ChatVisualSettings = Partial<ChatAppearanceSettings> & {
   high_contrast?: boolean;
   auto_load_media?: boolean;
@@ -232,23 +255,23 @@ function mergeMessages(existing: Message[], incoming: Message[]) {
   return [...byKey.values()].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
 
-function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPlayed, avatarUrl, senderName }: { file: Attachment; own: boolean; autoLoad?: boolean; played?: boolean; onPlayed?: () => void; avatarUrl?: string | null; senderName?: string }) {
+function ProtectedVoicePlayer({ file, own, userId, scope, autoLoad = true, played = false, onPlayed, avatarUrl, senderName }: { file: Attachment; own: boolean; userId: string; scope: CacheScope; autoLoad?: boolean; played?: boolean; onPlayed?: () => void; avatarUrl?: string | null; senderName?: string }) {
   const viewOnce = Boolean(file.view_once && !own);
-  const [src, setSrc] = useState(() => (!viewOnce ? getMemoryCachedMediaUrl(file.id) || "" : ""));
-  const [progress, setProgress] = useState(() => (!viewOnce && getMemoryCachedMediaUrl(file.id) ? 100 : 0));
+  const [src, setSrc] = useState(() => (!viewOnce ? getMemoryCachedMediaUrl(file.id, userId) || "" : ""));
+  const [progress, setProgress] = useState(() => (!viewOnce && getMemoryCachedMediaUrl(file.id, userId) ? 100 : 0));
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [viewOnceOpened, setViewOnceOpened] = useState(Boolean(file.view_once_opened));
-  const [requested, setRequested] = useState(() => (autoLoad && !viewOnce) || Boolean(!viewOnce && getMemoryCachedMediaUrl(file.id)));
+  const [requested, setRequested] = useState(() => (autoLoad && !viewOnce) || Boolean(!viewOnce && getMemoryCachedMediaUrl(file.id, userId)));
   useEffect(() => {
-    const cached = !viewOnce ? getMemoryCachedMediaUrl(file.id) : null;
+    const cached = !viewOnce ? getMemoryCachedMediaUrl(file.id, userId) : null;
     if (cached) {
       setSrc(cached);
       setProgress(100);
       setRequested(true);
       setError("");
     }
-  }, [file.id, viewOnce]);
+  }, [file.id, userId, viewOnce]);
   useEffect(() => {
     if (viewOnce) setViewOnceOpened(Boolean(file.view_once_opened));
     if (autoLoad && !viewOnce) setRequested(true);
@@ -259,6 +282,11 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPl
     let url = "";
     protectedFileUrl(file.id, {
       cache: !viewOnce,
+      scope,
+      userId,
+      mime: file.mime,
+      name: file.name,
+      viewOnce,
       onProgress: value => { if (active) setProgress(value); },
     }).then(value => {
       url = value;
@@ -278,7 +306,7 @@ function ProtectedVoicePlayer({ file, own, autoLoad = true, played = false, onPl
       active = false;
       if (url && !isCachedMediaUrl(url) && url.startsWith("blob:")) URL.revokeObjectURL(url);
     };
-  }, [file.id, requested, attempt, viewOnce, src]);
+  }, [file.id, file.mime, file.name, scope, userId, requested, attempt, viewOnce, src]);
   if (viewOnce && viewOnceOpened && !src) return <View style={styles.onceOpened}>
     <Ionicons name="checkmark-circle-outline" size={19} color="#6d9271" />
     <Text style={styles.onceOpenedText}>Vocal déjà écouté</Text>
@@ -351,6 +379,59 @@ function PendingClockIcon({ color = "#707a85", testID }: { color?: string; testI
 export default function ConversationThread({ conversation, userId, onBack, onChanged, onMessageSent, onDetails, onViewPhoto, onOpenUsername, onLookupPhone, hasActiveStatus, onOpenStatus, version, typing, scheduledEnabled = true, readReceipts, focusComposer = false, focusMessageId }: Props) {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const emojiPickerHeight = Math.min(420, Math.max(180, windowHeight - 300));
+  const [storagePreferences, setStoragePreferences] = useState<DataStoragePreferences>(DEFAULT_DATA_STORAGE_PREFERENCES);
+  const [networkKind, setNetworkKind] = useState<NetworkKind>("unknown");
+  const [networkOnline, setNetworkOnline] = useState(true);
+  const mediaScope = useMemo(() => cacheScopeForConversation(conversation.kind), [conversation.kind]);
+  useEffect(() => {
+    setActiveDataStorageUserId(userId);
+    setStoragePreferences(DEFAULT_DATA_STORAGE_PREFERENCES);
+    setNetworkKind("unknown");
+    setNetworkOnline(true);
+    let active = true;
+    void loadDataStoragePreferences(userId).then(value => {
+      if (active) setStoragePreferences(value);
+    });
+    const refreshNetwork = () => {
+      void getNetworkStatus().then(status => {
+        if (active) {
+          setNetworkKind(status.kind);
+          setNetworkOnline(status.online);
+        }
+      });
+    };
+    refreshNetwork();
+    const unsubscribe = subscribeDataStoragePreferences(userId, setStoragePreferences);
+    const onOnline = () => refreshNetwork();
+    const onOffline = () => {
+      if (active) setNetworkOnline(false);
+      refreshNetwork();
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+    }
+    const appStateSubscription = AppState.addEventListener("change", state => {
+      if (state === "active") refreshNetwork();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      appStateSubscription.remove();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      }
+    };
+  }, [userId]);
+  const shouldAutoLoadFile = (file: Attachment) => (
+    visualSettings.auto_load_media !== false
+    && shouldAutoDownload(storagePreferences, networkKind, file.mime, file.size, networkOnline)
+  );
+  const shouldAutoLoadReply = (message?: Message) => {
+    const file = replyPreviewAttachment(message);
+    return Boolean(file && shouldAutoLoadFile(file));
+  };
   const initialCachedMessages = useMemo(() => {
     const inMemory = getMemoryCachedMessages(userId, conversation.id);
     if (inMemory && inMemory.length > 0) return inMemory;
@@ -1299,7 +1380,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     const files = (message.attachments || []).filter(file => !file.view_once);
     try {
       for (const file of files) {
-        const url = await protectedFileUrl(file.id, true);
+        const url = await protectedFileUrl(file.id, {
+          download: true, scope: mediaScope, mime: file.mime, name: file.name, userId,
+        });
         const link = document.createElement("a");
         link.href = url;
         link.download = file.name || `spiloveure-${file.id}`;
@@ -1322,12 +1405,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   };
   const openAttachment = async (file: Attachment, loadedUrl?: string) => {
     try {
-      await openProtectedAttachment(file, setAttachmentPreview, loadedUrl);
+      await openProtectedAttachment(file, setAttachmentPreview, loadedUrl, mediaScope, userId);
     } catch (e: any) { if (typeof window !== "undefined") window.alert(e.message); }
   };
   const openSticker = async (file: Attachment, messageId: string) => {
     try {
-      const url = await protectedFileUrl(file.id);
+      const url = await protectedFileUrl(file.id, {
+        scope: mediaScope, mime: file.mime, name: file.name, userId,
+      });
       setAttachmentPreview({
         url, mime: file.mime, name: file.name, fileId: file.id,
         releaseUrl: url.startsWith("blob:"),
@@ -1468,7 +1553,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     const attached: Attachment[] = [];
     const sendAsViewOnce = !pendingStickerCreation && Boolean(viewOnce);
     for (const file of filesToSend) {
-      attached.push(await messengerApi.file(conversation.id, file, undefined, sendAsViewOnce, pendingStickerCreation));
+      attached.push(await messengerApi.file(conversation.id, file, undefined, sendAsViewOnce, pendingStickerCreation, mediaScope, userId));
     }
     await send({ attachments: attached, text: pendingStickerCreation ? "" : caption });
     setPendingMedia(null);
@@ -1502,7 +1587,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
 
       let uploaded: Attachment | null = null;
       const transmit = async () => {
-        if (!uploaded) uploaded = await messengerApi.file(conversation.id, file, durationSeconds, viewOnce);
+        if (!uploaded) uploaded = await messengerApi.file(conversation.id, file, durationSeconds, viewOnce, false, mediaScope, userId);
         if (!viewOnce && userId) {
           const safeMessage = cacheableMessage({ ...optimistic, offline_attachments: true });
           if (safeMessage) {
@@ -1797,13 +1882,15 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       const attachments: Attachment[] = [];
       for (const source of forwarding.attachments || []) {
         if (source.view_once) throw new Error("Les messages vocaux à écoute unique ne peuvent pas être transférés.");
-        const protectedUrl = await protectedFileUrl(source.id);
+        const protectedUrl = await protectedFileUrl(source.id, {
+          scope: mediaScope, mime: source.mime, name: source.name, userId,
+        });
         try {
           const response = await fetch(protectedUrl);
           if (!response.ok) throw new Error("Téléchargement de la pièce jointe impossible.");
           const blob = await response.blob();
           const file = new File([blob], source.name || `fichier-${source.id}`, { type: source.mime || blob.type });
-          attachments.push(await messengerApi.file(target.id, file, source.duration_seconds));
+          attachments.push(await messengerApi.file(target.id, file, source.duration_seconds, false, false, cacheScopeForConversation(target.kind), userId));
         } finally {
           if (protectedUrl.startsWith("blob:")) URL.revokeObjectURL(protectedUrl);
         }
@@ -2049,6 +2136,9 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   <ReplyAttachmentPreview
                     message={quoted}
                     dark={darkMode}
+                    userId={userId}
+                    scope={mediaScope}
+                    autoLoad={shouldAutoLoadReply(quoted)}
                     onThumbnailPress={() => void jumpToReplyMessage(message.reply_to!)}
                     testID={`messenger-reply-preview-content-${message.id}`}
                   />
@@ -2063,16 +2153,16 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                   </TouchableOpacity>
                   {!!message.status_reply.attachments?.length && <View style={styles.statusReplyMedia}>
                      {message.status_reply.attachments.slice(0, 1).map(file =>
-                        <ProtectedMessageMedia key={file.id} file={file} compact maxWidth={180} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} />)}
+                        <ProtectedMessageMedia key={file.id} file={file} userId={userId} scope={mediaScope} autoLoad={shouldAutoLoadFile(file)} compact maxWidth={180} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} />)}
                   </View>}
                 </View>}
                 {!!stickerFiles.length && <View style={[styles.stickerGroup, { maxWidth: mediaMaxWidth }, own ? { alignSelf: "flex-end", justifyContent: "flex-end" } : { alignSelf: "flex-start" }]}>
                   {stickerFiles.map(file =>
-                    <ProtectedMessageMedia key={file.id} file={file} maxWidth={mediaMaxWidth} onOpen={() => openSticker(file, message.id)} onLongPress={event => openMessageContext(message, event)} autoLoad={visualSettings.auto_load_media !== false} />)}
+                    <ProtectedMessageMedia key={file.id} file={file} userId={userId} scope={mediaScope} maxWidth={mediaMaxWidth} onOpen={() => openSticker(file, message.id)} onLongPress={event => openMessageContext(message, event)} autoLoad={shouldAutoLoadFile(file)} />)}
                 </View>}
                 {!!mediaFiles.length && <View style={[styles.mediaGroup, { maxWidth: mediaMaxWidth }, own ? { alignSelf: "flex-end", justifyContent: "flex-end" } : { alignSelf: "flex-start" }]}>
                   {mediaFiles.map(file =>
-                    <ProtectedMessageMedia key={file.id} file={file} own={own} compact={message.attachments.length > 1} maxWidth={mediaMaxWidth} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} autoLoad={visualSettings.auto_load_media !== false} />)}
+                    <ProtectedMessageMedia key={file.id} file={file} own={own} userId={userId} scope={mediaScope} compact={message.attachments.length > 1} maxWidth={mediaMaxWidth} onOpen={url => openAttachment(file, url)} onLongPress={event => openMessageContext(message, event)} autoLoad={shouldAutoLoadFile(file)} />)}
                 </View>}
                 {!!message.text && (isEmojiOnlyMessage(message.text)
                   ? <AnimatedEmojiMessage
@@ -2103,7 +2193,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
                     </View>}
                     {file.local_url
                       ? <VoiceMessage src={file.local_url} durationSeconds={file.duration_seconds} tint={own ? "own" : "other"} played={voicePlayed} onPlayed={own ? undefined : () => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} testID={`messenger-pending-voice-${message.client_id}`} />
-                      : <ProtectedVoicePlayer file={file} own={own} played={voicePlayed} onPlayed={own ? undefined : () => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} autoLoad={visualSettings.auto_load_media !== false} />}
+                      : <ProtectedVoicePlayer file={file} own={own} userId={userId} scope={mediaScope} played={voicePlayed} onPlayed={own ? undefined : () => markVoicePlayed(file.id, message, own)} avatarUrl={voiceAvatar} senderName={voiceSenderName} autoLoad={shouldAutoLoadFile(file)} />}
                     {file.uploading && <Text style={styles.uploadingText}>Envoi du vocal…</Text>}
                   </View>;
                 })}
@@ -2216,7 +2306,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       {reply && <View style={[styles.replyBanner, { backgroundColor: chatSurface }]} testID="messenger-reply-preview">
         <View style={styles.replyBannerCopy}>
           <Text style={styles.replyBannerLabel}>Réponse à {reply.sender_name}</Text>
-          <ReplyAttachmentPreview message={reply} dark={darkMode} maxLines={1} />
+          <ReplyAttachmentPreview
+            message={reply}
+            dark={darkMode}
+            maxLines={1}
+            userId={userId}
+            scope={mediaScope}
+            autoLoad={shouldAutoLoadReply(reply)}
+          />
         </View>
         <TouchableOpacity onPress={() => setReply(null)} accessibilityLabel="Annuler la réponse"><Ionicons name="close" size={19} color={blue} /></TouchableOpacity>
       </View>}
@@ -2386,6 +2483,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
             theme={darkMode ? emojiThemeDark : emojiThemeLight}
           />
         </View> : <StickerPickerPanel
+          userId={userId}
           stickers={recentStickers}
           savedStickers={savedStickers}
           packStickers={packStickers}

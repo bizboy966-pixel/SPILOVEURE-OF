@@ -208,7 +208,13 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     if (!media) { setMediaUrl(""); return; }
     let active = true;
     let objectUrl = "";
-    protectedFileUrl(media.id).then(url => {
+    protectedFileUrl(media.id, {
+      scope: "stories",
+      mime: media.mime,
+      name: media.name,
+      viewOnce: Boolean(media.view_once),
+      userId,
+    }).then(url => {
       objectUrl = url;
       if (active) setMediaUrl(url);
       else URL.revokeObjectURL(url);
@@ -217,7 +223,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [media?.id]);
+  }, [media?.id, media?.mime, media?.name, media?.view_once, userId]);
 
   useEffect(() => {
     const host = videoHost.current as unknown as HTMLElement | null;
@@ -792,7 +798,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       const mime = statusVoiceBlob.type || "audio/webm";
       const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
       const file = new File([statusVoiceBlob], `statut-vocal-${Date.now()}.${extension}`, { type: mime });
-      const uploaded = await messengerApi.feedFile(file);
+      const uploaded = await messengerApi.feedFile(file, "stories", userId);
       await api.post("/messenger/statuses", {
         text: "",
         attachments: [uploaded],
@@ -815,7 +821,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const publishStatusFiles = async (files: File[], caption: string) => {
     setError("");
     for (let i = 0; i < files.length; i += 1) {
-      const uploaded = await messengerApi.feedFile(files[i]);
+      const uploaded = await messengerApi.feedFile(files[i], "stories", userId);
       await api.post("/messenger/statuses", {
         text: i === 0 ? caption.trim() : "",
         attachments: [uploaded],
@@ -853,7 +859,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
         selection.startSeconds,
         selection.durationSeconds,
       );
-      const uploaded = await messengerApi.feedFile(clipped);
+      const uploaded = await messengerApi.feedFile(clipped, "stories", userId);
       await api.post("/messenger/statuses", {
         text: selection.display === "lyrics" ? selection.lyrics : "",
         attachments: [uploaded],
@@ -877,7 +883,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     setUploading(true);
     setError("");
     try {
-      const uploaded = await messengerApi.feedFile(file);
+      const uploaded = await messengerApi.feedFile(file, "stories", userId);
       await api.post("/messenger/statuses", { text: "", attachments: [uploaded] });
       setCompositionOpen(false);
       setCompositionFiles([]);

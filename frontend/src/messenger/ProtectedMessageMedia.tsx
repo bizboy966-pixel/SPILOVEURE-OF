@@ -4,20 +4,21 @@ import { Ionicons } from "@expo/vector-icons";
 import { protectedFileUrl } from "./api";
 import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
 import type { Attachment } from "./types";
+import type { CacheScope } from "./dataStorage";
 import { chatVisual } from "./chatVisualTokens";
 
 export default function ProtectedMessageMedia({
-  file, own = false, onOpen, onLongPress, compact = false, autoLoad = true, maxWidth = 260,
-}: { file: Attachment; own?: boolean; onOpen: (loadedUrl?: string) => void; onLongPress?: (event: any) => void; compact?: boolean; autoLoad?: boolean; maxWidth?: number }) {
+  file, own = false, onOpen, onLongPress, compact = false, autoLoad = true, maxWidth = 260, userId, scope = "other",
+}: { file: Attachment; own?: boolean; onOpen: (loadedUrl?: string) => void; onLongPress?: (event: any) => void; compact?: boolean; autoLoad?: boolean; maxWidth?: number; userId?: string; scope?: CacheScope }) {
   const isViewOnce = Boolean(file.view_once);
   const receiverViewOnce = Boolean(file.view_once && !own);
-  const [url, setUrl] = useState(() => (!isViewOnce ? getMemoryCachedMediaUrl(file.id) || "" : ""));
-  const [progress, setProgress] = useState(() => (!isViewOnce && getMemoryCachedMediaUrl(file.id) ? 100 : 0));
+  const [url, setUrl] = useState(() => (!isViewOnce ? getMemoryCachedMediaUrl(file.id, userId) || "" : ""));
+  const [progress, setProgress] = useState(() => (!isViewOnce && getMemoryCachedMediaUrl(file.id, userId) ? 100 : 0));
   const [viewOnceOpened, setViewOnceOpened] = useState(Boolean(file.view_once_opened));
   const [openingOnce, setOpeningOnce] = useState(false);
   const [aspect, setAspect] = useState(4 / 3);
   const [error, setError] = useState(false);
-  const [requested, setRequested] = useState(() => !receiverViewOnce && (autoLoad || Boolean(!isViewOnce && getMemoryCachedMediaUrl(file.id))));
+  const [requested, setRequested] = useState(() => !receiverViewOnce && (autoLoad || Boolean(!isViewOnce && getMemoryCachedMediaUrl(file.id, userId))));
   const videoHost = useRef<View | null>(null);
   const isVideo = file.mime.startsWith("video/");
   const isSticker = file.sticker || file.name.startsWith("sticker-");
@@ -28,14 +29,14 @@ export default function ProtectedMessageMedia({
     if (receiverViewOnce) setViewOnceOpened(Boolean(file.view_once_opened));
   }, [file.view_once_opened, receiverViewOnce]);
   useEffect(() => {
-    const cached = !isViewOnce ? getMemoryCachedMediaUrl(file.id) : null;
+    const cached = !isViewOnce ? getMemoryCachedMediaUrl(file.id, userId) : null;
     if (cached) {
       setUrl(cached);
       setProgress(100);
       setRequested(true);
       setError(false);
     }
-  }, [file.id, isViewOnce]);
+  }, [file.id, isViewOnce, userId]);
   useEffect(() => { if (autoLoad && !receiverViewOnce) setRequested(true); }, [autoLoad, receiverViewOnce]);
   useEffect(() => {
     if (receiverViewOnce || !requested || url) return;
@@ -43,6 +44,11 @@ export default function ProtectedMessageMedia({
     let objectUrl = "";
     protectedFileUrl(file.id, {
       cache: !isViewOnce,
+      scope,
+      mime: file.mime,
+      name: file.name,
+      viewOnce: isViewOnce,
+      userId,
       onProgress: value => { if (active) setProgress(value); },
     }).then(value => {
       objectUrl = value;
@@ -59,14 +65,16 @@ export default function ProtectedMessageMedia({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [file.id, isViewOnce, receiverViewOnce, requested, url]);
+  }, [file.id, file.mime, file.name, scope, userId, isViewOnce, receiverViewOnce, requested, url]);
 
   const openViewOnceMedia = async () => {
     if (openingOnce || viewOnceOpened) return;
     setOpeningOnce(true);
     setError(false);
     try {
-      const loaded = await protectedFileUrl(file.id, { cache: false });
+      const loaded = await protectedFileUrl(file.id, {
+        cache: false, viewOnce: true, scope, mime: file.mime, name: file.name, userId,
+      });
       setViewOnceOpened(true);
       onOpen(loaded);
     } catch (loadError: any) {

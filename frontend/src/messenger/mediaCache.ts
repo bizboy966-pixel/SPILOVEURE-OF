@@ -21,6 +21,8 @@ const STORE_NAME = "blobs";
 
 type StoredBlob = {
   id: string;
+  fileId?: string;
+  userId?: string;
   blob: Blob;
   savedAt: number;
   scope?: CacheScope;
@@ -51,9 +53,14 @@ function openMediaDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export function getMemoryCachedMediaUrl(fileId: string): string | null {
+export function getMemoryCachedMediaUrl(fileId: string, userId = getActiveDataStorageUserId()): string | null {
   if (!fileId) return null;
-  return memoryUrls.get(fileId) || null;
+  if (!userId) return null;
+  return memoryUrls.get(cacheKey(fileId, userId)) || null;
+}
+
+function cacheKey(fileId: string, userId = getActiveDataStorageUserId()): string {
+  return userId ? `${encodeURIComponent(userId)}::${fileId}` : "";
 }
 
 export function isCachedMediaUrl(url: string): boolean {
@@ -64,28 +71,29 @@ export function isCachedMediaUrl(url: string): boolean {
   return false;
 }
 
-export async function getPersistentMediaUrl(fileId: string): Promise<string | null> {
-  if (!fileId || typeof URL === "undefined") return null;
-  const inMemory = memoryUrls.get(fileId);
+export async function getPersistentMediaUrl(fileId: string, userId = getActiveDataStorageUserId()): Promise<string | null> {
+  if (!fileId || !userId || typeof URL === "undefined") return null;
+  const id = cacheKey(fileId, userId);
+  const inMemory = memoryUrls.get(id);
   const db = await openMediaDb();
   if (!db) return inMemory || null;
   return new Promise(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(fileId);
+      const req = tx.objectStore(STORE_NAME).get(id);
       req.onsuccess = () => {
         const row = req.result as StoredBlob | undefined;
-        if (row?.blob instanceof Blob && row.blob.size > 0) {
-          void isExpired(row).then(expired => {
+        if (row?.userId === userId && row.blob instanceof Blob && row.blob.size > 0) {
+          void isExpired(row, userId).then(expired => {
             if (expired) {
-              void removeCachedBlob(fileId);
+              void removeCachedBlob(id);
               resolve(null);
               return;
             }
-            const existing = memoryUrls.get(fileId);
+            const existing = memoryUrls.get(id);
             if (existing) { resolve(existing); return; }
             const url = URL.createObjectURL(row.blob);
-            memoryUrls.set(fileId, url);
+            memoryUrls.set(id, url);
             resolve(url);
           });
         } else {
@@ -99,8 +107,8 @@ export async function getPersistentMediaUrl(fileId: string): Promise<string | nu
   });
 }
 
-async function isExpired(row: StoredBlob, now = Date.now()): Promise<boolean> {
-  const preferences = await loadDataStoragePreferences(getActiveDataStorageUserId());
+async function isExpired(row: StoredBlob, userId: string, now = Date.now()): Promise<boolean> {
+  const preferences = await loadDataStoragePreferences(userId);
   const days = preferences.retentionDays[row.scope || "other"];
   return days !== null && days !== undefined && days >= 0
     && now - row.savedAt > days * 24 * 60 * 60 * 1000;
@@ -108,13 +116,14 @@ async function isExpired(row: StoredBlob, now = Date.now()): Promise<boolean> {
 
 type CacheMeta = {
   id: string;
+  userId: string;
   savedAt: number;
   scope: CacheScope;
   bytes: number;
   kind: ReturnType<typeof mediaKindFromMime>;
 };
 
-async function listCacheMeta(db: IDBDatabase): Promise<CacheMeta[]> {
+async function listCacheMeta(db: IDBDatabase, userId: string): Promise<CacheMeta[]> {
   return new Promise(resolve => {
     const rows: CacheMeta[] = [];
     try {
@@ -123,9 +132,10 @@ async function listCacheMeta(db: IDBDatabase): Promise<CacheMeta[]> {
         const cursor = request.result;
         if (!cursor) { resolve(rows); return; }
         const row = cursor.value as StoredBlob;
-        if (row?.id && row.blob instanceof Blob) {
+        if (row?.id && row.userId === userId && row.blob instanceof Blob) {
           rows.push({
             id: row.id,
+            userId,
             savedAt: Number(row.savedAt) || 0,
             scope: row.scope || "other",
             bytes: Math.max(0, row.blob.size),
@@ -163,9 +173,11 @@ async function removeCachedBlob(fileId: string): Promise<void> {
 
 export async function getPersistentMediaCacheStats(): Promise<MediaCacheStats> {
   const stats = emptyMediaCacheStats();
+  const userId = getActiveDataStorageUserId();
+  if (!userId) return stats;
   const db = await openMediaDb();
   if (!db) return stats;
-  const rows = await listCacheMeta(db);
+  const rows = await listCacheMeta(db, userId);
   for (const row of rows) {
     stats.totalBytes += row.bytes;
     stats.fileCount += 1;
@@ -179,9 +191,9 @@ export async function getPersistentMediaCacheStats(): Promise<MediaCacheStats> {
 
 export async function enforceMediaCacheLimits(userId = getActiveDataStorageUserId()): Promise<void> {
   const db = await openMediaDb();
-  if (!db) return;
+  if (!db || !userId) return;
   const preferences = await loadDataStoragePreferences(userId);
-  const rows = await listCacheMeta(db);
+  const rows = await listCacheMeta(db, userId);
   const now = Date.now();
   const expired = rows.filter(row => {
     const days = preferences.retentionDays[row.scope];
@@ -202,7 +214,7 @@ export async function enforceMediaCacheLimits(userId = getActiveDataStorageUserI
     }
   }
   if (!removeIds.size) return;
-  for (const id of expired.map(row => row.id)) {
+  for (const id of removeIds) {
     const url = memoryUrls.get(id);
     if (url && typeof URL !== "undefined") {
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -222,21 +234,31 @@ export async function enforceMediaCacheLimits(userId = getActiveDataStorageUserI
   });
 }
 
-export async function saveMediaBlob(fileId: string, blob: Blob, scope: CacheScope = "other"): Promise<string> {
+export async function saveMediaBlob(
+  fileId: string,
+  blob: Blob,
+  scope: CacheScope = "other",
+  userId = getActiveDataStorageUserId(),
+): Promise<string> {
   if (!fileId || typeof URL === "undefined") return "";
-  let url = memoryUrls.get(fileId);
+  const id = cacheKey(fileId, userId);
+  if (!id) return URL.createObjectURL(blob);
+  let url = memoryUrls.get(id);
   if (!url) {
     url = URL.createObjectURL(blob);
-    memoryUrls.set(fileId, url);
+    memoryUrls.set(id, url);
   }
   const db = await openMediaDb();
   if (db) {
-    const preferences = await loadDataStoragePreferences(getActiveDataStorageUserId());
+    const preferences = await loadDataStoragePreferences(userId);
     if (preferences.maxCacheBytes === null || blob.size <= preferences.maxCacheBytes) {
       await new Promise<void>(resolve => {
         try {
           const tx = db.transaction(STORE_NAME, "readwrite");
-          tx.objectStore(STORE_NAME).put({ id: fileId, blob, savedAt: Date.now(), scope } satisfies StoredBlob);
+          const store = tx.objectStore(STORE_NAME);
+          store.put({ id, fileId, userId, blob, savedAt: Date.now(), scope } satisfies StoredBlob);
+          // Unscoped rows from the older cache must never be served to a signed-in account.
+          store.delete(fileId);
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
         } catch {
@@ -249,19 +271,30 @@ export async function saveMediaBlob(fileId: string, blob: Blob, scope: CacheScop
   return url;
 }
 
-export async function clearPersistentMediaCache(): Promise<void> {
+export async function clearPersistentMediaCache(userId = getActiveDataStorageUserId()): Promise<void> {
+  if (!userId) return;
+  const prefix = `${encodeURIComponent(userId)}::`;
   if (typeof URL !== "undefined") {
-    for (const url of memoryUrls.values()) {
+    for (const [id, url] of memoryUrls) {
+      if (id.includes("::") && !id.startsWith(prefix)) continue;
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      memoryUrls.delete(id);
     }
   }
-  memoryUrls.clear();
   const db = await openMediaDb();
   if (!db) return;
   await new Promise<void>(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).clear();
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const row = cursor.value as StoredBlob;
+        if (!row?.userId || row.userId === userId) cursor.delete();
+        cursor.continue();
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
