@@ -17,6 +17,7 @@ export const theme = {
     primary: "#1B5BFF",
     primaryDark: "#0B2D6F",
     primaryGradient: ["#0B2D6F", "#1B5BFF"] as const,
+    brandGold: "#D9AA28",
     primaryBg: "#EBF1FF",            // Fond très pâle pour highlights
     secondary: "#7B61FF",
     secondaryGradient: ["#7B61FF", "#5B43E8"] as const,

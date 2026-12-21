@@ -16,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useI18n } from "@/src/i18n";
 import AdvertisingPresentation from "./AdvertisingPresentation";
+import MarketplacePresentation from "./MarketplacePresentation";
 import { ChatMockup, DashboardMockup, PhoneFloat } from "./PhoneMockups";
 import { PromoVisuals } from "./PromoVisuals";
 import { styles } from "./landingStyles";
@@ -62,6 +63,7 @@ export default function NewLandingPage({
   const benefitsFourColumns = width >= 520;
   const [reduceMotion, setReduceMotion] = useState(false);
   const [showAdsPresentation, setShowAdsPresentation] = useState(false);
+  const [showMarketplacePresentation, setShowMarketplacePresentation] = useState(false);
   const adsPulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -120,6 +122,18 @@ export default function NewLandingPage({
   const toggleLanguage = () => {
     void setLang(lang === "fr" ? "en" : "fr");
   };
+
+  if (showMarketplacePresentation) {
+    return (
+      <MarketplacePresentation
+        t={t}
+        onBack={() => setShowMarketplacePresentation(false)}
+        onLogin={onLogin}
+        onRegister={onRegister}
+        reduceMotion={reduceMotion}
+      />
+    );
+  }
 
   if (showAdsPresentation) {
     return (
@@ -256,9 +270,11 @@ export default function NewLandingPage({
                     <Text style={styles.serviceTitle}>{t(`landingRedesign.service.${service.key}`)}</Text>
                     <Text style={styles.serviceDetail}>{t(`landingRedesign.service.${service.key}Detail`)}</Text>
                   </View>
-                  {service.key === "ads" ? (
+                  {service.key === "ads" || service.key === "market" ? (
                     <View style={styles.serviceDiscoverBadge}>
-                      <Text style={styles.serviceDiscoverText}>{t("landingRedesign.service.adsHint")}</Text>
+                      <Text style={styles.serviceDiscoverText}>
+                        {t(`landingRedesign.service.${service.key}Hint`)}
+                      </Text>
                     </View>
                   ) : null}
                   <Ionicons name="chevron-forward" size={15} color="#BFDFFF" />
@@ -287,6 +303,23 @@ export default function NewLandingPage({
                     >
                       {content}
                     </Animated.View>
+                  </Pressable>
+                );
+              }
+
+              if (service.key === "market") {
+                return (
+                  <Pressable
+                    key={service.key}
+                    onPress={() => setShowMarketplacePresentation(true)}
+                    style={[styles.servicePressable, medium && styles.servicePressableMedium]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t("landingRedesign.service.market")}. ${t("landingRedesign.service.marketHint")}`}
+                    testID={`landing-redesign-service-${service.key}`}
+                  >
+                    <View style={[styles.serviceTile, medium && styles.serviceTileMedium]}>
+                      {content}
+                    </View>
                   </Pressable>
                 );
               }
