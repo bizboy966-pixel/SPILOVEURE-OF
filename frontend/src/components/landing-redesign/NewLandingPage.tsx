@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Animated,
   AccessibilityInfo,
   Image,
   Pressable,
@@ -14,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useI18n } from "@/src/i18n";
+import AdvertisingPresentation from "./AdvertisingPresentation";
 import { ChatMockup, DashboardMockup, PhoneFloat } from "./PhoneMockups";
 import { PromoVisuals } from "./PromoVisuals";
 import { styles } from "./landingStyles";
@@ -59,6 +61,8 @@ export default function NewLandingPage({
   const footerActionsRow = width >= 760;
   const benefitsFourColumns = width >= 520;
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [showAdsPresentation, setShowAdsPresentation] = useState(false);
+  const adsPulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     let mounted = true;
@@ -71,6 +75,31 @@ export default function NewLandingPage({
       subscription.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      adsPulse.stopAnimation();
+      adsPulse.setValue(0);
+      return;
+    }
+
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(adsPulse, {
+          toValue: 1,
+          duration: 720,
+          useNativeDriver: Platform.OS !== "web",
+        }),
+        Animated.timing(adsPulse, {
+          toValue: 0,
+          duration: 720,
+          useNativeDriver: Platform.OS !== "web",
+        }),
+      ]),
+    );
+    pulse.start();
+    return () => pulse.stop();
+  }, [adsPulse, reduceMotion]);
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
@@ -91,6 +120,18 @@ export default function NewLandingPage({
   const toggleLanguage = () => {
     void setLang(lang === "fr" ? "en" : "fr");
   };
+
+  if (showAdsPresentation) {
+    return (
+      <AdvertisingPresentation
+        t={t}
+        onBack={() => setShowAdsPresentation(false)}
+        onLogin={onLogin}
+        onRegister={onRegister}
+        reduceMotion={reduceMotion}
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
@@ -205,22 +246,61 @@ export default function NewLandingPage({
           <PromoVisuals t={t} />
 
           <View style={[styles.serviceGrid, medium && styles.serviceGridMedium]}>
-            {SERVICES.map((service) => (
-              <View
-                key={service.key}
-                style={[styles.serviceTile, medium && styles.serviceTileMedium]}
-                testID={`landing-redesign-service-${service.key}`}
-              >
-                <View style={[styles.serviceIcon, { borderColor: `${service.tint}55` }]}>
-                  <Ionicons name={service.icon} size={19} color={service.tint} />
+            {SERVICES.map((service) => {
+              const content = (
+                <>
+                  <View style={[styles.serviceIcon, { borderColor: `${service.tint}55` }]}>
+                    <Ionicons name={service.icon} size={19} color={service.tint} />
+                  </View>
+                  <View style={styles.serviceCopy}>
+                    <Text style={styles.serviceTitle}>{t(`landingRedesign.service.${service.key}`)}</Text>
+                    <Text style={styles.serviceDetail}>{t(`landingRedesign.service.${service.key}Detail`)}</Text>
+                  </View>
+                  {service.key === "ads" ? (
+                    <View style={styles.serviceDiscoverBadge}>
+                      <Text style={styles.serviceDiscoverText}>{t("landingRedesign.service.adsHint")}</Text>
+                    </View>
+                  ) : null}
+                  <Ionicons name="chevron-forward" size={15} color="#BFDFFF" />
+                </>
+              );
+
+              if (service.key === "ads") {
+                return (
+                  <Pressable
+                    key={service.key}
+                    onPress={() => setShowAdsPresentation(true)}
+                    style={[styles.servicePressable, medium && styles.servicePressableMedium]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t("landingRedesign.service.ads")}. ${t("landingRedesign.service.adsHint")}`}
+                    testID={`landing-redesign-service-${service.key}`}
+                  >
+                    <Animated.View
+                      style={[
+                        styles.serviceTile,
+                        styles.serviceTileAds,
+                        {
+                          opacity: adsPulse.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }),
+                          transform: [{ scale: adsPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.012] }) }],
+                        },
+                      ]}
+                    >
+                      {content}
+                    </Animated.View>
+                  </Pressable>
+                );
+              }
+
+              return (
+                <View
+                  key={service.key}
+                  style={[styles.serviceTile, medium && styles.serviceTileMedium]}
+                  testID={`landing-redesign-service-${service.key}`}
+                >
+                  {content}
                 </View>
-                <View style={styles.serviceCopy}>
-                  <Text style={styles.serviceTitle}>{t(`landingRedesign.service.${service.key}`)}</Text>
-                  <Text style={styles.serviceDetail}>{t(`landingRedesign.service.${service.key}Detail`)}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={15} color="#BFDFFF" />
-              </View>
-            ))}
+              );
+            })}
           </View>
 
           <View style={[styles.benefits, wide && styles.benefitsWide]}>

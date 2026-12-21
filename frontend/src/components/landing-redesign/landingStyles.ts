@@ -149,6 +149,8 @@ export const styles = StyleSheet.create({
   descriptionWide: { fontSize: 14, lineHeight: 21, maxWidth: 470 },
   serviceGrid: { width: "100%", maxWidth: 1280, alignSelf: "center", gap: 8, marginTop: 19 },
   serviceGridMedium: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  servicePressable: { width: "100%" },
+  servicePressableMedium: { flexBasis: "48%", flexGrow: 1 },
   serviceTile: {
     minHeight: 67,
     borderRadius: 14,
@@ -162,6 +164,7 @@ export const styles = StyleSheet.create({
     gap: 10,
   },
   serviceTileMedium: { flexBasis: "48%", flexGrow: 1, minHeight: 74, paddingHorizontal: 12 },
+  serviceTileAds: { width: "100%", minHeight: 82, borderColor: "rgba(255,224,100,0.82)", backgroundColor: "rgba(5,51,174,0.7)" },
   serviceIcon: {
     width: 37,
     height: 37,
@@ -174,6 +177,8 @@ export const styles = StyleSheet.create({
   serviceCopy: { flex: 1 },
   serviceTitle: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "800" },
   serviceDetail: { color: "#CFDFFF", fontSize: 9, lineHeight: 12, marginTop: 3 },
+  serviceDiscoverBadge: { maxWidth: 105, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 13, borderWidth: 1, borderColor: "rgba(255,224,100,0.7)", backgroundColor: "rgba(255,224,100,0.14)" },
+  serviceDiscoverText: { color: "#FFE88D", fontSize: 8, lineHeight: 10, textAlign: "center", fontWeight: "900" },
   previewColumn: { width: "100%", alignItems: "center", maxWidth: 530, marginTop: 20 },
   previewColumnWide: { flex: 1.15, marginTop: 0, alignSelf: "stretch", justifyContent: "center" },
   previewLabelWrap: { alignSelf: "center", flexDirection: "row", alignItems: "center", marginBottom: 2 },
