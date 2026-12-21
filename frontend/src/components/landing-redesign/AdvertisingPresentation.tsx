@@ -34,17 +34,17 @@ type IllustrationProps = {
 };
 
 const ILLUSTRATIONS: Record<IllustrationProps["kind"], number> = {
-  showcase: require("@/assets/images/spiloveure-campaign-entrepreneur.jpg"),
-  phone: require("@/assets/images/spiloveure-campaign-smartphone.jpg"),
-  world: require("@/assets/images/spiloveure-campaign-international.jpg"),
-  visibility: require("@/assets/images/spiloveure-campaign-visibility.jpg"),
+  showcase: require("@/assets/images/spiloveure-advertising-business-promotion.jpg"),
+  phone: require("@/assets/images/spiloveure-advertising-campaign.jpg"),
+  world: require("@/assets/images/spiloveure-advertising-online-training.jpg"),
+  visibility: require("@/assets/images/spiloveure-advertising-platform.jpg"),
 };
 
 const ILLUSTRATION_ICONS: Record<IllustrationProps["kind"], IconName> = {
-  showcase: "storefront-outline",
-  phone: "phone-portrait-outline",
-  world: "globe-outline",
-  visibility: "trending-up-outline",
+  showcase: "briefcase-outline",
+  phone: "megaphone-outline",
+  world: "school-outline",
+  visibility: "apps-outline",
 };
 
 const PANELS: { kind: IllustrationProps["kind"]; title: string; body: string }[] = [
@@ -238,9 +238,9 @@ export default function AdvertisingPresentation({
             </View>
             <View style={[styles.useCaseList, tablet && styles.useCaseListWide]}>
               {[
-                ["bag-handle-outline", "landingAds.useCases.products"],
-                ["storefront-outline", "landingAds.useCases.business"],
-                ["globe-outline", "landingAds.useCases.platform"],
+                ["school-outline", "landingAds.useCases.products"],
+                ["briefcase-outline", "landingAds.useCases.business"],
+                ["apps-outline", "landingAds.useCases.platform"],
                 ["people-outline", "landingAds.useCases.audience"],
               ].map(([icon, key]) => (
                 <View key={key} style={[styles.useCaseItem, tablet && styles.useCaseItemWide]}>
@@ -264,7 +264,7 @@ export default function AdvertisingPresentation({
                     <Text style={styles.panelIndex}>{`0${index + 1}`}</Text>
                     <View style={styles.panelIndexRule} />
                     <Ionicons
-                      name={(["storefront-outline", "phone-portrait-outline", "globe-outline", "eye-outline"] as IconName[])[index]}
+                      name={(["briefcase-outline", "megaphone-outline", "school-outline", "apps-outline"] as IconName[])[index]}
                       size={17}
                       color={COLORS.blue}
                     />
