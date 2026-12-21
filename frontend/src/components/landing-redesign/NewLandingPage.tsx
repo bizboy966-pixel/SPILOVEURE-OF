@@ -220,6 +220,41 @@ export default function NewLandingPage({
               <Text style={[styles.description, wide && styles.descriptionWide]}>
                 {t("landingRedesign.hero.subtitle")}
               </Text>
+              <View style={[styles.heroActions, compactHeader && styles.heroActionsCompact]} testID="landing-redesign-hero-actions">
+                <Pressable
+                  onPress={onLogin}
+                  style={({ pressed }) => [
+                    styles.loginAction,
+                    styles.heroActionButton,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("landingRedesign.actions.login")}
+                  testID="landing-redesign-login"
+                >
+                  <Ionicons name="person-outline" size={19} color="#072D9E" />
+                  <Text style={[styles.loginActionText, styles.heroActionText]}>
+                    {t("landingRedesign.actions.login")}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={onRegister}
+                  style={({ pressed }) => [
+                    styles.registerAction,
+                    styles.heroActionButton,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("landingRedesign.actions.register")}
+                  testID="landing-redesign-register"
+                >
+                  <Ionicons name="rocket-outline" size={18} color="#192346" />
+                  <Text style={[styles.registerActionText, styles.heroActionText]}>
+                    {t("landingRedesign.actions.register")}
+                  </Text>
+                  <Ionicons name="arrow-forward" size={15} color="#192346" />
+                </Pressable>
+              </View>
             </View>
 
             <View style={[styles.previewColumn, wide && styles.previewColumnWide]}>
@@ -351,56 +386,27 @@ export default function NewLandingPage({
             ))}
           </View>
 
-          <View style={styles.actionFooter} testID="landing-redesign-action-footer">
-          <View style={[styles.footerActions, footerActionsRow && styles.footerActionsRow]}>
-            {showPreview ? <Pressable
-              onPress={onPreview}
-              style={({ pressed }) => [
-                styles.previewButton,
-                styles.footerActionButton,
-                footerActionsRow && styles.footerActionButtonRow,
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={t("landingRedesign.actions.preview")}
-              testID="landing-redesign-preview"
-            >
-              <Ionicons name="eye-outline" size={21} color="#FFFFFF" />
-              <Text style={styles.previewButtonText}>{t("landingRedesign.actions.preview")}</Text>
-            </Pressable> : null}
-            <Pressable
-              onPress={onLogin}
-              style={({ pressed }) => [
-                styles.loginAction,
-                styles.footerActionButton,
-                footerActionsRow && styles.footerActionButtonRow,
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={t("landingRedesign.actions.login")}
-              testID="landing-redesign-login"
-            >
-              <Ionicons name="person-outline" size={21} color="#072D9E" />
-              <Text style={styles.loginActionText}>{t("landingRedesign.actions.login")}</Text>
-            </Pressable>
-            <Pressable
-              onPress={onRegister}
-              style={({ pressed }) => [
-                styles.registerAction,
-                styles.footerActionButton,
-                footerActionsRow && styles.footerActionButtonRow,
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={t("landingRedesign.actions.register")}
-              testID="landing-redesign-register"
-            >
-              <Ionicons name="rocket-outline" size={21} color="#192346" />
-              <Text style={styles.registerActionText}>{t("landingRedesign.actions.register")}</Text>
-              <Ionicons name="arrow-forward" size={17} color="#192346" />
-            </Pressable>
-          </View>
-          </View>
+          {showPreview ? (
+            <View style={styles.actionFooter} testID="landing-redesign-action-footer">
+              <View style={[styles.footerActions, footerActionsRow && styles.footerActionsRow]}>
+                <Pressable
+                  onPress={onPreview}
+                  style={({ pressed }) => [
+                    styles.previewButton,
+                    styles.footerActionButton,
+                    footerActionsRow && styles.footerActionButtonRow,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("landingRedesign.actions.preview")}
+                  testID="landing-redesign-preview"
+                >
+                  <Ionicons name="eye-outline" size={21} color="#FFFFFF" />
+                  <Text style={styles.previewButtonText}>{t("landingRedesign.actions.preview")}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
         </LinearGradient>
       </ScrollView>
     </SafeAreaView>
