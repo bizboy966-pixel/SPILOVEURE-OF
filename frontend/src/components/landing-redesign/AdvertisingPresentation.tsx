@@ -1,5 +1,8 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import {
+  Animated,
+  Easing,
+  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -27,6 +30,21 @@ type IllustrationProps = {
   kind: "showcase" | "phone" | "world" | "visibility";
   t: (key: string) => string;
   compact: boolean;
+  reduceMotion: boolean;
+};
+
+const ILLUSTRATIONS: Record<IllustrationProps["kind"], number> = {
+  showcase: require("@/assets/images/spiloveure-campaign-entrepreneur.jpg"),
+  phone: require("@/assets/images/spiloveure-campaign-smartphone.jpg"),
+  world: require("@/assets/images/spiloveure-campaign-international.jpg"),
+  visibility: require("@/assets/images/spiloveure-campaign-visibility.jpg"),
+};
+
+const ILLUSTRATION_ICONS: Record<IllustrationProps["kind"], IconName> = {
+  showcase: "storefront-outline",
+  phone: "phone-portrait-outline",
+  world: "globe-outline",
+  visibility: "trending-up-outline",
 };
 
 const PANELS: { kind: IllustrationProps["kind"]; title: string; body: string }[] = [
@@ -54,106 +72,72 @@ function IconBadge({
   );
 }
 
-function Illustration({ kind, t, compact }: IllustrationProps) {
+function Illustration({ kind, t, compact, reduceMotion }: IllustrationProps) {
   const label = t(`landingAds.panels.${kind}.artLabel`);
+  const motion = useRef(new Animated.Value(0)).current;
+  const delay = PANELS.findIndex((panel) => panel.kind === kind) * 260;
 
-  if (kind === "showcase") {
-    return (
-      <View style={[styles.artboard, compact && styles.artboardCompact]} accessible accessibilityLabel={label}>
-        <View style={styles.showcaseTop}>
-          <View style={styles.shopMark}><Ionicons name="storefront-outline" size={17} color={COLORS.blue} /></View>
-          <View style={styles.artLines}><View style={styles.artLineLong} /><View style={styles.artLineShort} /></View>
-          <Ionicons name="ellipsis-horizontal" size={16} color={COLORS.muted} />
-        </View>
-        <View style={styles.productRow}>
-          <View style={[styles.productTile, styles.productTileBlue]}>
-            <Ionicons name="laptop-outline" size={25} color={COLORS.blue} />
-            <View style={styles.productBase} />
-          </View>
-          <View style={[styles.productTile, styles.productTileGold]}>
-            <Ionicons name="cube-outline" size={25} color="#A77A08" />
-            <View style={styles.productBaseGold} />
-          </View>
-          <View style={[styles.productTile, styles.productTileLavender]}>
-            <Ionicons name="watch-outline" size={25} color="#5B65A8" />
-            <View style={styles.productBaseLavender} />
-          </View>
-        </View>
-        <View style={styles.showcaseCaption}>
-          <View style={styles.artLineShort} />
-          <View style={styles.miniAction}><Ionicons name="arrow-forward" size={12} color="#FFFFFF" /></View>
-        </View>
-        <View style={styles.artSpark}><Ionicons name="sparkles" size={15} color={COLORS.gold} /></View>
-      </View>
-    );
-  }
+  useEffect(() => {
+    if (reduceMotion) {
+      motion.stopAnimation();
+      motion.setValue(0);
+      return;
+    }
 
-  if (kind === "phone") {
-    return (
-      <View style={[styles.artboard, styles.phoneArtboard, compact && styles.artboardCompact]} accessible accessibilityLabel={label}>
-        <View style={styles.phoneShell}>
-          <View style={styles.phoneScreen}>
-            <View style={styles.phoneTopbar}><View style={styles.phoneDot} /><View style={styles.phoneTopline} /><Ionicons name="ellipsis-horizontal" size={11} color={COLORS.muted} /></View>
-            <View style={styles.adPreview}>
-              <LinearGradient colors={["#DDEBFF", "#F3F7FF"]} style={styles.adVisual}>
-                <View style={styles.adSun} />
-                <Ionicons name="headset-outline" size={32} color={COLORS.blue} />
-              </LinearGradient>
-              <View style={styles.adCopy}>
-                <View style={styles.adCopyLong} />
-                <View style={styles.adCopyShort} />
-                <View style={styles.adButton}><View style={styles.adButtonTextLine} /></View>
-              </View>
-            </View>
-            <View style={styles.phoneNav}>
-              <Ionicons name="home-outline" size={12} color={COLORS.blue} />
-              <Ionicons name="search-outline" size={12} color="#93A0B6" />
-              <Ionicons name="heart-outline" size={12} color="#93A0B6" />
-              <Ionicons name="person-outline" size={12} color="#93A0B6" />
-            </View>
-          </View>
-          <View style={styles.phoneSpeaker} />
-        </View>
-        <View style={styles.notificationCard}>
-          <IconBadge name="megaphone-outline" color={COLORS.blue} size={14} style={styles.notificationIcon} />
-          <View style={styles.artLines}><View style={styles.notificationLine} /><View style={styles.notificationLineShort} /></View>
-        </View>
-      </View>
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(motion, {
+          toValue: 1,
+          duration: 2300,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: Platform.OS !== "web",
+        }),
+        Animated.timing(motion, {
+          toValue: 0,
+          duration: 2300,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: Platform.OS !== "web",
+        }),
+      ]),
     );
-  }
+    animation.start();
+    return () => animation.stop();
+  }, [delay, motion, reduceMotion]);
 
-  if (kind === "world") {
-    return (
-      <View style={[styles.artboard, styles.worldArtboard, compact && styles.artboardCompact]} accessible accessibilityLabel={label}>
-        <View style={styles.worldCircle}>
-          <Ionicons name="globe-outline" size={92} color="#1C55C7" />
-          <View style={[styles.audienceDot, styles.dotOne]}><Ionicons name="person" size={12} color="#FFFFFF" /></View>
-          <View style={[styles.audienceDot, styles.dotTwo]}><Ionicons name="person" size={12} color="#FFFFFF" /></View>
-          <View style={[styles.audienceDot, styles.dotThree]}><Ionicons name="person" size={12} color="#FFFFFF" /></View>
-          <View style={[styles.audienceDot, styles.dotFour]}><Ionicons name="person" size={12} color="#FFFFFF" /></View>
-          <View style={styles.orbit} />
-        </View>
-        <View style={styles.countryTag}><Ionicons name="location-outline" size={13} color={COLORS.blue} /><Text style={styles.countryTagText}>{t("landingAds.stats.countriesValue")}</Text></View>
-        <View style={styles.worldSpark}><Ionicons name="sparkles" size={16} color={COLORS.gold} /></View>
-      </View>
-    );
-  }
+  const scale = motion.interpolate({ inputRange: [0, 1], outputRange: [1, 1.055] });
+  const translateY = motion.interpolate({ inputRange: [0, 1], outputRange: [0, -5] });
 
   return (
-    <View style={[styles.artboard, styles.visibilityArtboard, compact && styles.artboardCompact]} accessible accessibilityLabel={label}>
-      <View style={styles.visibilityGraph}>
-        <View style={styles.graphLabelRow}><View style={styles.graphLabel} /><View style={styles.graphLabelShort} /></View>
-        <View style={styles.graphBody}>
-          <View style={styles.graphBarOne} />
-          <View style={styles.graphBarTwo} />
-          <View style={styles.graphBarThree} />
-          <View style={styles.graphBarFour} />
-          <View style={styles.graphTrend}><Ionicons name="trending-up" size={27} color={COLORS.blue} /></View>
-        </View>
-        <View style={styles.graphFooter}><View style={styles.graphFooterLine} /><View style={styles.graphFooterLine} /><View style={styles.graphFooterLine} /><View style={styles.graphFooterLine} /></View>
-      </View>
-      <View style={styles.reachBadge}><Ionicons name="eye-outline" size={17} color={COLORS.blue} /><Text style={styles.reachBadgeText}>{t("landingAds.panels.visibility.badge")}</Text></View>
-      <View style={styles.visibilitySpark}><Ionicons name="sparkles" size={16} color={COLORS.gold} /></View>
+    <View
+      style={[styles.artboard, compact && styles.artboardCompact]}
+      accessible
+      accessibilityLabel={label}
+      testID={`landing-ads-art-${kind}`}
+    >
+      <Animated.Image
+        source={ILLUSTRATIONS[kind]}
+        resizeMode="cover"
+        style={[
+          StyleSheet.absoluteFillObject,
+          styles.artboardImage,
+          { transform: [{ scale }, { translateY }] },
+        ]}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={["rgba(6,28,73,0.02)", "rgba(6,28,73,0.16)"]}
+        style={StyleSheet.absoluteFillObject}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.imageIconBadge,
+          { transform: [{ translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [0, -7] }) }] },
+        ]}
+      >
+        <Ionicons name={ILLUSTRATION_ICONS[kind]} size={17} color={COLORS.blue} />
+      </Animated.View>
     </View>
   );
 }
@@ -285,7 +269,7 @@ export default function AdvertisingPresentation({
                       color={COLORS.blue}
                     />
                   </View>
-                  <Illustration kind={panel.kind} t={t} compact={compact} />
+                  <Illustration kind={panel.kind} t={t} compact={compact} reduceMotion={reduceMotion} />
                   <Text accessibilityRole="header" style={styles.panelTitle}>{t(panel.title)}</Text>
                   <Text style={styles.panelBody}>{t(panel.body)}</Text>
                 </View>
@@ -443,71 +427,10 @@ const styles = StyleSheet.create({
   panelTopline: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   panelIndex: { color: "#9D7A24", fontSize: 11, fontWeight: "900", letterSpacing: 0.6 },
   panelIndexRule: { height: 1, flex: 1, backgroundColor: "#E8EDF5" },
-  artboard: { height: 158, borderRadius: 15, backgroundColor: "#F1F6FE", borderWidth: 1, borderColor: "#E3ECFA", overflow: "hidden", padding: 15, justifyContent: "center", position: "relative" },
-  artboardCompact: { height: 140 },
-  showcaseTop: { flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 13 },
-  shopMark: { width: 31, height: 31, alignItems: "center", justifyContent: "center", backgroundColor: "#DCE9FC", borderRadius: 10 },
-  artLines: { flex: 1, gap: 5 },
-  artLineLong: { width: "68%", height: 5, borderRadius: 3, backgroundColor: "#C2D2E9" },
-  artLineShort: { width: 44, height: 4, borderRadius: 3, backgroundColor: "#D4DFEE" },
-  productRow: { flexDirection: "row", gap: 8 },
-  productTile: { flex: 1, height: 66, borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  productTileBlue: { backgroundColor: "#DEEAFE" },
-  productTileGold: { backgroundColor: "#F8EECF" },
-  productTileLavender: { backgroundColor: "#E7E9F8" },
-  productBase: { width: 28, height: 3, marginTop: 3, borderRadius: 3, backgroundColor: "#7A9DD5" },
-  productBaseGold: { width: 21, height: 4, marginTop: 3, borderRadius: 4, backgroundColor: "#E4C76F" },
-  productBaseLavender: { width: 22, height: 4, marginTop: 3, borderRadius: 4, backgroundColor: "#A6ACD8" },
-  showcaseCaption: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 11 },
-  miniAction: { width: 25, height: 20, borderRadius: 7, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.blue },
-  artSpark: { position: "absolute", right: 17, top: 19 },
-  phoneArtboard: { alignItems: "center", backgroundColor: "#EFF4FC" },
-  phoneShell: { width: 84, height: 133, padding: 5, borderRadius: 17, borderWidth: 2, borderColor: "#A6B9D8", backgroundColor: "#1B2C4B", shadowColor: "#183968", shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.18, shadowRadius: 6, elevation: 3 },
-  phoneScreen: { flex: 1, overflow: "hidden", borderRadius: 12, backgroundColor: "#FFFFFF" },
-  phoneTopbar: { height: 18, paddingHorizontal: 5, flexDirection: "row", alignItems: "center", gap: 4 },
-  phoneDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.gold },
-  phoneTopline: { flex: 1, height: 3, borderRadius: 3, backgroundColor: "#DEE5F0" },
-  adPreview: { marginHorizontal: 5, borderRadius: 7, overflow: "hidden", borderWidth: 1, borderColor: "#E4EBF5" },
-  adVisual: { height: 47, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  adSun: { position: "absolute", width: 32, height: 32, borderRadius: 16, right: 12, top: 4, backgroundColor: "#F5D978", opacity: 0.65 },
-  adCopy: { padding: 5, gap: 4 },
-  adCopyLong: { width: "80%", height: 4, borderRadius: 3, backgroundColor: "#72809A" },
-  adCopyShort: { width: "55%", height: 3, borderRadius: 3, backgroundColor: "#D1D9E6" },
-  adButton: { width: 33, height: 9, marginTop: 2, borderRadius: 5, backgroundColor: COLORS.blue, justifyContent: "center", paddingHorizontal: 5 },
-  adButtonTextLine: { width: 20, height: 2, backgroundColor: "#FFFFFF", borderRadius: 2 },
-  phoneNav: { flexDirection: "row", justifyContent: "space-around", marginTop: "auto", paddingVertical: 5, borderTopWidth: 1, borderColor: "#EDF1F7" },
-  phoneSpeaker: { position: "absolute", width: 19, height: 2, borderRadius: 2, backgroundColor: "#71829E", top: 3, alignSelf: "center" },
-  notificationCard: { position: "absolute", bottom: 15, right: "8%", width: 105, minHeight: 43, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 7, borderRadius: 11, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#DFE8F5", shadowColor: "#183968", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.13, shadowRadius: 7, elevation: 3 },
-  notificationIcon: { width: 28, height: 28, borderRadius: 9 },
-  notificationLine: { width: 43, height: 4, borderRadius: 3, backgroundColor: "#AAB8CE" },
-  notificationLineShort: { width: 29, height: 3, borderRadius: 3, backgroundColor: "#D5DDE9" },
-  worldArtboard: { alignItems: "center", justifyContent: "center" },
-  worldCircle: { width: 128, height: 128, borderRadius: 70, alignItems: "center", justifyContent: "center", backgroundColor: "#E3EDFC", borderWidth: 1, borderColor: "#D2E1F7" },
-  orbit: { position: "absolute", width: 154, height: 71, borderRadius: 45, borderWidth: 1, borderColor: "#9AB7E5", transform: [{ rotate: "-23deg" }] },
-  audienceDot: { position: "absolute", width: 23, height: 23, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.blue, borderWidth: 2, borderColor: "#FFFFFF" },
-  dotOne: { top: 9, left: 28 },
-  dotTwo: { top: 26, right: 8, backgroundColor: "#C79621" },
-  dotThree: { bottom: 9, left: 50, backgroundColor: "#4C72C5" },
-  dotFour: { top: 55, left: 4, backgroundColor: "#304D8B" },
-  countryTag: { position: "absolute", right: "8%", bottom: 17, minHeight: 31, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 16, borderWidth: 1, borderColor: "#DCE6F5", backgroundColor: "#FFFFFF" },
-  countryTagText: { color: COLORS.ink, fontSize: 10, fontWeight: "900" },
-  worldSpark: { position: "absolute", top: 21, right: "18%" },
-  visibilityArtboard: { alignItems: "center", justifyContent: "center" },
-  visibilityGraph: { width: "78%", height: 116, padding: 10, borderRadius: 13, borderWidth: 1, borderColor: "#DEE8F6", backgroundColor: "#FFFFFF" },
-  graphLabelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  graphLabel: { width: 47, height: 4, borderRadius: 3, backgroundColor: "#9DACC2" },
-  graphLabelShort: { width: 23, height: 4, borderRadius: 3, backgroundColor: "#E1E7F0" },
-  graphBody: { flex: 1, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-around", paddingHorizontal: 5, borderBottomWidth: 1, borderColor: "#E5EBF4" },
-  graphBarOne: { width: 12, height: 24, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: "#D7E4F8" },
-  graphBarTwo: { width: 12, height: 38, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: "#B6CCEE" },
-  graphBarThree: { width: 12, height: 51, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: "#8FABDF" },
-  graphBarFour: { width: 12, height: 66, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: "#5C82CC" },
-  graphTrend: { position: "absolute", top: 4, right: 9, transform: [{ rotate: "-8deg" }] },
-  graphFooter: { flexDirection: "row", justifyContent: "space-around", paddingTop: 5 },
-  graphFooterLine: { width: 12, height: 3, borderRadius: 2, backgroundColor: "#DCE4F0" },
-  reachBadge: { position: "absolute", bottom: 16, right: "7%", minHeight: 31, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, borderRadius: 16, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#DCE6F5" },
-  reachBadgeText: { color: COLORS.ink, fontSize: 9, fontWeight: "800" },
-  visibilitySpark: { position: "absolute", left: "11%", top: 23 },
+  artboard: { height: 176, borderRadius: 15, backgroundColor: "#E8F0FC", borderWidth: 1, borderColor: "#D5E2F4", overflow: "hidden", position: "relative" },
+  artboardCompact: { height: 154 },
+  artboardImage: { width: "100%", height: "100%" },
+  imageIconBadge: { position: "absolute", right: 11, bottom: 11, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.96)", borderWidth: 2, borderColor: "#E7C65E", shadowColor: "#0B2B69", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 3 },
   panelTitle: { color: COLORS.ink, fontSize: 16, lineHeight: 21, fontWeight: "800", marginTop: 15 },
   panelBody: { color: COLORS.muted, fontSize: 12, lineHeight: 19, marginTop: 7 },
   offerBand: { marginTop: 34, padding: 18, borderRadius: 20, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 13, backgroundColor: "#FFF9E9", borderWidth: 1, borderColor: "#F1E3B7" },
