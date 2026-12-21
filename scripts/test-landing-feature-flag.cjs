@@ -13,6 +13,7 @@ function createReact(effects = []) {
     }),
     useState: initial => [typeof initial === "function" ? initial() : initial, () => {}],
     useEffect: effect => effects.push(effect),
+    useRef: initial => ({ current: initial }),
   };
 }
 
@@ -54,6 +55,12 @@ function landingPage(showPreview) {
     react,
     "react-native": {
       AccessibilityInfo: {},
+      Animated: {
+        Value: class {
+          interpolate() { return {}; }
+        },
+        View: "AnimatedView",
+      },
       Image: "Image",
       Pressable: "Pressable",
       Platform: { OS: "web" },

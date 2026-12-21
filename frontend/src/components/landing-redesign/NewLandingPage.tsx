@@ -19,6 +19,7 @@ import AdvertisingPresentation from "./AdvertisingPresentation";
 import MarketplacePresentation from "./MarketplacePresentation";
 import { ChatMockup, DashboardMockup, PhoneFloat } from "./PhoneMockups";
 import { PromoVisuals } from "./PromoVisuals";
+import TrainingPresentation from "./TrainingPresentation";
 import { styles } from "./landingStyles";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -64,6 +65,7 @@ export default function NewLandingPage({
   const [reduceMotion, setReduceMotion] = useState(false);
   const [showAdsPresentation, setShowAdsPresentation] = useState(false);
   const [showMarketplacePresentation, setShowMarketplacePresentation] = useState(false);
+  const [showTrainingPresentation, setShowTrainingPresentation] = useState(false);
   const adsPulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -140,6 +142,18 @@ export default function NewLandingPage({
       <AdvertisingPresentation
         t={t}
         onBack={() => setShowAdsPresentation(false)}
+        onLogin={onLogin}
+        onRegister={onRegister}
+        reduceMotion={reduceMotion}
+      />
+    );
+  }
+
+  if (showTrainingPresentation) {
+    return (
+      <TrainingPresentation
+        t={t}
+        onBack={() => setShowTrainingPresentation(false)}
         onLogin={onLogin}
         onRegister={onRegister}
         reduceMotion={reduceMotion}
@@ -305,7 +319,7 @@ export default function NewLandingPage({
                     <Text style={styles.serviceTitle}>{t(`landingRedesign.service.${service.key}`)}</Text>
                     <Text style={styles.serviceDetail}>{t(`landingRedesign.service.${service.key}Detail`)}</Text>
                   </View>
-                  {service.key === "ads" || service.key === "market" ? (
+                  {service.key === "ads" || service.key === "market" || service.key === "training" ? (
                     <View style={styles.serviceDiscoverBadge}>
                       <Text style={styles.serviceDiscoverText}>
                         {t(`landingRedesign.service.${service.key}Hint`)}
@@ -351,6 +365,23 @@ export default function NewLandingPage({
                     accessibilityRole="button"
                     accessibilityLabel={`${t("landingRedesign.service.market")}. ${t("landingRedesign.service.marketHint")}`}
                     testID={`landing-redesign-service-${service.key}`}
+                  >
+                    <View style={[styles.serviceTile, medium && styles.serviceTileMedium]}>
+                      {content}
+                    </View>
+                  </Pressable>
+                );
+              }
+
+              if (service.key === "training") {
+                return (
+                  <Pressable
+                    key={service.key}
+                    onPress={() => setShowTrainingPresentation(true)}
+                    style={[styles.servicePressable, medium && styles.servicePressableMedium]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t("landingRedesign.service.training")}. ${t("landingRedesign.service.trainingHint")}`}
+                    testID="landing-redesign-service-training"
                   >
                     <View style={[styles.serviceTile, medium && styles.serviceTileMedium]}>
                       {content}
