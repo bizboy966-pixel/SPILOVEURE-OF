@@ -36,4 +36,5 @@
 - [Confidentialité et sécurité du Chat](privacy-security-policy.md) — pas de clés d’accès; double authentification désactivée par défaut; visibilité avec exceptions.
 - [Emplacement du cache média Chat](chat-media-storage-location.md) — le choix téléphone/SD s’applique aux nouveaux médias; ne pas déplacer l’ancien cache automatiquement.
 - [Identité SPILOVEURE distincte](spiloveure-brand-separation.md) — ne pas présenter les fonctions génériques de SPILOVEURE comme Telegram.
+- [Présentation des campagnes](advertising-landing-scope.md) — la landing valorise le module publicitaire existant sans le reconstruire.
 - [Préférence de langue locale](language-preference.md) — une langue déjà choisie sur l’appareil ne doit pas être écrasée par l’ancienne préférence du compte.
