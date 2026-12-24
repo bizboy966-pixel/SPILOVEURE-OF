@@ -10,6 +10,7 @@ test("Chat account management exposes bounded add, active switch, and individual
   const backend = read("backend/identity.py");
   const core = read("backend/identity_core.py");
   const panel = read("frontend/src/messenger/ProfileSettingsPanel.tsx");
+  const home = read("frontend/src/messenger/ProfileSettingsHome.tsx");
   assert.match(core, /MAX_CHAT_ACCOUNTS\s*=\s*4/);
   assert.match(backend, /@router\.get\("\/chat\/accounts"\)/);
   assert.match(backend, /@router\.post\("\/chat\/accounts", status_code=201\)/);
@@ -19,6 +20,11 @@ test("Chat account management exposes bounded add, active switch, and individual
   assert.match(panel, /testID=\{`chat-account-switch-\$\{account\.user\.id\}`\}/);
   assert.match(panel, /testID=\{`chat-account-remove-\$\{account\.user\.id\}`\}/);
   assert.match(panel, /accounts\.length >= 4/);
+  assert.match(panel, /section === null \|\| section === "Compte"/);
+  assert.match(home, /visibleAccounts\.map\(\(account, index\)/);
+  assert.match(home, /onSwitchAccount\?\.\(account\)/);
+  assert.match(home, /profile-settings-account-\$\{account\.user\.id\}/);
+  assert.match(home, /onManageAccounts/);
 });
 
 test("Chat account login never saves a password or changes the main session", () => {
