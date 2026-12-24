@@ -13,11 +13,12 @@ function loadTs(relative) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
   const mod = { exports: {} };
-  vm.runInNewContext(compiled, { module: mod, exports: mod.exports, Math, Number, String });
+  vm.runInNewContext(compiled, { module: mod, exports: mod.exports, Math, Number, String, encodeURIComponent });
   return mod.exports;
 }
 
 const preview = loadTs("src/messenger/messagePreview.ts");
+const conversationListPosition = loadTs("src/messenger/conversationListPosition.ts");
 
 const baseConversation = (last_message, overrides = {}) => ({
   id: "conv-1",
@@ -163,10 +164,13 @@ test("conversation reading anchors restore the same message-relative position af
 
 test("Chat list restores per-context scroll and keeps its floating tabs and central home logo", () => {
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
-  assert.match(screen, /storage\.getItem<number>\(conversationListScrollKey, 0\)/);
-  assert.match(screen, /storage\.setItem\(pending\.key, pending\.offset\)/);
+  assert.match(screen, /storage\.getItem<ConversationListScrollState>\(/);
+  assert.match(screen, /storage\.setItem\(pending\.key, pending\.scrollState\)/);
   assert.match(screen, /ref=\{conversationListScrollRef\} onScroll=\{saveConversationListScroll\}/);
+  assert.match(screen, /onScrollBeginDrag=\{markConversationListUserScroll\}/);
+  assert.match(screen, /conversationListUserScrolledKey\.current !== conversationListScrollKey/);
   assert.match(screen, /onContentSizeChange=\{restoreConversationListScroll\}/);
+  assert.match(screen, /paddingBottom: 220 \+ bottomInset/);
   assert.match(screen, /onMessageSent=\{handleMessageSent\}/);
   assert.match(screen, /last_message: message, updated_at: message\.created_at/);
   assert.match(screen, /preview\.sender \? `\$\{preview\.sender\} : `/);
@@ -182,6 +186,18 @@ test("Chat list restores per-context scroll and keeps its floating tabs and cent
   assert.match(screen, /useWindowDimensions\(\)/);
 });
 
+test("conversation list starts at the top unless a manual position was saved", () => {
+  assert.match(conversationListPosition.getConversationListScrollStorageKey("user", "Tous", false, ""), /spv_messenger_scroll_v2/);
+  assert.equal(
+    JSON.stringify(conversationListPosition.normalizeConversationListScrollState({ offset: 640, userScrolled: true })),
+    JSON.stringify({ offset: 640, userScrolled: true }),
+  );
+  assert.equal(
+    JSON.stringify(conversationListPosition.normalizeConversationListScrollState({ offset: 640, userScrolled: false })),
+    JSON.stringify({ offset: 0, userScrolled: false }),
+  );
+});
+
 test("Chat navigation stays vertically centered and leaves room for the raised new-chat button", () => {
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   const transition = fs.readFileSync(path.join(frontendRoot, "src/messenger/NavigationTransition.tsx"), "utf8");
@@ -193,6 +209,9 @@ test("Chat navigation stays vertically centered and leaves room for the raised n
   assert.match(styles, /navItem:\s*floatingBottomNavStyles\.item/);
   assert.match(styles, /centerLogoWrap:\s*floatingBottomNavStyles\.centerSlot/);
   assert.match(styles, /centerLogo:\s*floatingBottomNavStyles\.centerButton/);
+  assert.match(styles, /fab:\s*\{[^}]*width:\s*42,\s*height:\s*42/);
+  assert.match(screen, /camera-outline" size=\{22\}/);
+  assert.match(screen, /message-plus-outline" size=\{22\}/);
   assert.match(mainNav, /bar:\s*floatingBottomNavStyles\.bar/);
   assert.match(mainNav, /centreSlot:\s*floatingBottomNavStyles\.centerSlot/);
   assert.match(mainNav, /centreBtn:\s*floatingBottomNavStyles\.centerButton/);
@@ -205,7 +224,7 @@ test("Chat navigation stays vertically centered and leaves room for the raised n
   assert.match(transition, /chatLogoLabel\}>Accueil<\/Text>/);
   assert.match(styles, /fab:\s*\{[^}]*bottom:\s*102,\s*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /useSafeAreaInsets\(\)/);
-  assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 156 \+ bottomInset \}\} testID="messenger-conversation-list"/);
+  assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 220 \+ bottomInset \}\} testID="messenger-conversation-list"/);
   assert.match(screen, /style=\{\[styles\.fab,\s*\{ bottom: 102 \+ bottomInset \}\]\}/);
   assert.match(screen, /style=\{\[styles\.bottomDock,\s*\{ bottom: 10 \+ bottomInset \}\]\}/);
 
@@ -214,7 +233,8 @@ test("Chat navigation stays vertically centered and leaves room for the raised n
     assert.match(screen, new RegExp(`messenger-tab-\\$\\{item\\.key\\}`));
   }
   assert.match(screen, /accessibilityLabel="Retour à l’accueil"/);
-  assert.match(screen, /onPress=\{\(\) => openCreate\(\)\} accessibilityLabel="Nouvelle conversation"/);
+  assert.match(screen, /onPress=\{\(\) => openCreate\(\)\}/);
+  assert.match(screen, /accessibilityLabel="Nouvelle conversation"/);
 
   assert.match(transition, /mainBar:\s*\{\s*\.\.\.floatingBottomNavStyles\.bar,\s*height:\s*76\s*\}/);
   assert.match(transition, /chatBar:\s*\{\s*\.\.\.floatingBottomNavStyles\.bar,\s*height:\s*76\s*\}/);

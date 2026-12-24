@@ -40,3 +40,4 @@
 - [Préférence de langue locale](language-preference.md) — une langue déjà choisie sur l’appareil ne doit pas être écrasée par l’ancienne préférence du compte.
 - [Installation de la PWA](pwa-installation-policy.md) — mémoriser l’installation PWA pour éviter les propositions répétées, sans toucher à l’APK Capacitor.
 - [URL du cache média](media-cache-url-lifetime.md) — ne pas révoquer une URL Blob partagée par le cache; révoquer uniquement les URL créées et détenues par le composant.
+- [Position de la liste des échanges](chat-list-position.md) — commencer en haut et ne restaurer que la position issue d’un défilement manuel.
