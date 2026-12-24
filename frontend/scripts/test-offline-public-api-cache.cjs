@@ -37,6 +37,7 @@ const context = vm.createContext({
     if (name === "@/src/utils/storage") return { storage };
     if (name === "@/src/testBuildSafety") return { assertIsolatedTestRequest() {} };
     if (name === "react-native") return { Platform: { OS: "web" } };
+    if (name === "./multipartUpload") return { sendMultipartUpload: async () => { throw new Error("Not used by this test"); } };
     throw new Error(`Unexpected import: ${name}`);
   },
 });
