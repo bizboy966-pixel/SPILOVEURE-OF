@@ -1018,7 +1018,7 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <ScreenContainer style={{ flex: 1, backgroundColor: "#050914" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1340,7 +1340,7 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        const clearance = height > 0 ? height + 24 : 0;
+        const clearance = height > 0 ? height : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>
@@ -1373,7 +1373,7 @@ const styles = StyleSheet.create({
   notice: { zIndex: 3, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#10845f", paddingHorizontal: 14, paddingVertical: 9 },
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
-  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#fff" },
+  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#050914" },
   feedArea: { flex: 1, backgroundColor: "#050914" },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#050914", position: "relative" },

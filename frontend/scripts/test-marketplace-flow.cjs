@@ -69,13 +69,13 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
   assert.doesNotMatch(marketplace, /busy=\{socialBusy\[`like:/);
 });
 
-test("Marketplace empty states and the area beneath the floating navigation stay light", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: theme\.colors\.background \}\}>/);
+test("Marketplace keeps empty states light and the feed area beneath navigation dark", () => {
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#050914" \}\}>/);
   assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#050914" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#050914" \}/);
-  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#fff" \}/);
+  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#050914" \}/);
   assert.match(marketplace, /emptyTitle: \{ color: theme\.colors\.textPrimary/);
   assert.match(marketplace, /emptyText: \{ color: theme\.colors\.textSecondary/);
 });
@@ -94,9 +94,10 @@ test("Marketplace media swipes horizontally and details stay folded until reques
   assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
 });
 
-test("Marketplace feed reserves the measured navigation and snaps one full listing at a time", () => {
+test("Marketplace ends the feed at the measured navigation without an extra blank strip", () => {
   assert.match(marketplace, /onHeightChange=\{height => \{/);
   assert.match(marketplace, /const clearance = height > 0 \? height : 0/);
+  assert.doesNotMatch(marketplace, /height \+ 24/);
   assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
   assert.match(bottomNav, /position: "absolute", left: 0, right: 0, bottom: 0,\s*paddingHorizontal: 14,\s*paddingTop: 10,\s*paddingBottom: 10/);
   assert.match(marketplace, /snapToInterval=\{pageHeight\}/);
