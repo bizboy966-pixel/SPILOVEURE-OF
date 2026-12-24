@@ -7,6 +7,7 @@ const ts = require("typescript");
 
 const frontendRoot = path.join(__dirname, "..");
 const stored = new Map();
+const clearedMediaUsers = [];
 const storage = {
   async getItem(key, fallback) {
     const raw = stored.get(key);
@@ -31,7 +32,9 @@ vm.runInNewContext(compiled, {
   module: helperModule,
   require(name) {
     if (name === "@/src/utils/storage") return { storage };
-    if (name === "./mediaCache") return { clearPersistentMediaCache: async () => {} };
+    if (name === "./mediaCache") return {
+      clearPersistentMediaCache: async userId => { clearedMediaUsers.push(userId); },
+    };
     throw new Error(`Unexpected import: ${name}`);
   },
   Date,
@@ -155,6 +158,7 @@ test("session revocation clears cached data until a new Chat session is verified
   });
   await cache.addPendingRead("revoked-account", "conversation-1");
   await cache.clearChatOfflineCache("revoked-account");
+  assert.deepEqual(clearedMediaUsers, ["revoked-account"]);
   assert.equal(await cache.getCachedMessages("revoked-account", "conversation-1"), null);
   assert.equal(await cache.getConversationScrollPosition("revoked-account", "conversation-1"), null);
   assert.deepEqual(Array.from(await cache.getPendingReads("revoked-account")), []);

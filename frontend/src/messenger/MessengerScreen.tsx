@@ -106,6 +106,7 @@ export default function MessengerScreen() {
   const handledUserLink = useRef<string | null>(null);
   const handledPhoneLink = useRef<string | null>(null);
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat, logout } = useChat();
+  const previousChatUserId = useRef<string | null>(null);
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const conversationListScrollRef = useRef<ScrollView | null>(null);
@@ -130,6 +131,20 @@ export default function MessengerScreen() {
     setSelectedIds([]);
     setDeleteConfirmOpen(false);
   };
+  useEffect(() => {
+    const previousId = previousChatUserId.current;
+    const currentId = user?.id || null;
+    if (previousId && currentId !== previousId) {
+      setActiveNotificationConversation(null);
+      setSelectedIds([]);
+      setDeleteConfirmOpen(false);
+      setSelected(null);
+      setSelectedMessageId(null);
+      setSelectedMessageConversationId(null);
+      setPhotoPreview(null);
+    }
+    previousChatUserId.current = currentId;
+  }, [user?.id]);
   const deleteSelectedConversations = async () => {
     if (!selectedIds.length || deletingSelected) return;
     setDeletingSelected(true);

@@ -262,6 +262,7 @@ export default function ChatPushBootstrap() {
         socket = new WebSocket(`${base}/api/messenger/ws?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => { attempts = 0; };
         socket.onmessage = event => {
+          if (disposed) return;
           try {
             const packet = JSON.parse(event.data);
             if (packet.type === "ping") socket?.send(JSON.stringify({ type: "ping" }));
@@ -280,6 +281,7 @@ export default function ChatPushBootstrap() {
           } catch {}
         };
         socket.onclose = event => {
+          if (disposed) return;
           if (event.code === 4401 || event.code === 4403) return;
           if (!disposed && !pausedForBackground) reconnect = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++));
         };

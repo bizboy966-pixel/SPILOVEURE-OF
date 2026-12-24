@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -62,6 +62,11 @@ type Session = {
   id: string; device: string; device_name?: string | null; created_at: string; last_seen: string;
   expires_at: string; current: boolean;
 };
+type ChatAccount = {
+  session_id: string;
+  active: boolean;
+  user: { id: string; username: string; chat_username?: string; full_name?: string; profile_name?: string; profile_first_name?: string; email?: string; profile_photo?: string };
+};
 type Settings = {
   show_presence: boolean; allow_contacts: boolean; appearance: "light" | "dark";
   message_color: ChatColor; font_scale: number; wallpaper: ChatWallpaperId;
@@ -101,7 +106,7 @@ const isProfileSection = (name: string): name is ProfileSection => [
 
 export default function ProfileSettingsPanel({ user, initialSection, onOpenContacts, onOpenChats, onAppearanceChange, onReduceMotionChange, onHighContrastChange, onOpenProfileEdit, onOpenConversationSettings, onOpenPrivacySecuritySettings, onNestedSectionChange, displayNameColor = "default" }: Props) {
   const router = useRouter();
-  const { refresh: refreshChat } = useChat();
+  const { refresh: refreshChat, activateAccount, removeAccount: removeAccountFromDevice } = useChat();
   const { lang, t } = useI18n();
   const [section, setSectionState] = useState<ProfileSection | null>(initialSection || null);
   const [storageNestedPageOpen, setStorageNestedPageOpen] = useState(false);
@@ -121,6 +126,13 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   const [busy, setBusy] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [accounts, setAccounts] = useState<ChatAccount[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(false);
+  const [accountActionId, setAccountActionId] = useState<string | null>(null);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [accountIdentifier, setAccountIdentifier] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [removeAccount, setRemoveAccount] = useState<ChatAccount | null>(null);
   const [sessionActionId, setSessionActionId] = useState<string | null>(null);
   const [closingOtherSessions, setClosingOtherSessions] = useState(false);
   const [error, setError] = useState("");
@@ -188,6 +200,21 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       setSessionsLoading(false);
     }
   };
+  const loadAccounts = async (): Promise<boolean> => {
+    setAccountsLoading(true);
+    try {
+      const result = await api.get<{ accounts: ChatAccount[]; limit: number }>("/identity/chat/accounts", { auth: false, credentials: "include" });
+      setAccounts(Array.isArray(result.accounts) ? result.accounts : []);
+      setError("");
+      return true;
+    } catch (e: any) {
+      setError(e?.detail || "Les comptes Chat de cet appareil sont indisponibles.");
+      return false;
+    } finally {
+      setAccountsLoading(false);
+    }
+  };
+  useEffect(() => { if (section === "Compte") void loadAccounts(); }, [section, user.id]);
   useEffect(() => { if (section === "Appareils connectés") void loadSessions(); }, [section]);
   useEffect(() => {
     if (section !== null && !["Confidentialité", "Apparence", "Accessibilité", "Stockage et données"].includes(section)) return;
@@ -373,6 +400,55 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       setSessionActionId(null);
     }
   };
+  const switchChatAccount = async (account: ChatAccount) => {
+    if (account.active || accountActionId) return;
+    setAccountActionId(account.session_id);
+    setError("");
+    try {
+      const selected = await activateAccount(account.session_id);
+      if (!selected || selected.id !== account.user.id) throw new Error("Le compte sélectionné n’a pas pu être chargé.");
+      await loadAccounts();
+    } catch (e: any) {
+      setError(e?.detail || e?.message || "Impossible de changer de compte.");
+    } finally {
+      setAccountActionId(null);
+    }
+  };
+  const addChatAccount = async () => {
+    if (!accountIdentifier.trim() || !accountPassword || accountActionId || accounts.length >= 4) return;
+    setAccountActionId("add");
+    setError("");
+    try {
+      await api.post("/identity/chat/accounts", {
+        identifier: accountIdentifier.trim(),
+        password: accountPassword,
+      }, { auth: false, credentials: "include" });
+      setAccountPassword("");
+      setAccountIdentifier("");
+      setAddAccountOpen(false);
+      await loadAccounts();
+    } catch (e: any) {
+      setError(e?.detail || "Impossible d’ajouter ce compte. Vérifiez ses identifiants et son accès au Chat.");
+    } finally {
+      setAccountPassword("");
+      setAccountActionId(null);
+    }
+  };
+  const removeChatAccount = async () => {
+    if (!removeAccount || accountActionId) return;
+    const target = removeAccount;
+    setAccountActionId(target.session_id);
+    setError("");
+    try {
+      await removeAccountFromDevice(target.session_id, target.user.id);
+      setRemoveAccount(null);
+      await loadAccounts();
+    } catch (e: any) {
+      setError(e?.detail || "Impossible de retirer ce compte de l’appareil.");
+    } finally {
+      setAccountActionId(null);
+    }
+  };
   const closeOtherSessions = async () => {
     if (sessionActionId || closingOtherSessions) return;
     const otherSessions = sessions.filter(session => !session.current);
@@ -509,6 +585,65 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       case "Compte":
         return <>
           {info("Identifiants", "L’e-mail, le nom d’utilisateur ou le numéro de téléphone permettent de se connecter avec le même mot de passe.")}
+          <View style={styles.chatAccountsSection}>
+            <View style={styles.accountListHeading}>
+              <View style={styles.infoCopy}>
+                <Text style={styles.rowTitle}>Comptes Chat sur cet appareil</Text>
+                <Text style={styles.secondary}>Jusqu’à quatre comptes, chacun avec sa propre session.</Text>
+              </View>
+              {accountsLoading ? <ActivityIndicator color={blue} /> : null}
+            </View>
+            {accounts.map(account => {
+              const accountName = [account.user.profile_name, account.user.profile_first_name].filter(Boolean).join(" ")
+                || account.user.full_name || account.user.chat_username || account.user.username;
+              return <View key={account.session_id} style={styles.chatAccountCard} testID={`chat-account-${account.user.id}`}>
+                <View style={styles.accountAvatar}>
+                  <Text style={styles.accountAvatarInitial}>{accountName.slice(0, 1).toLocaleUpperCase() || "?"}</Text>
+                </View>
+                <View style={styles.accountCopy}>
+                  <Text style={styles.rowTitle} numberOfLines={1} testID={`chat-account-name-${account.user.id}`}>{accountName}</Text>
+                  <Text style={styles.secondary} numberOfLines={1}>@{account.user.chat_username || account.user.username}</Text>
+                  <Text style={[styles.accountStatus, account.active && styles.accountStatusActive]} testID={`chat-account-state-${account.user.id}`}>
+                    {account.active ? "Compte actif" : "Session conservée"}
+                  </Text>
+                </View>
+                <View style={styles.accountActions}>
+                  {!account.active ? <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Passer au compte ${accountName}`}
+                    testID={`chat-account-switch-${account.user.id}`}
+                    disabled={!!accountActionId}
+                    onPress={() => void switchChatAccount(account)}
+                    style={styles.accountSwitch}
+                  >
+                    {accountActionId === account.session_id ? <ActivityIndicator size="small" color={blue} /> : <Text style={styles.actionText}>Utiliser</Text>}
+                  </TouchableOpacity> : null}
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retirer le compte ${accountName} de cet appareil`}
+                    testID={`chat-account-remove-${account.user.id}`}
+                    disabled={!!accountActionId}
+                    onPress={() => setRemoveAccount(account)}
+                    style={styles.accountRemove}
+                  ><Ionicons name="close-circle-outline" size={20} color="#b63843" /></TouchableOpacity>
+                </View>
+              </View>;
+            })}
+            {!accountsLoading && !accounts.length ? <Text style={styles.secondary}>Aucun compte Chat enregistré sur cet appareil.</Text> : null}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Ajouter un compte Chat"
+              testID="chat-account-add"
+              disabled={accountsLoading || accounts.length >= 4 || !!accountActionId}
+              onPress={() => { setAccountIdentifier(""); setAccountPassword(""); setAddAccountOpen(true); }}
+              style={[styles.addAccountButton, (accounts.length >= 4 || !!accountActionId) && styles.addAccountDisabled]}
+            >
+              <Ionicons name="add-circle-outline" size={20} color={accounts.length >= 4 ? muted : blue} />
+              <Text style={[styles.actionText, accounts.length >= 4 && styles.actionDisabled]}>
+                {accounts.length >= 4 ? "Limite de quatre comptes atteinte" : "Ajouter un compte"}
+              </Text>
+            </TouchableOpacity>
+          </View>
           <View style={styles.settingRow}><View><Text style={styles.secondary}>Nom d’utilisateur du compte principal</Text><Text style={styles.rowTitle}>{user.account_username || user.username}</Text></View></View>
           <View style={styles.usernameEditor}>
             <Text style={styles.secondary}>Nom d’utilisateur SPILOVEURE Chat</Text>
@@ -720,6 +855,80 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       photo={photoViewerOpen && user.profile_photo ? { uri: user.profile_photo, label: user.profile_name || user.username } : null}
       onClose={() => setPhotoViewerOpen(false)}
     />
+    <Modal visible={addAccountOpen} transparent animationType="fade" onRequestClose={() => {
+      if (accountActionId !== "add") {
+        setAddAccountOpen(false); setAccountIdentifier(""); setAccountPassword("");
+      }
+    }}>
+      <KeyboardAvoidingView behavior="padding" style={styles.accountModalBackdrop}>
+        <View style={styles.accountModal}>
+          <Text style={styles.accountModalTitle}>Ajouter un compte Chat</Text>
+          <Text style={styles.secondary}>Connectez un autre compte vérifié. Votre session principale ne changera pas.</Text>
+          <TextInput
+            value={accountIdentifier}
+            onChangeText={setAccountIdentifier}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            accessibilityLabel="E-mail, nom d’utilisateur ou téléphone du compte"
+            testID="chat-account-identifier"
+            placeholder="E-mail, nom d’utilisateur ou téléphone"
+            style={styles.accountInput}
+          />
+          <TextInput
+            value={accountPassword}
+            onChangeText={setAccountPassword}
+            secureTextEntry
+            autoComplete="current-password"
+            accessibilityLabel="Mot de passe du compte Chat"
+            testID="chat-account-password"
+            placeholder="Mot de passe"
+            style={styles.accountInput}
+          />
+          <Text style={styles.accountPrivacyNote}>Le mot de passe sert uniquement à vérifier la connexion. Il n’est pas conservé sur l’appareil.</Text>
+          <View style={styles.accountModalActions}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              testID="chat-account-add-cancel"
+              disabled={accountActionId === "add"}
+              onPress={() => { setAddAccountOpen(false); setAccountIdentifier(""); setAccountPassword(""); }}
+              style={styles.accountModalSecondary}
+            ><Text style={styles.accountModalSecondaryText}>Annuler</Text></TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              testID="chat-account-add-submit"
+              disabled={!accountIdentifier.trim() || !accountPassword || accountActionId === "add"}
+              onPress={() => void addChatAccount()}
+              style={[styles.accountModalPrimary, (!accountIdentifier.trim() || !accountPassword || accountActionId === "add") && styles.addAccountDisabled]}
+            >{accountActionId === "add" ? <ActivityIndicator color="#fff" /> : <Text style={styles.accountModalPrimaryText}>Se connecter</Text>}</TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+    <Modal visible={!!removeAccount} transparent animationType="fade" onRequestClose={() => setRemoveAccount(null)}>
+      <View style={styles.accountModalBackdrop}>
+        <View style={styles.accountModal}>
+          <Text style={styles.accountModalTitle}>Retirer ce compte ?</Text>
+          <Text style={styles.secondary}>Cette action ferme uniquement sa session sur cet appareil. Les autres comptes ne seront pas déconnectés.</Text>
+          <View style={styles.accountModalActions}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              testID="chat-account-remove-cancel"
+              disabled={!!accountActionId}
+              onPress={() => setRemoveAccount(null)}
+              style={styles.accountModalSecondary}
+            ><Text style={styles.accountModalSecondaryText}>Annuler</Text></TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              testID="chat-account-remove-confirm"
+              disabled={!!accountActionId}
+              onPress={() => void removeChatAccount()}
+              style={[styles.accountModalPrimary, styles.accountRemoveConfirm]}
+            >{accountActionId === removeAccount?.session_id ? <ActivityIndicator color="#fff" /> : <Text style={styles.accountModalPrimaryText}>Retirer</Text>}</TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
   </View>;
 }
 
@@ -766,4 +975,28 @@ const styles = StyleSheet.create({
   link: { color: blue, fontSize: 11, lineHeight: 17, marginTop: 3, overflowWrap: "anywhere", wordBreak: "break-word" } as any,
   linkActions: { flexDirection: "row", gap: 10, marginTop: 10 },
   linkButton: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#e8f0ff", borderRadius: 18, minHeight: 34, paddingHorizontal: 12 },
+  chatAccountsSection: { marginVertical: 12 },
+  accountListHeading: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
+  chatAccountCard: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, marginVertical: 5, borderRadius: 14, backgroundColor: "#fffefa", borderWidth: 1, borderColor: "#e2e8f0" },
+  accountAvatar: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: chatVisual.surfaceBlue },
+  accountAvatarInitial: { color: blue, fontSize: 17, fontWeight: "900" },
+  accountCopy: { flex: 1, minWidth: 0 },
+  accountStatus: { color: muted, fontSize: 11, fontWeight: "700", marginTop: 4 },
+  accountStatusActive: { color: chatVisual.success },
+  accountActions: { alignItems: "center", gap: 4 },
+  accountSwitch: { minWidth: 65, minHeight: 34, paddingHorizontal: 9, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: chatVisual.surfaceBlue },
+  accountRemove: { width: 36, height: 34, alignItems: "center", justifyContent: "center" },
+  addAccountButton: { minHeight: 48, marginTop: 7, paddingHorizontal: 14, flexDirection: "row", gap: 9, alignItems: "center", justifyContent: "center", borderRadius: 12, borderWidth: 1, borderColor: chatVisual.borderStrong, backgroundColor: chatVisual.surfaceSoft },
+  addAccountDisabled: { opacity: 0.55 },
+  accountModalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 20, backgroundColor: "rgba(10, 24, 48, .5)" },
+  accountModal: { width: "100%", maxWidth: 420, borderRadius: 20, padding: 20, backgroundColor: chatVisual.surface, gap: 10 },
+  accountModalTitle: { color: ink, fontSize: 19, fontWeight: "900" },
+  accountInput: { minHeight: 48, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: chatVisual.borderStrong, backgroundColor: chatVisual.surfaceSoft, color: ink },
+  accountPrivacyNote: { color: muted, fontSize: 11, lineHeight: 16 },
+  accountModalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 7 },
+  accountModalSecondary: { minHeight: 42, minWidth: 90, paddingHorizontal: 13, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: chatVisual.surfaceSoft },
+  accountModalSecondaryText: { color: ink, fontSize: 13, fontWeight: "800" },
+  accountModalPrimary: { minHeight: 42, minWidth: 104, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: blue },
+  accountModalPrimaryText: { color: "#fff", fontSize: 13, fontWeight: "800" },
+  accountRemoveConfirm: { backgroundColor: chatVisual.danger },
 });

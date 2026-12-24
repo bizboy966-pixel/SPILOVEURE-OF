@@ -703,6 +703,164 @@ def test_chat_push_registration_is_independent_and_revoked_with_device(identity_
     assert client.post("/api/identity/chat/push-token", json=body).status_code == 401
 
 
+def seed_chat_account(db, index):
+    user = {
+        "id": f"chat-account-{index}",
+        "username": f"ChatAccount{index}",
+        "chat_username": f"chat_{index}",
+        "email": f"chat-account-{index}@example.com",
+        "phone": f"+22890000{index:04d}",
+        "country": "TG",
+        "status": "active",
+        "max_level": 1,
+        "role": "user",
+        "password_hash": hash_password(f"AccountPass{index}!"),
+        "main_password_created": True,
+        "email_verified": True,
+        "email_verified_address": f"chat-account-{index}@example.com",
+    }
+    run(db.users.insert_one(user))
+    return user
+
+
+def test_chat_account_slots_add_switch_remove_and_leave_main_login_untouched(identity_app):
+    app, client = identity_app
+    owner_token = create_access_token("legacy", "user")
+    verify(identity_app, token=owner_token, email="legacy@example.com")
+    db = app.state.db
+    for index in range(1, 5):
+        seed_chat_account(db, index)
+
+    initial = client.get("/api/identity/chat/accounts")
+    assert initial.status_code == 200
+    assert initial.json()["limit"] == 4
+    assert len(initial.json()["accounts"]) == 1
+    assert initial.json()["accounts"][0]["active"] is True
+    device = run(db.identity_chat_devices.find_one({}))
+    assert device and "password" not in device
+    assert "AccountPass" not in str(device)
+    legacy_cookie = client.cookies.get("spv_chat_session")
+
+    for index in range(1, 4):
+        added = client.post("/api/identity/chat/accounts", json={
+            "identifier": f"chat-account-{index}@example.com",
+            "password": f"AccountPass{index}!",
+        })
+        assert added.status_code == 201, added.text
+        assert "access_token" not in added.json()
+        assert added.json()["account"]["id"] == f"chat-account-{index}"
+        accounts = client.get("/api/identity/chat/accounts").json()["accounts"]
+        assert len(accounts) == index + 1
+        assert sum(account["active"] for account in accounts) == 1
+        assert accounts[0]["user"]["id"] == "legacy"
+        assert client.cookies.get("spv_chat_session") == legacy_cookie
+
+    fourth = client.post("/api/identity/chat/accounts", json={
+        "identifier": "chat-account-4@example.com", "password": "AccountPass4!",
+    })
+    assert fourth.status_code == 409
+    assert len(client.get("/api/identity/chat/accounts").json()["accounts"]) == 4
+
+    legacy_session_id = run(db.identity_chat_sessions.find_one({"user_id": "legacy"}))["id"]
+    run(db.push_tokens.insert_one({
+        "user_id": "legacy", "device_id": "multi-account-test-device",
+        "token": "legacy-push-token", "chat_session_id": legacy_session_id,
+    }))
+    records = client.get("/api/identity/chat/accounts").json()["accounts"]
+    account_two = next(item for item in records if item["user"]["id"] == "chat-account-2")
+    assert client.post(f"/api/identity/chat/accounts/{account_two['session_id']}/activate").status_code == 200
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == "chat-account-2"
+    assert run(db.push_tokens.count_documents({"chat_session_id": legacy_session_id})) == 0
+    # Chat switching does not adopt a platform token or replace the main login.
+    assert client.get("/api/test/protected", headers=main_header(owner_token)).json()["id"] == "legacy"
+
+    records = client.get("/api/identity/chat/accounts").json()["accounts"]
+    account_one = next(item for item in records if item["user"]["id"] == "chat-account-1")
+    account_one_row = run(db.identity_chat_sessions.find_one({"id": account_one["session_id"]}))
+    assert client.delete(f"/api/identity/chat/accounts/{account_one['session_id']}").status_code == 200
+    assert run(db.identity_chat_sessions.find_one({"id": account_one["session_id"]}))["revoked"] is True
+    assert run(db.identity_chat_sessions.find_one({"id": account_two["session_id"]}))["revoked"] is False
+    assert run(db.identity_chat_sessions.find_one({"id": account_one_row["id"]}))["digest"] != "AccountPass1!"
+
+    assert client.delete(f"/api/identity/chat/accounts/{account_two['session_id']}").status_code == 200
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == "legacy"
+    assert run(db.identity_chat_sessions.find_one({"id": account_two["session_id"]}))["revoked"] is True
+    assert run(db.identity_chat_sessions.find_one({"user_id": "legacy"}))["revoked"] is False
+    assert client.get("/api/test/protected", headers=main_header(owner_token)).status_code == 200
+
+
+def test_revoking_one_added_chat_identity_keeps_other_device_accounts_usable(identity_app):
+    app, client = identity_app
+    verify(identity_app, token=create_access_token("legacy", "user"), email="legacy@example.com")
+    db = app.state.db
+    added_user = seed_chat_account(db, 1)
+    assert client.post("/api/identity/chat/accounts", json={
+        "identifier": added_user["email"], "password": "AccountPass1!",
+    }).status_code == 201
+    accounts = client.get("/api/identity/chat/accounts").json()["accounts"]
+    added = next(item for item in accounts if item["user"]["id"] == added_user["id"])
+    assert client.post(f"/api/identity/chat/accounts/{added['session_id']}/activate").status_code == 200
+
+    # Password recovery and security actions revoke every session for that
+    # identity; the device must recover to its other still-valid Chat account.
+    run(db.identity_chat_sessions.update_many(
+        {"user_id": added_user["id"]}, {"$set": {"revoked": True}},
+    ))
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == "legacy"
+    retained = client.get("/api/identity/chat/accounts").json()["accounts"]
+    assert [item["user"]["id"] for item in retained] == ["legacy"]
+    assert run(db.identity_chat_sessions.find_one({"user_id": "legacy"}))["revoked"] is False
+
+
+def test_chat_account_login_requires_verified_chat_access_and_device_membership(identity_app):
+    app, client = identity_app
+    owner_token = create_access_token("legacy", "user")
+    verify(identity_app, token=owner_token, email="legacy@example.com")
+    db = app.state.db
+    unverified = seed_chat_account(db, 1)
+    run(db.users.update_one({"id": unverified["id"]}, {
+        "$set": {"email_verified": False, "email_verified_address": ""},
+    }))
+    rejected = client.post("/api/identity/chat/accounts", json={
+        "identifier": unverified["username"], "password": "AccountPass1!",
+    })
+    assert rejected.status_code == 403
+
+    added = client.post("/api/identity/chat/accounts", json={
+        "identifier": "chat-account-1@example.com", "password": "AccountPass1!",
+    })
+    assert added.status_code == 403
+
+    run(db.users.update_one({"id": unverified["id"]}, {
+        "$set": {"email_verified": True, "email_verified_address": unverified["email"]},
+    }))
+    assert client.post("/api/identity/chat/accounts", json={
+        "identifier": "chat-account-1@example.com", "password": "wrong-password",
+    }).status_code == 401
+    added = client.post("/api/identity/chat/accounts", json={
+        "identifier": "chat-account-1@example.com", "password": "AccountPass1!",
+    })
+    assert added.status_code == 201
+    foreign_session_id = next(
+        item["session_id"] for item in client.get("/api/identity/chat/accounts").json()["accounts"]
+        if item["user"]["id"] == unverified["id"]
+    )
+
+    with TestClient(app) as other_device:
+        verify(identity_app, token=create_access_token(unverified["id"], "user"),
+               email=unverified["email"], client=other_device)
+        device_accounts = other_device.get("/api/identity/chat/accounts").json()["accounts"]
+        assert [item["user"]["id"] for item in device_accounts] == [unverified["id"]]
+        assert other_device.post(
+            f"/api/identity/chat/accounts/{foreign_session_id}/activate",
+        ).status_code == 404
+        assert other_device.delete(
+            f"/api/identity/chat/accounts/{foreign_session_id}",
+        ).status_code == 404
+    assert run(db.identity_chat_sessions.find_one({"id": foreign_session_id}))["revoked"] is False
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == "legacy"
+
+
 def test_resend_supersedes_previous_code_without_reusing_it(identity_app):
     data = register(identity_app).json()
     client, db = identity_app[1], identity_app[0].state.db
