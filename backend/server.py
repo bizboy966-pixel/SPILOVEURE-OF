@@ -1080,48 +1080,34 @@ async def save_wallet(data: WalletIn, request: Request, user=Depends(get_current
     method = (data.method or "mobile").lower()
     if method not in {"mobile", "crypto"}:
         raise HTTPException(400, "Mode de retrait invalide.")
-    if not data.country or not data.full_name:
+    if not str(data.country or "").strip() or not str(data.full_name or "").strip():
         raise HTTPException(400, "Pays et nom du titulaire requis.")
     if method == "mobile":
-        if not (data.operator and data.phone):
+        if not (str(data.operator or "").strip() and str(data.phone or "").strip()):
             raise HTTPException(400, "Opérateur et numéro de téléphone requis.")
     else:  # crypto
         if not re.fullmatch(r"0x[0-9a-fA-F]{40}", str(data.wallet_address or "").strip()):
             raise HTTPException(400, "Adresse USDT BEP20 invalide (format 0x de 42 caractères).")
+    existing = await db.wallets.find_one({"user_id": user["id"]}, {"_id": 0, "user_id": 1})
+    if existing:
+        raise HTTPException(
+            403,
+            "Le portefeuille est en lecture seule. Contactez le service client pour toute correction.",
+        )
     profile = {
-        "country": data.country,
-        "full_name": data.full_name,
+        "country": str(data.country).strip().upper(),
+        "full_name": str(data.full_name).strip(),
         "method": method,
-        "operator": (data.operator or "") if method == "mobile" else "",
-        "phone": (data.phone or "") if method == "mobile" else "",
+        "operator": str(data.operator or "").strip() if method == "mobile" else "",
+        "phone": str(data.phone or "").strip() if method == "mobile" else "",
         "network": "USDT.BEP20" if method == "crypto" else "",
         "asset_code": "USDT.BEP20" if method == "crypto" else "",
         "wallet_address": (data.wallet_address or "").strip() if method == "crypto" else "",
         "updated_at": datetime.now(timezone.utc),
     }
-    existing = await db.wallets.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
-    doc = {"user_id": user["id"], **profile}
-    updates = {**doc, f"profiles.{method}": profile}
-    existing_profiles = existing.get("profiles") or {}
-    legacy_method = "crypto" if (
-        existing.get("method") == "crypto" or existing.get("wallet_address")
-    ) else "mobile"
-    if existing and legacy_method != method and legacy_method not in existing_profiles:
-        updates[f"profiles.{legacy_method}"] = {
-            "country": existing.get("country") or "",
-            "full_name": existing.get("full_name") or "",
-            "method": legacy_method,
-            "operator": existing.get("operator") or "",
-            "phone": existing.get("phone") or "",
-            "network": existing.get("network") or "",
-            "asset_code": existing.get("asset_code") or "",
-            "wallet_address": existing.get("wallet_address") or "",
-        }
-    await db.wallets.update_one(
-        {"user_id": user["id"]},
-        {"$set": updates},
-        upsert=True,
-    )
+    await db.wallets.insert_one({
+        "user_id": user["id"], **profile, "profiles": {method: profile},
+    })
     return {"ok": True}
 
 
@@ -4164,6 +4150,73 @@ async def admin_user_detail(user_id: str, request: Request):
         "activations": activations,
         "withdrawals": withdrawals,
     }
+
+
+@admin_router.put("/users/{user_id}/wallet")
+async def admin_update_user_wallet(
+    user_id: str, data: WalletIn, request: Request,
+    admin=Depends(require_admin),
+):
+    """Correct the user's current payout destination without touching withdrawals."""
+    db = request.app.state.db
+    if not await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(404, "Utilisateur introuvable.")
+
+    method = str(data.method or "mobile").strip().lower()
+    country = str(data.country or "").strip().upper()
+    full_name = str(data.full_name or "").strip()
+    if method not in {"mobile", "crypto"}:
+        raise HTTPException(400, "Mode de retrait invalide.")
+    if not country or not full_name:
+        raise HTTPException(400, "Pays et nom du titulaire requis.")
+
+    from wallet_finance import wallet_profile_catalog
+    catalog = await wallet_profile_catalog(request, admin)
+    country_codes = {str(item.get("code") or "").upper() for item in catalog["countries"]}
+    country_codes.update(str(item.get("code") or "").upper() for item in COUNTRIES)
+    if country not in country_codes:
+        raise HTTPException(400, "Pays invalide.")
+
+    if method == "mobile":
+        phone = str(data.phone or "").strip()
+        operator = str(data.operator or "").strip()
+        if len(phone) < 8:
+            raise HTTPException(400, "Un numéro Mobile Money valide est requis.")
+        payout_country = next(
+            (item for item in catalog["countries"] if item["code"] == country),
+            None,
+        )
+        if not payout_country or not any(
+            str(item.get("code") or "") == operator
+            for item in payout_country.get("operators", [])
+        ):
+            raise HTTPException(400, "Choisissez un opérateur disponible pour ce pays.")
+        profile = {
+            "country": country, "full_name": full_name, "method": "mobile",
+            "operator": operator, "phone": phone, "network": "", "asset_code": "",
+            "wallet_address": "",
+        }
+    else:
+        address = str(data.wallet_address or "").strip()
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
+            raise HTTPException(400, "Adresse USDT BEP20 invalide (format 0x de 42 caractères).")
+        profile = {
+            "country": country, "full_name": full_name, "method": "crypto",
+            "operator": "", "phone": "", "network": "USDT.BEP20",
+            "asset_code": "USDT.BEP20", "wallet_address": address,
+        }
+
+    profile["updated_at"] = datetime.now(timezone.utc)
+    await db.wallets.update_one(
+        {"user_id": user_id},
+        {"$set": {
+            **profile,
+            "profiles": {method: profile},
+            "user_id": user_id,
+        }},
+        upsert=True,
+    )
+    return {"ok": True, "wallet": profile}
 
 
 @admin_router.get("/users/{user_id}/tree")

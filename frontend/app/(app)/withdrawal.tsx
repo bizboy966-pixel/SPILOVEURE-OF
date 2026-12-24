@@ -271,9 +271,9 @@ export default function Withdrawal() {
                 </>
               )}
               <Row label={t("withdrawal.full_name")} value={activeWallet.full_name || "—"} />
-              <TouchableOpacity onPress={() => router.push("/(app)/wallet")} style={{ alignSelf: "flex-end" }}>
-                <Text style={{ color: theme.colors.primary, fontWeight: "700" }}>{t("common.edit")}</Text>
-              </TouchableOpacity>
+              <Text style={{ color: theme.colors.textSecondary, fontSize: 11, marginTop: 8 }}>
+                Pour corriger ces informations, contactez le service client.
+              </Text>
             </Card>
 
             {selectedMethod === "crypto" ? (
