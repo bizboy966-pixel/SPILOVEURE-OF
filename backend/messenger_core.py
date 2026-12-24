@@ -37,6 +37,10 @@ async def initialize(db):
     await db.spv_conversations.create_index("id", unique=True)
     await db.spv_conversations.create_index("private_key", unique=True, sparse=True)
     await db.spv_conversations.create_index([("members", 1), ("updated_at", -1)])
+    await db.spv_conversations.create_index(
+        [("members", 1), ("updated_at", -1), ("id", -1)],
+        name="members_updated_id",
+    )
     await db.spv_posts.create_index([("is_official", 1), ("created_at", -1)])
     await db.spv_messages.create_index("id", unique=True)
     await db.spv_messages.create_index(

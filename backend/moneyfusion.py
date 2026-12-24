@@ -1397,6 +1397,8 @@ def _payout_mismatch_message(code: str) -> str:
             "L’opérateur vérifié par MoneyFusion ne correspond pas à celui du retrait.",
         "verified_phone_mismatch":
             "Le numéro bénéficiaire vérifié par MoneyFusion ne correspond pas au retrait.",
+        "verified_status_mismatch":
+            "Le statut de succès MoneyFusion n’est pas confirmé dans les données vérifiées.",
     }
     return messages.get(
         code,
@@ -1407,7 +1409,7 @@ def _payout_mismatch_message(code: str) -> str:
 async def _record_reconcile_issue(
     db, wd_id: str, code: str, message: str, *, provider_status: str = "",
 ) -> None:
-    """Make provider-check failures visible beside the pending admin withdrawal."""
+    """Keep provider state separate from the local settlement decision."""
     now = _now()
     payout_fields = {
         "last_reconcile_error": code,
@@ -1416,6 +1418,7 @@ async def _record_reconcile_issue(
     withdrawal_fields = {
         "gateway_error_code": f"moneyfusion_{code}"[:80],
         "gateway_error": message[:240],
+        "gateway_reconciliation_status": "required",
         "updated_at": now,
     }
     if provider_status:
@@ -1472,24 +1475,57 @@ async def _notify_payout_terminal(db, withdrawal: dict, status: str, *, push: bo
             log.debug("MoneyFusion withdrawal push notification failed wd=%s", wd_id)
 
 
+async def _block_unmatched_payout_success(
+    db, payout: dict, wd_id: str, status: str, event_data: dict,
+) -> Optional[dict]:
+    """A provider success cannot settle unless its verified payout details match."""
+    if status != "success":
+        return None
+    verified_data = event_data or payout.get("verified_data") or {}
+    provider_status = _payout_status_value(verified_data)
+    if provider_status not in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
+        mismatch = "verified_status_mismatch"
+    else:
+        mismatch = _payout_details_mismatch(payout, verified_data)
+    if not mismatch:
+        return None
+    await _record_reconcile_issue(
+        db, wd_id, mismatch, _payout_mismatch_message(mismatch),
+        provider_status=provider_status,
+    )
+    return {
+        "handled": False, "outcome": "reconciliation_required",
+        "reason": mismatch, "changed": False,
+    }
+
+
 async def _apply_payout_status(
     db, payout: dict, status: str, event_data: dict, *, prefer_withdrawal: bool = False,
 ) -> dict:
     wd_id = payout.get("wd_id")
+    normalized = str(status or "").strip().casefold()
+    if normalized in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
+        normalized = "success"
+    elif normalized in {"failed", "rejected", "declined", "canceled", "cancelled", "expired"}:
+        normalized = "failed"
     wallet_sends = getattr(db, "wallet_sends", None)
     wallet_send = (
         await wallet_sends.find_one({"id": wd_id}, {"_id": 0})
         if wallet_sends is not None and not prefer_withdrawal else None
     )
     if wallet_send:
-        normalized = str(status or "").strip().casefold()
-        if normalized in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
+        if normalized == "success":
+            blocked = await _block_unmatched_payout_success(
+                db, payout, str(wd_id or ""), normalized, event_data,
+            )
+            if blocked:
+                return blocked
             outcome = await __import__("wallet_finance").settle_wallet_send(
                 db, wallet_send, "completed", normalized,
                 source="moneyfusion", provider_id=payout.get("tokenPay"),
             )
             terminal = "completed"
-        elif normalized in {"failed", "rejected", "declined", "canceled", "cancelled", "expired"}:
+        elif normalized == "failed":
             outcome = await __import__("wallet_finance").settle_wallet_send(
                 db, wallet_send, "rejected", normalized,
                 source="moneyfusion", provider_id=payout.get("tokenPay"),
@@ -1526,13 +1562,15 @@ async def _apply_payout_status(
     wd = await db.withdrawals.find_one({"id": wd_id})
     if not wd:
         return {"handled": False, "reason": "withdrawal_not_found"}
-    status = str(status or "").strip().casefold()
-    if status in {"success", "successful", "succeeded", "completed", "paid", "confirmed"}:
-        status = "success"
-    elif status in {"failed", "rejected", "declined", "canceled", "cancelled", "expired"}:
-        status = "failed"
+    if normalized == "success" and wd.get("status") in ("failed", "rejected", "validated"):
+        return {"handled": False, "reason": "conflicting_terminal_status"}
+    blocked = await _block_unmatched_payout_success(
+        db, payout, str(wd_id or ""), normalized, event_data,
+    )
+    if blocked:
+        return blocked
     now = _now()
-    if status == "success":
+    if normalized == "success":
         result = await db.withdrawals.update_one(
             {"id": wd_id, "status": {"$nin": ["completed", "failed", "rejected", "validated"]}},
             {"$set": {"status": "completed", "gateway_status": "success",
@@ -1543,13 +1581,17 @@ async def _apply_payout_status(
             return {"handled": False, "reason": "conflicting_terminal_status"}
         await db.moneyfusion_payouts.update_one(
             {"wd_id": wd_id},
-            {"$set": {"status": "completed", "verified_status": status,
+            {"$set": {"status": "completed", "verified_status": normalized,
                       "verified_data": event_data, "completed_at": now, "updated_at": now,
-                      "status_reconciled_at": now}},
+                      "status_reconciled_at": now},
+             "$unset": {"last_reconcile_error": "", "last_reconcile_error_at": ""}},
         )
         await db.withdrawals.update_one(
             {"id": wd_id, "status": "completed"},
-            {"$unset": {"gateway_error": "", "gateway_error_code": ""}},
+            {"$unset": {
+                "gateway_error": "", "gateway_error_code": "",
+                "gateway_reconciliation_status": "",
+            }},
         )
         # Per-user markers make accounting re-entrant after a worker crash.
         if wd.get("status") not in ("failed", "rejected"):
@@ -1561,7 +1603,7 @@ async def _apply_payout_status(
         await _notify_payout_terminal(db, settled, "completed",
                                       push=bool(result.modified_count))
         return {"handled": True, "outcome": "completed", "changed": result.modified_count > 0}
-    if status == "failed":
+    if normalized == "failed":
         result = await db.withdrawals.update_one(
             {"id": wd_id, "status": {"$nin": ["completed", "failed", "rejected", "validated"]}},
             {"$set": {"status": "failed", "gateway_status": "failed",
@@ -1572,13 +1614,17 @@ async def _apply_payout_status(
             return {"handled": False, "reason": "conflicting_terminal_status"}
         await db.moneyfusion_payouts.update_one(
             {"wd_id": wd_id},
-            {"$set": {"status": "failed", "verified_status": status,
+            {"$set": {"status": "failed", "verified_status": normalized,
                       "verified_data": event_data, "failed_at": now, "updated_at": now,
-                      "status_reconciled_at": now}},
+                      "status_reconciled_at": now},
+             "$unset": {"last_reconcile_error": "", "last_reconcile_error_at": ""}},
         )
         await db.withdrawals.update_one(
             {"id": wd_id, "status": "failed"},
-            {"$unset": {"gateway_error": "", "gateway_error_code": ""}},
+            {"$unset": {
+                "gateway_error": "", "gateway_error_code": "",
+                "gateway_reconciliation_status": "",
+            }},
         )
         if wd.get("status") not in ("completed", "rejected"):
             await restore_profit_balance(
@@ -1591,13 +1637,17 @@ async def _apply_payout_status(
         return {"handled": True, "outcome": "failed", "changed": result.modified_count > 0}
     await db.moneyfusion_payouts.update_one(
         {"wd_id": wd_id},
-        {"$set": {"verified_status": status, "verified_data": event_data,
-                  "updated_at": now}},
+        {"$set": {"verified_status": normalized, "verified_data": event_data,
+                  "updated_at": now},
+         "$unset": {"last_reconcile_error": "", "last_reconcile_error_at": ""}},
     )
     await db.withdrawals.update_one(
         {"id": wd_id, "status": {"$nin": ["completed", "failed", "rejected", "validated"]}},
-        {"$set": {"gateway_status": status or "unknown", "updated_at": now},
-         "$unset": {"gateway_error": "", "gateway_error_code": ""}},
+        {"$set": {"gateway_status": normalized or "unknown", "updated_at": now},
+         "$unset": {
+             "gateway_error": "", "gateway_error_code": "",
+             "gateway_reconciliation_status": "",
+         }},
     )
     return {"handled": True, "outcome": "pending"}
 
@@ -1675,6 +1725,10 @@ async def reconcile_withdrawal(
                 "success" if payout.get("status") == "completed" else "failed",
                 payout.get("verified_data") or {},
                 prefer_withdrawal=True,
+            )
+            await db.moneyfusion_payouts.update_one(
+                {"wd_id": wd_id, "status": payout.get("status")},
+                {"$set": {"status_reconciled_at": _now()}},
             )
             return {
                 "ok": bool(outcome.get("handled")),

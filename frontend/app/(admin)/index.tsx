@@ -1303,10 +1303,16 @@ export default function AdminHome() {
                 const needsProviderVerification = activeWithdrawal && isAuto
                   && !w.admin_provider_verified_at
                   && (
-                    !!w.auto_dispatched || !!w.payout_id || !!w.btp_submission_claimed
+                    w.gateway_reconciliation_status === "required"
+                    || !!w.auto_dispatched || !!w.payout_id || !!w.btp_submission_claimed
                     || ["submitting", "pending", "unknown", "processing"].includes(w.gateway_status)
                     || ["dispatched", "processing", "unknown"].includes(w.status)
                   );
+                const verifiedMismatch = activeWithdrawal
+                  && String(w.gateway_error_code || "").startsWith("moneyfusion_verified_");
+                const reconciliationRequired = activeWithdrawal
+                  && isAuto
+                  && (w.gateway_reconciliation_status === "required" || verifiedMismatch);
                 const gwLabel = w.gateway === "biztranspay" ? "Biz-transPay"
                               : w.gateway === "moneyfusion" ? "MoneyFusion"
                               : (w.gateway || "");
@@ -1342,7 +1348,14 @@ export default function AdminHome() {
                   {isAuto ? (
                     <>
                       <KvRow k="Mode" v={`Automatique • ${gwLabel || "Passerelle"}`} />
-                      {(w.status === "validated" || w.status === "completed") ? (
+                      {reconciliationRequired ? (
+                        <KvRow
+                          k="Traitement"
+                          v={verifiedMismatch
+                            ? "⚠️ Rapprochement manuel requis"
+                            : "⚠️ Vérification du prestataire requise"}
+                        />
+                      ) : (w.status === "validated" || w.status === "completed") ? (
                         <KvRow k="Traitement" v="🟢 Validé automatiquement" />
                       ) : (w.status === "rejected" || w.status === "failed") ? (
                         <KvRow k="Traitement" v="🔴 Rejeté par la passerelle" />
@@ -1398,6 +1411,7 @@ export default function AdminHome() {
                       <KvRow k="Passerelle" v={gwLabel || "—"} />
                       {w.payout_id ? <KvRow k="ID passerelle" v={w.payout_id} copyable testID={`admin-copy-payoutid-${w.id}`} /> : null}
                       {w.gateway_status ? <KvRow k="Statut passerelle" v={w.gateway_status} /> : null}
+                      {verifiedMismatch ? <KvRow k="Décision locale" v="Non réglé — contrôler l’écart avant toute décision" /> : null}
                       {w.gateway_error ? <KvRow k="Erreur passerelle" v={String(w.gateway_error).slice(0, 200)} /> : null}
                       {w.gateway_error_code ? <KvRow k="Code erreur" v={w.gateway_error_code} /> : null}
                     </>

@@ -36,8 +36,23 @@ function harness(platform) {
     post: async () => ({ ticket: "test-ticket" }),
   };
   const messengerApi = {
-    conversations: async () => { calls.conversations++; return []; },
+    conversationsPage: async () => {
+      calls.conversations++;
+      return { items: [], next_cursor: null };
+    },
     capabilities: async () => ({}),
+  };
+  const conversationPagination = {
+    loadConversationPages: async (fetchPage, onPage, limit) => {
+      const page = await fetchPage(undefined, limit || 50);
+      await onPage(page.items);
+      return page.items;
+    },
+    mergeConversationRows: (existing, incoming) => {
+      const rows = new Map(existing.map(row => [row.id, row]));
+      incoming.forEach(row => rows.set(row.id, row));
+      return [...rows.values()];
+    },
   };
   const router = { replace: noop, push: noop, setParams: noop };
   const stubs = {
@@ -53,6 +68,7 @@ function harness(platform) {
     "@/src/api": { api, reportChatUnauthorized: noop },
     "@/src/utils/storage": { storage: { getItem: async (_key, fallback) => fallback, setItem: async () => true } },
     "./api": { messengerApi },
+    "./conversationPagination": conversationPagination,
     "./useConversations": {
       useConversations: () => ({
         items: [], loading: false, refresh: noop, setArchived: noop,

@@ -58,3 +58,14 @@ def test_admin_ui_validated_tab_includes_completed():
         "Regression: 'Validés' tab must include auto-dispatched 'completed' "
         "withdrawals (BTP webhook status)."
     )
+
+
+def test_moneyfusion_mismatch_is_explained_in_admin_and_user_withdrawal_history():
+    admin_src = ADMIN_UI.read_text()
+    user_src = (ADMIN_UI.parents[1] / "(app)" / "withdrawal.tsx").read_text()
+    assert 'w.gateway_reconciliation_status === "required"' in admin_src
+    assert "Rapprochement manuel requis" in admin_src
+    assert "Non réglé — contrôler l’écart avant toute décision" in admin_src
+    assert 'h.reconciliation_required ? "reconciliation_required" : h.status' in user_src
+    assert "h.reconciliation_message" in user_src
+    assert "Vérification requise" in user_src

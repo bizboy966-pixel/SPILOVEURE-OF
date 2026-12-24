@@ -196,9 +196,33 @@ def test_moneyfusion_verified_mismatch_is_specific_and_safe(
     assert withdrawal["status"] == "processing"
     assert withdrawal["gateway_status"] == "success"
     assert withdrawal["gateway_error_code"] == f"moneyfusion_{expected_code}"
+    assert withdrawal["gateway_reconciliation_status"] == "required"
     assert str(bad_value) not in withdrawal["gateway_error"]
     assert payout["last_reconcile_error"] == expected_code
-    assert run(db.users.find_one({"id": "member"}))["total_withdrawn"] == 0
+    user = run(db.users.find_one({"id": "member"}))
+    assert user["total_withdrawn"] == 0
+    assert user["balance_profit"] == 100
+    assert run(db.notifications.count_documents({"user_id": "member"})) == 0
+
+    import server
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=db)))
+    admin_row = next(
+        row for row in run(server.admin_list_withdrawals(request, status_filter="pending"))
+        if row["id"] == "wd-mf"
+    )
+    user_row = next(
+        row for row in run(server.my_withdrawals(
+            request, {"id": "member"}, refresh_provider=False,
+        ))
+        if row["id"] == "wd-mf"
+    )
+    assert admin_row["status"] == "processing"
+    assert admin_row["gateway_status"] == "success"
+    assert admin_row["gateway_reconciliation_status"] == "required"
+    assert expected_code in admin_row["gateway_error_code"]
+    assert user_row["status"] == "processing"
+    assert user_row["reconciliation_required"] is True
+    assert "bloqué pour vérification" in user_row["reconciliation_message"]
 
 
 def test_moneyfusion_webhook_mismatch_is_recorded_without_exposing_beneficiary(monkeypatch):
@@ -234,9 +258,74 @@ def test_moneyfusion_webhook_mismatch_is_recorded_without_exposing_beneficiary(m
     assert withdrawal["status"] == "processing"
     assert withdrawal["gateway_status"] == "success"
     assert withdrawal["gateway_error_code"] == "moneyfusion_verified_phone_mismatch"
+    assert withdrawal["gateway_reconciliation_status"] == "required"
     assert "99123456" not in withdrawal["gateway_error"]
     assert payout["last_reconcile_error"] == "verified_phone_mismatch"
-    assert run(db.users.find_one({"id": "member"}))["total_withdrawn"] == 0
+    user = run(db.users.find_one({"id": "member"}))
+    assert user["total_withdrawn"] == 0
+    assert user["balance_profit"] == 100
+    assert run(db.notifications.count_documents({"user_id": "member"})) == 0
+
+    import server
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=db)))
+    user_row = next(
+        row for row in run(server.my_withdrawals(
+            request, {"id": "member"}, refresh_provider=False,
+        ))
+        if row["id"] == "wd-mf"
+    )
+    assert user_row["reconciliation_required"] is True
+    assert user_row["reconciliation_message"]
+
+
+def test_moneyfusion_settlement_guard_rejects_success_without_matching_details():
+    db = _db()
+    _moneyfusion_rows(db)
+    payout = run(db.moneyfusion_payouts.find_one({"wd_id": "wd-mf"}, {"_id": 0}))
+
+    outcome = run(moneyfusion._apply_payout_status(
+        db, payout, "success", {
+            "tokenPay": "mf-token", "amount": 1, "phone": "90123456",
+            "method": "tmoney-tg", "status": "success",
+        },
+    ))
+
+    withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
+    user = run(db.users.find_one({"id": "member"}))
+    assert outcome["handled"] is False
+    assert outcome["outcome"] == "reconciliation_required"
+    assert outcome["reason"] == "verified_amount_mismatch"
+    assert withdrawal["status"] == "processing"
+    assert withdrawal["gateway_status"] == "success"
+    assert withdrawal["gateway_reconciliation_status"] == "required"
+    assert user["balance_profit"] == 100
+    assert user["total_withdrawn"] == 0
+    assert run(db.notifications.count_documents({"user_id": "member"})) == 0
+
+
+def test_moneyfusion_mismatch_does_not_settle_wallet_send_either():
+    db = _db()
+    _moneyfusion_rows(db)
+    payout = run(db.moneyfusion_payouts.find_one({"wd_id": "wd-mf"}, {"_id": 0}))
+    run(db.wallet_sends.insert_one({
+        "id": "wd-mf", "user_id": "member", "status": "pending",
+    }))
+
+    outcome = run(moneyfusion._apply_payout_status(
+        db, payout, "success", {
+            "tokenPay": "mf-token", "amount": 1, "phone": "90123456",
+            "method": "tmoney-tg", "status": "success",
+        },
+    ))
+
+    wallet_send = run(db.wallet_sends.find_one({"id": "wd-mf"}))
+    user = run(db.users.find_one({"id": "member"}))
+    assert outcome["handled"] is False
+    assert outcome["reason"] == "verified_amount_mismatch"
+    assert wallet_send["status"] == "pending"
+    assert user["balance_profit"] == 100
+    assert user["total_withdrawn"] == 0
+    assert run(db.notifications.count_documents({"user_id": "member"})) == 0
 
 
 def test_moneyfusion_nonterminal_provider_status_is_reflected_on_withdrawal(monkeypatch):
@@ -266,7 +355,13 @@ def test_moneyfusion_repairs_stale_withdrawal_from_verified_terminal_payout(monk
     _moneyfusion_rows(db, status="completed")
     run(db.moneyfusion_payouts.update_one(
         {"wd_id": "wd-mf"},
-        {"$set": {"verified_status": "paid"}},
+        {"$set": {
+            "verified_status": "paid",
+            "verified_data": {
+                "tokenPay": "mf-token", "amount": 2650, "phone": "90123456",
+                "method": "tmoney-tg", "status": "success",
+            },
+        }},
     ))
     verify = AsyncMock()
     monkeypatch.setattr(moneyfusion, "_verify_payout", verify)
@@ -289,7 +384,10 @@ def test_moneyfusion_settlement_supports_non_truthy_wallet_collection():
     payout = run(db.moneyfusion_payouts.find_one({"wd_id": "wd-mf"}, {"_id": 0}))
 
     outcome = run(moneyfusion._apply_payout_status(
-        _db_with_non_truthy_wallet_sends(db), payout, "paid", {},
+        _db_with_non_truthy_wallet_sends(db), payout, "paid", {
+            "tokenPay": "mf-token", "amount": 2650, "phone": "90123456",
+            "method": "tmoney-tg", "status": "paid",
+        },
     ))
     withdrawal = run(db.withdrawals.find_one({"id": "wd-mf"}))
 
