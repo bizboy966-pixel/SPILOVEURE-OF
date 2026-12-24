@@ -14,15 +14,17 @@ import { Platform, StyleSheet, Text, TouchableOpacity, View, Image, ActivityIndi
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "@/src/theme";
 import { api, resolveMediaUrl } from "@/src/api";
+import { FileUploadStatus } from "@/src/components/FileUploadStatus";
+import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 type Kind = "image" | "video" | "pdf" | "audio" | "apk";
 
 const ACCEPT: Record<Kind, string> = {
-  image: "image/jpeg,image/png,image/webp,image/gif,image/svg+xml",
-  video: "video/mp4,video/quicktime,video/webm,.m4v",
-  audio: "audio/mpeg,audio/wav,audio/aac,audio/mp4,audio/ogg",
-  pdf: "application/pdf",
-  apk: ".apk,application/vnd.android.package-archive",
+  image: UPLOAD_EXTENSIONS.admin.image.join(","),
+  video: UPLOAD_EXTENSIONS.admin.video.join(","),
+  audio: UPLOAD_EXTENSIONS.admin.audio.join(","),
+  pdf: UPLOAD_EXTENSIONS.admin.pdf.join(","),
+  apk: UPLOAD_EXTENSIONS.admin.apk.join(","),
 };
 
 const LABEL: Record<Kind, string> = {
@@ -130,8 +132,10 @@ export function MediaUploader({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState<number | null>(null);
   const [status, setStatus] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   const handleChoose = () => {
     if (Platform.OS !== "web") return; // web-only for now
@@ -140,9 +144,20 @@ export function MediaUploader({
 
   const handleFile = async (file: File | null | undefined) => {
     if (!file) return;
+    setSelectedFile(file);
     setErr(null);
+    setCanRetry(false);
+    const maxBytes = kind === "pdf" || kind === "audio" || kind === "apk"
+      ? UPLOAD_LIMITS.direct
+      : undefined;
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.admin[kind], maxBytes);
+    if (validationError) {
+      setStatus("Import refusé");
+      setErr(validationError);
+      return;
+    }
     setBusy(true);
-    setProgress(0);
+    setProgress(kind === "image" || kind === "video" ? 0 : null);
     setStatus(kind === "image" ? "Préparation de l’image…" : "Préparation du transfert…");
     try {
       if (kind === "image" || kind === "video") {
@@ -211,13 +226,24 @@ export function MediaUploader({
         setProgress(100);
         setStatus("Enregistré sur le serveur");
       } else {
-        const result = await api.upload<{ url: string }>("/admin/uploads", file);
+        const result = await api.upload<{ url: string }>(
+          "/admin/uploads",
+          file,
+          "file",
+          {},
+          (loaded, total) => {
+            const percent = total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null;
+            setProgress(percent);
+            setStatus("Envoi en cours");
+          },
+        );
         onChange(result.url);
         setProgress(100);
         setStatus("Enregistré sur le serveur");
       }
     } catch (e: any) {
-      setErr(e?.detail || e?.message || "Échec de l’import. Sélectionnez le même fichier pour reprendre.");
+      setCanRetry(true);
+      setErr(uploadErrorMessage(e, "Échec de l’import."));
     } finally {
       setBusy(false);
     }
@@ -260,14 +286,24 @@ export function MediaUploader({
       </View>
 
       {busy ? (
-        <View style={styles.progressWrap} accessibilityRole="progressbar" accessibilityValue={{ now: progress }}>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progress}%` }]} />
-          </View>
-          <Text style={styles.progressTxt}>{status} {progress}%</Text>
-        </View>
-      ) : status ? <Text style={styles.progressTxt}>{status}</Text> : null}
-      {err ? <Text style={styles.err}>{err}</Text> : null}
+        <FileUploadStatus file={selectedFile} status={status} progress={progress} testID={testID ? `${testID}-status` : undefined} />
+      ) : selectedFile ? (
+        <FileUploadStatus
+          file={selectedFile}
+          status={status}
+          progress={progress}
+          error={err}
+          onRetry={canRetry ? () => void handleFile(selectedFile) : undefined}
+          testID={testID ? `${testID}-status` : undefined}
+        />
+      ) : err ? <Text style={styles.err}>{err}</Text> : status ? <Text style={styles.progressTxt}>{status}</Text> : null}
+      <Text style={styles.hint}>
+        {kind === "video"
+          ? "MP4, MOV, WebM ou M4V. Transfert par blocs reprenable; limite selon le serveur."
+          : kind === "image"
+            ? "JPG, PNG, WebP, GIF ou SVG. Transfert par blocs reprenable; limite selon le serveur."
+            : `${UPLOAD_EXTENSIONS.admin[kind].join(", ")} · maximum ${UPLOAD_LIMITS.direct / (1024 * 1024)} Mo.`}
+      </Text>
 
       {url || assetId ? (
         <View style={styles.preview}>
@@ -323,10 +359,8 @@ const styles = StyleSheet.create({
   },
   clearTxt: { color: theme.colors.danger, fontWeight: "700", fontSize: 11 },
   err: { color: theme.colors.danger, fontSize: 11, marginTop: 4 },
-  progressWrap: { marginTop: 8 },
-  progressTrack: { height: 7, backgroundColor: theme.colors.border, borderRadius: 5, overflow: "hidden" },
-  progressFill: { height: "100%", backgroundColor: theme.colors.primary, borderRadius: 5 },
   progressTxt: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 4 },
+  hint: { color: theme.colors.textSecondary, fontSize: 10, marginTop: 4 },
   preview: {
     flexDirection: "row", alignItems: "center", gap: 10,
     backgroundColor: theme.colors.surfaceSecondary,

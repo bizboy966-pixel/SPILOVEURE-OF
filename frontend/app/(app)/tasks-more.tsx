@@ -13,6 +13,8 @@ import { useI18n } from "@/src/i18n";
 import { useFeatures } from "@/src/features";
 import { BottomNav } from "@/src/components/BottomNav";
 import { ChallengeCard, CurrentChallenge } from "@/src/components/tasks/ChallengeCard";
+import { FileUploadStatus } from "@/src/components/FileUploadStatus";
+import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 /**
  * TÂCHES → Voir plus (v17 — 2026-02-14).
@@ -39,6 +41,10 @@ export default function TasksMoreScreen() {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [proofErr, setProofErr] = useState<string | null>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofProgress, setProofProgress] = useState<number | null>(null);
+  const [proofStatus, setProofStatus] = useState("");
+  const [proofCanRetry, setProofCanRetry] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
@@ -63,18 +69,48 @@ export default function TasksMoreScreen() {
 
   const openTaskLink = (t: any) => {
     if (typeof window !== "undefined") window.open(t.link, "_blank");
-    setProofTask(t); setProofUrl(""); setProofErr(null);
+    setProofTask(t); setProofUrl(""); setProofErr(null); setProofFile(null); setProofProgress(null); setProofStatus(""); setProofCanRetry(false);
   };
-  const closeProof = () => { if (submitting || uploading) return; setProofTask(null); setProofUrl(""); setProofErr(null); };
+  const closeProof = () => {
+    if (submitting || uploading) return;
+    setProofTask(null); setProofUrl(""); setProofErr(null); setProofFile(null);
+    setProofProgress(null); setProofStatus(""); setProofCanRetry(false);
+  };
   const pickScreenshot = () => { if (Platform.OS !== "web") return; fileInputRef.current?.click(); };
   const handleFile = async (file: File | null | undefined) => {
     if (!file) return;
-    if (!file.type.startsWith("image/")) { setProofErr("Le fichier doit être une image (capture d'écran)."); return; }
-    setProofErr(null); setUploading(true);
+    setProofFile(file);
+    setProofErr(null);
+    setProofCanRetry(false);
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image, UPLOAD_LIMITS.direct);
+    if (validationError) {
+      setProofStatus("Import refusé");
+      setProofProgress(null);
+      setProofErr(validationError);
+      return;
+    }
+    setProofStatus("Préparation de la capture…");
+    setProofProgress(null);
+    setUploading(true);
     try {
-      const r = await api.upload<{ url: string }>("/user/uploads", file);
+      const r = await api.upload<{ url: string }>(
+        "/user/uploads",
+        file,
+        "file",
+        {},
+        (loaded, total) => {
+          setProofStatus("Envoi en cours");
+          setProofProgress(total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null);
+        },
+      );
       setProofUrl(r.url);
-    } catch (e: any) { setProofErr(e?.detail || "Échec de l'envoi de la capture."); }
+      setProofStatus("Importé sur le serveur");
+      setProofProgress(100);
+    } catch (error: any) {
+      setProofStatus("Échec de l’import");
+      setProofErr(uploadErrorMessage(error, "Échec de l’envoi de la capture."));
+      setProofCanRetry(![400, 413, 415, 422].includes(error?.status));
+    }
     finally { setUploading(false); }
   };
   const submitProof = async () => {
@@ -88,7 +124,7 @@ export default function TasksMoreScreen() {
         const conf = r.ai ? ` (IA : ${(r.ai.confidence * 100).toFixed(0)}%)` : "";
         window.alert(translate("tasks_more.success", { confirmation: conf, reward: r.credited }));
       }
-      setProofTask(null); setProofUrl(""); load();
+      setProofTask(null); setProofUrl(""); setProofFile(null); setProofProgress(null); setProofStatus(""); setProofCanRetry(false); load();
     } catch (e: any) { setProofErr(e?.detail || "Impossible de valider la tâche."); }
     finally { setSubmitting(false); }
   };
@@ -228,13 +264,23 @@ export default function TasksMoreScreen() {
               {uploading ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="cloud-upload-outline" size={16} color="#fff" />}
               <Text style={styles.uploadTxt}>{uploading ? translate("tasks_more.uploading") : proofUrl ? translate("tasks_more.replace") : translate("tasks_more.upload")}</Text>
             </TouchableOpacity>
+            <Text style={styles.modalStep}>JPG, PNG, WebP ou GIF · maximum 100 Mo.</Text>
             {proofUrl && previewUri ? (
               <View style={styles.previewBox}>
                 <Image source={{ uri: previewUri }} style={styles.previewImg} resizeMode="cover" />
                 <Text style={styles.previewOk}>{translate("tasks_more.ready")}</Text>
               </View>
             ) : null}
-            {proofErr ? <Text style={styles.errTxt}>{proofErr}</Text> : null}
+            {proofFile ? (
+              <FileUploadStatus
+                file={proofFile}
+                status={proofStatus}
+                progress={proofProgress}
+                error={proofErr}
+                onRetry={proofCanRetry ? () => void handleFile(proofFile) : undefined}
+                testID="proof-upload-status"
+              />
+            ) : proofErr ? <Text style={styles.errTxt}>{proofErr}</Text> : null}
             <View style={styles.modalActions}>
               <TouchableOpacity onPress={closeProof} style={styles.cancelBtn} disabled={submitting || uploading} testID="proof-cancel-btn">
                 <Text style={styles.cancelTxt}>{translate("tasks_more.cancel")}</Text>
@@ -245,7 +291,13 @@ export default function TasksMoreScreen() {
             </View>
             {Platform.OS === "web" && (
               // @ts-ignore raw html input on web only
-              <input ref={fileInputRef as any} type="file" accept="image/*" style={{ display: "none" }} onChange={(e: any) => handleFile(e?.target?.files?.[0])} />
+              <input
+                ref={fileInputRef as any}
+                type="file"
+                accept={UPLOAD_EXTENSIONS.user.image.join(",")}
+                style={{ display: "none" }}
+                onChange={(e: any) => { const file = e?.target?.files?.[0]; e.target.value = ""; void handleFile(file); }}
+              />
             )}
           </View>
         </View>
