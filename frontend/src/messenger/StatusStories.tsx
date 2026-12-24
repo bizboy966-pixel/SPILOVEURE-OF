@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Animated, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
@@ -6,6 +6,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
+import { isCachedMediaUrl } from "./mediaCache";
 import type { ChatStatus } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 import ChatCameraModal from "./ChatCameraModal";
@@ -52,6 +53,9 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const [openAuthorId, setOpenAuthorId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [mediaUrl, setMediaUrl] = useState("");
+  const [mediaReadyStoryId, setMediaReadyStoryId] = useState<string | null>(null);
+  const [mediaLoadErrorStoryId, setMediaLoadErrorStoryId] = useState<string | null>(null);
+  const [mediaRetry, setMediaRetry] = useState(0);
   const [paused, setPaused] = useState(false);
   const [storyProgress, setStoryProgress] = useState(0);
   const [viewersOpen, setViewersOpen] = useState(false);
@@ -97,6 +101,16 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const uploadInput = useRef<HTMLInputElement | null>(null);
   const videoHost = useRef<View | null>(null);
   const audioHost = useRef<View | null>(null);
+  const markMediaReady = useCallback((storyId: string) => {
+    if (currentStoryId.current !== storyId) return;
+    setMediaReadyStoryId(storyId);
+    setMediaLoadErrorStoryId(null);
+  }, []);
+  const markMediaLoadFailed = useCallback((storyId: string) => {
+    if (currentStoryId.current !== storyId) return;
+    setMediaReadyStoryId(null);
+    setMediaLoadErrorStoryId(storyId);
+  }, []);
 
   const load = async () => {
     try { setItems(await api.get<ChatStatus[]>("/messenger/statuses")); setError(""); }
@@ -139,6 +153,8 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   const story = selectedGroup?.statuses[activeIndex];
   currentStoryId.current = story?.id || null;
   const media = story?.attachments?.[0];
+  const mediaReady = !media || mediaReadyStoryId === story?.id;
+  const mediaLoadFailed = mediaLoadErrorStoryId === story?.id;
   const holdStory = () => {
     if (!story) return;
     heldStoryId.current = story.id;
@@ -205,32 +221,47 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
   }, [story?.id]);
 
   useEffect(() => {
-    if (!media) { setMediaUrl(""); return; }
+    const storyId = story?.id;
+    if (!media || !storyId) {
+      setMediaUrl("");
+      setMediaReadyStoryId(null);
+      setMediaLoadErrorStoryId(null);
+      return;
+    }
     let active = true;
     let objectUrl = "";
+    setMediaUrl("");
+    setMediaReadyStoryId(null);
+    setMediaLoadErrorStoryId(null);
     protectedFileUrl(media.id, {
+      cache: !media.view_once,
       scope: "stories",
       mime: media.mime,
       name: media.name,
+      stream: false,
       viewOnce: Boolean(media.view_once),
       userId,
     }).then(url => {
       objectUrl = url;
       if (active) setMediaUrl(url);
-      else URL.revokeObjectURL(url);
-    }).catch(() => { if (active) setMediaUrl(""); });
+      else if (url.startsWith("blob:") && !isCachedMediaUrl(url)) URL.revokeObjectURL(url);
+    }).catch(() => {
+      if (active) {
+        setMediaUrl("");
+        markMediaLoadFailed(storyId);
+      }
+    });
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl?.startsWith("blob:") && !isCachedMediaUrl(objectUrl)) URL.revokeObjectURL(objectUrl);
     };
-  }, [media?.id, media?.mime, media?.name, media?.view_once, userId]);
+  }, [media, media?.id, media?.mime, media?.name, media?.view_once, userId, mediaRetry, markMediaLoadFailed, story?.id]);
 
   useEffect(() => {
     const host = videoHost.current as unknown as HTMLElement | null;
     if (!story || !mediaUrl || !media?.mime.startsWith("video/") || Platform.OS !== "web" || !host) return;
     const video = document.createElement("video");
     videoElement.current = video;
-    video.src = mediaUrl;
     video.controls = true;
     video.autoplay = true;
     video.playsInline = true;
@@ -238,38 +269,45 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     video.style.maxHeight = "72vh";
     video.style.objectFit = "contain";
     video.onended = () => advance();
+    video.onloadeddata = () => markMediaReady(story.id);
+    video.onerror = () => markMediaLoadFailed(story.id);
+    video.src = mediaUrl;
     host.replaceChildren(video);
     return () => {
       video.pause();
+      video.onloadeddata = null;
+      video.onerror = null;
       video.removeAttribute("src");
       video.load();
       host.replaceChildren();
     };
-  }, [story?.id, media?.mime, mediaUrl]);
+  }, [story?.id, media?.mime, mediaUrl, markMediaReady, markMediaLoadFailed]);
 
   useEffect(() => {
     const host = audioHost.current as unknown as HTMLElement | null;
     if (!story || !mediaUrl || !media?.mime.startsWith("audio/") || Platform.OS !== "web" || !host) return;
     const audio = document.createElement("audio");
     audioElement.current = audio;
-    audio.src = mediaUrl;
     audio.controls = true;
     audio.autoplay = true;
     audio.preload = "metadata";
     audio.style.width = "100%";
     audio.onended = () => advance();
-    audio.onerror = () => setError("Impossible de lire l’audio de ce statut.");
+    audio.onloadeddata = () => markMediaReady(story.id);
+    audio.onerror = () => markMediaLoadFailed(story.id);
+    audio.src = mediaUrl;
     host.replaceChildren(audio);
     return () => {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
       audio.onended = null;
+      audio.onloadeddata = null;
       audio.onerror = null;
       if (audioElement.current === audio) audioElement.current = null;
       host.replaceChildren();
     };
-  }, [story?.id, media?.mime, mediaUrl]);
+  }, [story?.id, media?.mime, mediaUrl, markMediaReady, markMediaLoadFailed]);
 
   useEffect(() => {
     if (Platform.OS !== "web" || !story) return;
@@ -436,7 +474,13 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
     setStoryProgress(0);
   }, [story?.id]);
   useEffect(() => {
-    if (!story || !openAuthorId || paused || media?.mime.startsWith("video/") || media?.mime.startsWith("audio/")) return;
+    if (
+      !story || !openAuthorId || paused
+      || (media && mediaReadyStoryId !== story.id)
+      || mediaLoadErrorStoryId === story.id
+      || media?.mime.startsWith("video/")
+      || media?.mime.startsWith("audio/")
+    ) return;
     const startedAt = Date.now() - progressRef.current * 6000;
     const timer = setInterval(() => {
       const next = Math.min(1, (Date.now() - startedAt) / 6000);
@@ -448,7 +492,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
       }
     }, 80);
     return () => clearInterval(timer);
-  }, [story?.id, openAuthorId, activeIndex, paused, media?.mime]);
+  }, [story?.id, openAuthorId, activeIndex, paused, media?.mime, mediaReadyStoryId, mediaLoadErrorStoryId]);
 
   const openGroup = (authorId: string) => {
     const group = groups.find(item => item.authorId === authorId);
@@ -1160,8 +1204,16 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
           onTouchEnd={handleStoryTouchEnd}
           onTouchCancel={resumeStory}
         >
-          {media?.mime.startsWith("image/") && mediaUrl ? <Image source={{ uri: mediaUrl }} style={styles.storyMedia} resizeMode="contain" /> : null}
-          {media?.mime.startsWith("video/") && <View ref={videoHost} style={styles.videoHost}>{!mediaUrl && <ActivityIndicator color="#fff" />}</View>}
+          {media?.mime.startsWith("image/") && mediaUrl ? (
+            <Image
+              source={{ uri: mediaUrl }}
+              style={styles.storyMedia}
+              resizeMode="contain"
+              onLoad={() => story && markMediaReady(story.id)}
+              onError={() => story && markMediaLoadFailed(story.id)}
+            />
+          ) : null}
+          {media?.mime.startsWith("video/") && <View ref={videoHost} style={styles.videoHost} />}
           {media?.mime.startsWith("audio/") && <View style={styles.audioStory}>
             {story?.music_display === "vinyl" && (
               <Animated.View
@@ -1176,7 +1228,7 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
             <Text style={styles.audioTitle}>{story?.music_title || story?.attachments[0]?.name || "Message vocal"}</Text>
             {!!story?.music_artist && <Text style={styles.audioArtist}>{story.music_artist}</Text>}
             {story?.music_display === "lyrics" && !!story.music_lyrics && <Text style={styles.audioLyrics}>{story.music_lyrics}</Text>}
-            <View ref={audioHost} style={styles.audioHost}>{!mediaUrl && <ActivityIndicator color="#fff" />}</View>
+            <View ref={audioHost} style={styles.audioHost} />
           </View>}
           {!media && <Text style={[styles.storyText, {
             fontFamily: story?.font_style === "serif" ? "serif" : story?.font_style === "mono" ? "monospace" : undefined,
@@ -1184,6 +1236,33 @@ export default function StatusStories({ userId, userPhoto, version = 0, requeste
           {!!story?.text && !!media && <Text style={styles.storyCaption}>{story.text}</Text>}
           <TouchableOpacity style={styles.leftTap} onPress={leftTap} accessibilityLabel="Statut précédent" />
           <TouchableOpacity style={styles.rightTap} onPress={rightTap} accessibilityLabel="Statut suivant" />
+          {media && !mediaReady && !mediaLoadFailed
+            && (Platform.OS === "web" || media.mime.startsWith("image/")) ? (
+            <View pointerEvents="none" style={styles.mediaLoadingOverlay} testID="status-media-loading">
+              <ActivityIndicator color="#fff" size="large" />
+              <Text style={styles.mediaLoadingText}>Préparation du statut…</Text>
+            </View>
+          ) : null}
+          {mediaLoadFailed && story ? (
+            <View style={styles.mediaErrorOverlay} testID="status-media-error">
+              <Ionicons name="cloud-offline-outline" size={32} color="#fff" />
+              <Text style={styles.mediaErrorText}>Ce média n’a pas pu être chargé.</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setMediaUrl("");
+                  setMediaLoadErrorStoryId(null);
+                  setMediaRetry(value => value + 1);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Réessayer de charger le statut"
+                style={styles.mediaRetryButton}
+                testID="status-media-retry"
+              >
+                <Ionicons name="refresh" size={16} color="#fff" />
+                <Text style={styles.mediaRetryText}>Réessayer</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           {paused && <View pointerEvents="none" style={styles.pauseMark}><Ionicons name="pause" size={22} color="#fff" /></View>}
         </Pressable>
          {story?.author_id === userId
@@ -1284,6 +1363,12 @@ const styles = StyleSheet.create({
   viewerName: { color: "#fff", fontSize: 13, fontWeight: "900" }, viewerTime: { color: "rgba(255,255,255,.7)", fontSize: 10, marginTop: 2 },
   storyContent: { flex: 1, alignItems: "center", justifyContent: "center", position: "relative", padding: 14 },
   storyMedia: { width: "100%", height: "78%" }, videoHost: { width: "100%", alignItems: "center", justifyContent: "center" },
+  mediaLoadingOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 3, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "rgba(0,0,0,.22)" },
+  mediaLoadingText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  mediaErrorOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 4, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 28, backgroundColor: "rgba(11,18,32,.94)" },
+  mediaErrorText: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center" },
+  mediaRetryButton: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 15, borderRadius: 22, backgroundColor: blue },
+  mediaRetryText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   storyText: { color: "#fff", fontSize: 27, lineHeight: 36, fontWeight: "800", textAlign: "center", paddingHorizontal: 24 },
   storyCaption: { color: "#fff", fontSize: 15, lineHeight: 21, textAlign: "center", paddingHorizontal: 12, paddingTop: 10 },
   audioStory: { width: "100%", maxWidth: 380, alignItems: "center", justifyContent: "center", gap: 13, paddingHorizontal: 18 },

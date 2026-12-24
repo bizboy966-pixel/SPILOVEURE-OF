@@ -17,7 +17,15 @@ export type ChatUser = {
   bio?: string;
   profile_photo?: string;
 };
-type ChatContextType = { user: ChatUser | null; loading: boolean; sessionExpired: boolean; refresh: () => Promise<ChatUser | null>; logout: () => Promise<void> };
+type ChatContextType = {
+  user: ChatUser | null;
+  loading: boolean;
+  sessionExpired: boolean;
+  refresh: () => Promise<ChatUser | null>;
+  activateAccount: (sessionId: string) => Promise<ChatUser | null>;
+  removeAccount: (sessionId: string, userId: string) => Promise<ChatUser | null>;
+  logout: () => Promise<void>;
+};
 const ChatContext = createContext<ChatContextType | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
@@ -25,10 +33,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
   const userRef = useRef<ChatUser | null>(null);
+  const refreshSequence = useRef(0);
   userRef.current = user;
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     try {
       const state = await api.get<{ user: ChatUser }>("/identity/chat/session", { auth: false, credentials: "include" });
+      if (sequence !== refreshSequence.current) return userRef.current;
       const chatUser = {
         ...state.user,
         account_username: state.user.username,
@@ -39,6 +50,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setSessionExpired(false);
       return chatUser;
     } catch (error: any) {
+      if (sequence !== refreshSequence.current) return userRef.current;
       if (error?.status === 401) {
         const previousUserId = userRef.current?.id;
         if (previousUserId) await clearChatOfflineCache(previousUserId);
@@ -51,12 +63,46 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return userRef.current;
     }
   }, []);
+  const mutateAccount = useCallback(async (operation: () => Promise<unknown>) => {
+    refreshSequence.current += 1;
+    setUser(null);
+    setLoading(true);
+    setSessionExpired(false);
+    try {
+      await operation();
+      return await refresh();
+    } catch (error) {
+      await refresh();
+      throw error;
+    } finally {
+      setLoading(false);
+    }
+  }, [refresh]);
+  const activateAccount = useCallback(
+    (sessionId: string) => mutateAccount(() => api.post(
+      `/identity/chat/accounts/${encodeURIComponent(sessionId)}/activate`,
+      undefined,
+      { auth: false, credentials: "include" },
+    )),
+    [mutateAccount],
+  );
+  const removeAccount = useCallback(
+    (sessionId: string, userId: string) => mutateAccount(async () => {
+      await api.delete(
+        `/identity/chat/accounts/${encodeURIComponent(sessionId)}`,
+        { auth: false, credentials: "include" },
+      );
+      await clearChatOfflineCache(userId);
+    }),
+    [mutateAccount],
+  );
   useEffect(() => { refresh().finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => {
     setChatUnauthorizedHandler(() => { void refresh(); });
     return () => setChatUnauthorizedHandler(null);
   }, [refresh]);
   const logout = useCallback(async () => {
+    refreshSequence.current += 1;
     try { await api.post("/identity/chat/logout", undefined, { auth: false, credentials: "include" }); }
     finally {
       if (userRef.current?.id) await clearChatOfflineCache(userRef.current.id);
@@ -66,7 +112,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setSessionExpired(false);
     }
   }, []);
-  return <ChatContext.Provider value={{ user, loading, sessionExpired, refresh, logout }}>{children}</ChatContext.Provider>;
+  return <ChatContext.Provider value={{ user, loading, sessionExpired, refresh, activateAccount, removeAccount, logout }}>{children}</ChatContext.Provider>;
 }
 export function useChat() {
   const context = useContext(ChatContext);

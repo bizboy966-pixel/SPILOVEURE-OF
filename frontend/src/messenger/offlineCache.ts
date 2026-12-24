@@ -296,7 +296,7 @@ export async function clearChatOfflineCache(userId: string): Promise<void> {
   for (const key of [...memoryMessages.keys()]) {
     if (key.startsWith(`${userId}::`)) memoryMessages.delete(key);
   }
-  void clearPersistentMediaCache();
+  void clearPersistentMediaCache(userId);
   await storage.setItem(revokedKey(userId), "true");
   const conversations = await readJson<string[]>(indexKey(userId), []);
   await Promise.all([

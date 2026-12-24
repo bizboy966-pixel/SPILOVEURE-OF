@@ -201,8 +201,9 @@ export function useConversations(currentUserId?: string) {
         if (!base) throw new Error("Adresse du serveur Chat non configurée.");
         const wsBase = base.replace(/^http/, "ws").replace(/\/$/, "");
         socket = new WebSocket(`${wsBase}/api/messenger/ws?ticket=${encodeURIComponent(ticket)}`);
-        socket.onopen = () => { attempt = 0; setVersion(v => v + 1); refresh(); };
+        socket.onopen = () => { if (stopped) return; attempt = 0; setVersion(v => v + 1); refresh(); };
         socket.onmessage = (event) => {
+          if (stopped) return;
           try {
             const data = JSON.parse(event.data);
             if (data.type === "read" && data.conversation_id && data.user_id && data.read_at) {
@@ -242,6 +243,7 @@ export function useConversations(currentUserId?: string) {
           } catch { /* ignore malformed event */ }
         };
         socket.onclose = event => {
+          if (stopped) return;
           if (event.code === 4401 || event.code === 4403) {
             reportChatUnauthorized();
           }

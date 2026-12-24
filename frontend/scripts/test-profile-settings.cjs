@@ -53,16 +53,22 @@ test("sessions, personal data, privacy and existing notification controls remain
   assert.match(panel, /SPV@\{user\.username\}/);
 });
 
-test("device settings preserve the current session, close other sessions, and avoid fake QR pairing", () => {
+test("device settings can disconnect the current account and remote sessions", () => {
   const panel = read("ProfileSettingsPanel.tsx");
   const devices = read("ConnectedDevicesSettingsPanel.tsx");
   assert.match(panel, /<ConnectedDevicesSettingsPanel/);
   assert.match(panel, /const otherSessions = sessions\.filter\(session => !session\.current\)/);
   assert.match(panel, /api\.delete\(`\/identity\/chat\/sessions\/\$\{encodeURIComponent\(session\.id\)\}/);
+  assert.match(panel, /if \(target\?\.current\)/);
+  assert.match(panel, /removeAccountFromDevice\(id, user\.id\)/);
   assert.match(devices, /currentSession = sessions\.find\(\(session\) => session\.current\)/);
+  assert.match(devices, /testID="revoke-current-session-button"/);
   assert.match(devices, /testID="close-other-sessions-button"/);
   assert.match(devices, /QR n’est pas encore disponible/);
   assert.match(devices, /accessibilityState=\{\{ disabled: true \}\}/);
+  const privacy = read("PrivacySecuritySettings.tsx");
+  assert.match(privacy, /const disconnectSession = async \(session: Session\)/);
+  assert.match(privacy, /testID=\{`privacy-session-revoke-\$\{session\.id\}`\}/);
 });
 
 test("profile settings content clears the fixed navigation and masks the email", () => {

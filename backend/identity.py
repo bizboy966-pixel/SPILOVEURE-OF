@@ -16,9 +16,11 @@ from pymongo.errors import DuplicateKeyError
 from auth import create_access_token, hash_password, verify_password
 from email_delivery import MailUnavailable, VerificationEmailSender
 from identity_core import (
-    CHAT_SESSION_ACTIVE_WINDOW, COOKIE, bearer_identity, check_origin, cookie_identity,
-    cookie_secure, device_label, device_model_name, digest, establish_chat, identity, now, rate_limit, remote_key,
-    renew_chat, require_chat, safe_user, state,
+    CHAT_SESSION_ACTIVE_WINDOW, COOKIE, DEVICE_COOKIE, MAX_CHAT_ACCOUNTS,
+    bearer_identity, chat_device_for_request, check_origin, cookie_identity,
+    cookie_secure, device_label, device_model_name, digest, ensure_chat_device,
+    establish_chat, identity, now, rate_limit, remote_key, renew_chat, require_chat,
+    safe_user, session_row, state,
 )
 from identity_policy import (
     activated, chat_access_allowed, email_verified, isolated_chat_preview_enabled,
@@ -28,6 +30,8 @@ from levels import COUNTRIES
 from push_notifications import TokenIn, register_push_token
 from referral_defaults import registration_sponsor
 from password_recovery import router as recovery_router
+from account_login import login_account
+from models import LoginIn
 
 def no_store(response: Response):
     response.headers["Cache-Control"] = "no-store, private"
@@ -239,6 +243,200 @@ async def chat_session(request: Request, response: Response, user=Depends(requir
     return await state(request, full_user)
 
 
+def _chat_session_record(request: Request, user, device_id: str):
+    timestamp = now()
+    secret = secrets.token_urlsafe(32)
+    session = {
+        "id": secrets.token_urlsafe(18), "digest": digest(secret),
+        "user_id": user["id"], "email_digest": digest(user["email"].lower()),
+        "device_id": device_id,
+        "device": request.headers.get("user-agent", "Appareil inconnu")[:240],
+        "created_at": timestamp, "last_seen": timestamp,
+        "expires_at": timestamp + 30 * timedelta(days=1),
+        "absolute_expires_at": timestamp + 90 * timedelta(days=1), "revoked": False,
+    }
+    model_name = device_model_name(
+        session["device"], request.headers.get("x-spv-device-name"),
+    )
+    if model_name:
+        session["device_name"] = model_name
+    app_platform = request.headers.get("x-spv-app-platform", "").strip().lower()
+    if app_platform in ("android", "ios"):
+        session["app_platform"] = app_platform
+    return session
+
+
+async def _attach_account_session(request: Request, response: Response, device, user, *, activate=False):
+    db = request.app.state.db
+    session = _chat_session_record(request, user, device["id"])
+    await db.identity_chat_sessions.insert_one(session)
+    update = {"$addToSet": {"session_ids": session["id"], "user_ids": user["id"]}}
+    if activate:
+        update["$set"] = {"active_session_id": session["id"]}
+    result = await db.identity_chat_devices.update_one({
+        "id": device["id"], "revoked": False,
+        "expires_at": {"$gt": now()},
+        "$expr": {"$and": [
+            {"$lt": [{"$size": {"$ifNull": ["$session_ids", []]}}, MAX_CHAT_ACCOUNTS]},
+            {"$eq": [{"$in": [user["id"], {"$ifNull": ["$user_ids", []]}]}, False]},
+        ]},
+    }, update)
+    if result.modified_count != 1:
+        await db.identity_chat_sessions.update_one(
+            {"id": session["id"]}, {"$set": {"revoked": True}},
+        )
+        raise HTTPException(409, "Le compte est déjà ajouté ou les quatre places sont occupées.")
+    await db.users.update_one(
+        {"id": user["id"], "chat_opened_at": {"$in": [None, ""]}},
+        {"$set": {"chat_opened_at": now().isoformat()}},
+    )
+    return session
+
+
+async def _prune_device_sessions(db, device):
+    session_ids = device.get("session_ids", [])
+    rows = await db.identity_chat_sessions.find({
+        "id": {"$in": session_ids}, "device_id": device["id"], "revoked": False,
+    }).to_list(MAX_CHAT_ACCOUNTS)
+    invalid_ids = []
+    invalid_user_ids = []
+    for session in rows:
+        if not await session_row(db, session["id"]):
+            invalid_ids.append(session["id"])
+            invalid_user_ids.append(session["user_id"])
+    missing_ids = set(session_ids) - {row["id"] for row in rows}
+    invalid_ids.extend(missing_ids)
+    if invalid_ids:
+        await db.identity_chat_devices.update_one(
+            {"id": device["id"]},
+            {"$pullAll": {"session_ids": invalid_ids, "user_ids": invalid_user_ids}},
+        )
+        device = await db.identity_chat_devices.find_one({"id": device["id"]}) or device
+    return device
+
+
+@router.get("/chat/accounts")
+async def chat_accounts(request: Request, response: Response, user=Depends(require_chat)):
+    db = request.app.state.db
+    current = await cookie_identity(request)
+    if not current:
+        raise HTTPException(401, "Session Chat expirée. Veuillez vous reconnecter au Chat.")
+    device = await ensure_chat_device(request, response, current[0], current[1])
+    device = await _prune_device_sessions(db, device)
+    request.state.chat_device_id = device["id"]
+    session_ids = device.get("session_ids", [])
+    rows = await db.identity_chat_sessions.find({
+        "id": {"$in": session_ids}, "device_id": device["id"], "revoked": False,
+    }).sort("created_at", 1).to_list(MAX_CHAT_ACCOUNTS)
+    accounts = []
+    for row in rows:
+        authenticated = await session_row(db, row["id"])
+        if not authenticated:
+            continue
+        account = safe_user(authenticated[1])
+        accounts.append({
+            "session_id": row["id"], "user": account,
+            "active": row["id"] == device.get("active_session_id"),
+        })
+    return {"accounts": accounts, "limit": MAX_CHAT_ACCOUNTS}
+
+
+class AddChatAccountIn(BaseModel):
+    identifier: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/chat/accounts", status_code=201)
+async def add_chat_account(data: AddChatAccountIn, request: Request, response: Response, user=Depends(require_chat)):
+    db = request.app.state.db
+    current = await cookie_identity(request)
+    if not current:
+        raise HTTPException(401, "Session Chat expirée. Veuillez vous reconnecter au Chat.")
+    device = await ensure_chat_device(request, response, current[0], current[1])
+    device = await _prune_device_sessions(db, device)
+    # Reuse the platform's identifier and duplicate-identity-safe password
+    # verification. The returned main token is deliberately discarded.
+    authenticated = await login_account(LoginIn(identifier=data.identifier, password=data.password), request)
+    account_user = await db.users.find_one({"id": authenticated.user.get("id")})
+    if (not account_user or account_user["id"] == user["id"]
+            or account_user.get("status") in ("banned", "blocked", "deleted")
+            or not chat_access_allowed(account_user)):
+        raise HTTPException(403, "Ce compte ne peut pas ouvrir une session SPILOVEURE Chat.")
+    await _attach_account_session(request, response, device, account_user)
+    return {"ok": True, "account": safe_user(account_user)}
+
+
+@router.post("/chat/accounts/{session_id}/activate")
+async def activate_chat_account(session_id: str, request: Request, response: Response, user=Depends(require_chat)):
+    device = await chat_device_for_request(request)
+    if not device:
+        raise HTTPException(401, "La liste des comptes de cet appareil n’est plus disponible.")
+    row = await request.app.state.db.identity_chat_sessions.find_one({
+        "id": session_id, "device_id": device["id"], "revoked": False,
+    })
+    if not row or not await session_row(request.app.state.db, session_id):
+        raise HTTPException(404, "Ce compte n’est plus disponible sur cet appareil.")
+    result = await request.app.state.db.identity_chat_devices.update_one(
+        {"id": device["id"], "session_ids": session_id, "revoked": False},
+        {"$set": {"active_session_id": session_id}},
+    )
+    if result.modified_count != 1 and device.get("active_session_id") != session_id:
+        raise HTTPException(409, "Le compte n’a pas pu être sélectionné. Actualisez la liste.")
+    if device.get("active_session_id") != session_id:
+        await request.app.state.db.push_tokens.delete_many({
+            "chat_session_id": device.get("active_session_id"),
+        })
+    return {"ok": True, "user_id": row["user_id"]}
+
+
+@router.delete("/chat/accounts/{session_id}")
+async def remove_chat_account(session_id: str, request: Request, response: Response, user=Depends(require_chat)):
+    device = await chat_device_for_request(request)
+    if not device:
+        raise HTTPException(401, "La liste des comptes de cet appareil n’est plus disponible.")
+    db = request.app.state.db
+    row = await db.identity_chat_sessions.find_one({
+        "id": session_id, "device_id": device["id"], "revoked": False,
+    })
+    if not row or session_id not in device.get("session_ids", []):
+        raise HTTPException(404, "Ce compte n’est plus disponible sur cet appareil.")
+    await db.identity_chat_sessions.update_one(
+        {"id": session_id, "device_id": device["id"]},
+        {"$set": {"revoked": True}},
+    )
+    await db.push_tokens.delete_many({
+        "user_id": row["user_id"], "chat_session_id": session_id,
+    })
+    remaining = [value for value in device.get("session_ids", []) if value != session_id]
+    if not remaining:
+        await db.identity_chat_devices.delete_one({"id": device["id"]})
+        response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        return {"ok": True, "active_session_id": None}
+
+    next_active = device.get("active_session_id")
+    if next_active == session_id or next_active not in remaining:
+        next_active = None
+        for candidate_id in remaining:
+            candidate = await session_row(db, candidate_id)
+            if candidate:
+                next_active = candidate_id
+                break
+        if not next_active:
+            await db.identity_chat_devices.delete_one({"id": device["id"]})
+            response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+            response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+            return {"ok": True, "active_session_id": None}
+    await db.identity_chat_devices.update_one(
+        {"id": device["id"]},
+        {"$pull": {"session_ids": session_id, "user_ids": row["user_id"]},
+         "$set": {"active_session_id": next_active}},
+    )
+    if session_id == device.get("active_session_id") and request.cookies.get(COOKIE):
+        response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+    return {"ok": True, "active_session_id": next_active}
+
+
 @router.get("/chat/sessions")
 async def chat_sessions(request: Request, user=Depends(require_chat)):
     db = request.app.state.db
@@ -271,12 +469,32 @@ async def chat_sessions(request: Request, user=Depends(require_chat)):
 
 @router.delete("/chat/sessions/{session_id}")
 async def revoke_session(session_id: str, request: Request, response: Response, user=Depends(require_chat)):
-    result = await request.app.state.db.identity_chat_sessions.update_one(
+    db = request.app.state.db
+    device = await chat_device_for_request(request)
+    result = await db.identity_chat_sessions.update_one(
         {"id": session_id, "user_id": user["id"]}, {"$set": {"revoked": True}},
     )
     if result.matched_count != 1:
         raise HTTPException(404, "Session introuvable.")
-    await request.app.state.db.push_tokens.delete_many({"user_id": user["id"], "chat_session_id": session_id})
+    await db.push_tokens.delete_many({"user_id": user["id"], "chat_session_id": session_id})
+    if device and session_id in device.get("session_ids", []):
+        remaining = [value for value in device.get("session_ids", []) if value != session_id]
+        if not remaining:
+            await db.identity_chat_devices.delete_one({"id": device["id"]})
+            response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        else:
+            active_session_id = device.get("active_session_id")
+            if active_session_id == session_id:
+                active_session_id = None
+                for candidate_id in remaining:
+                    if await session_row(db, candidate_id):
+                        active_session_id = candidate_id
+                        break
+            await db.identity_chat_devices.update_one(
+                {"id": device["id"]},
+                {"$pull": {"session_ids": session_id, "user_ids": user["id"]},
+                 "$set": {"active_session_id": active_session_id}},
+            )
     if session_id == request.state.chat_session_id:
         response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
     return {"ok": True}
@@ -286,13 +504,18 @@ async def revoke_session(session_id: str, request: Request, response: Response, 
 async def logout_chat(request: Request, response: Response):
     cookie = await cookie_identity(request)
     if cookie:
-        await request.app.state.db.identity_chat_sessions.update_one(
-            {"id": cookie[0]["id"]}, {"$set": {"revoked": True}},
+        db = request.app.state.db
+        device = await chat_device_for_request(request)
+        session_ids = device.get("session_ids", []) if device else [cookie[0]["id"]]
+        await db.identity_chat_sessions.update_many(
+            {"id": {"$in": session_ids}, "revoked": False},
+            {"$set": {"revoked": True}},
         )
-        await request.app.state.db.push_tokens.delete_many({
-            "user_id": cookie[1]["id"], "chat_session_id": cookie[0]["id"],
-        })
+        await db.push_tokens.delete_many({"chat_session_id": {"$in": session_ids}})
+        if device:
+            await db.identity_chat_devices.delete_one({"id": device["id"]})
     response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+    response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
     return {"ok": True}
 
 

@@ -15,6 +15,8 @@ from auth import JWT_SECRET, decode_token
 from identity_policy import activated, chat_access_allowed, main_ready, password_created, email_verified
 
 COOKIE = "spv_chat_session"
+DEVICE_COOKIE = "spv_chat_device"
+MAX_CHAT_ACCOUNTS = 4
 DAY = timedelta(days=1)
 CHAT_SESSION_ACTIVE_WINDOW = timedelta(minutes=2)
 CHAT_SESSION_HEARTBEAT_SECONDS = 30
@@ -140,6 +142,8 @@ def cookie_secure(request):
 async def initialize(db):
     for collection in ("identity_chat_sessions", "identity_email_codes", "identity_rate_limits", "identity_password_resets"):
         await db[collection].create_index("expires_at", expireAfterSeconds=0)
+    await db.identity_chat_devices.create_index("digest", unique=True)
+    await db.identity_chat_devices.create_index("expires_at", expireAfterSeconds=0)
     await db.identity_chat_sessions.create_index("digest", unique=True)
     await db.identity_chat_sessions.create_index([("user_id", 1), ("revoked", 1)])
     await db.identity_email_codes.create_index("id", unique=True)
@@ -199,6 +203,56 @@ async def session_row(db, session_id):
 
 
 async def cookie_identity(request):
+    device_secret = request.cookies.get(DEVICE_COOKIE, "")
+    if device_secret:
+        if len(device_secret) > 128:
+            return None
+        device = await request.app.state.db.identity_chat_devices.find_one({
+            "digest": digest(device_secret), "revoked": False, "expires_at": {"$gt": now()},
+        })
+        if not device:
+            return None
+        db = request.app.state.db
+        session_ids = device.get("session_ids", [])
+        rows = await db.identity_chat_sessions.find({
+            "id": {"$in": session_ids}, "device_id": device["id"],
+        }).to_list(MAX_CHAT_ACCOUNTS)
+        rows_by_id = {row["id"]: row for row in rows}
+        active_id = device.get("active_session_id")
+        candidates = ([rows_by_id[active_id]] if active_id in rows_by_id else [])
+        candidates.extend(row for row in rows if row["id"] != active_id)
+        invalid_ids = []
+        invalid_user_ids = []
+        for row in candidates:
+            resolved = await session_row(db, row["id"])
+            if resolved:
+                if row["id"] != active_id:
+                    await db.identity_chat_devices.update_one(
+                        {"id": device["id"], "active_session_id": active_id, "revoked": False},
+                        {"$set": {"active_session_id": row["id"]}},
+                    )
+                    device = await db.identity_chat_devices.find_one({"id": device["id"]}) or device
+                missing_ids = [value for value in session_ids if value not in rows_by_id]
+                invalid_ids.extend(value for value in missing_ids if value not in invalid_ids)
+                if invalid_ids or invalid_user_ids:
+                    await db.identity_chat_devices.update_one(
+                        {"id": device["id"]},
+                        {"$pullAll": {"session_ids": invalid_ids, "user_ids": invalid_user_ids}},
+                    )
+                    await db.push_tokens.delete_many({"chat_session_id": {"$in": invalid_ids}})
+                return resolved
+            invalid_ids.append(row["id"])
+            invalid_user_ids.append(row["user_id"])
+        missing_ids = [value for value in session_ids if value not in rows_by_id]
+        invalid_ids.extend(missing_ids)
+        if invalid_ids:
+            await db.identity_chat_devices.update_one(
+                {"id": device["id"]},
+                {"$pullAll": {"session_ids": invalid_ids, "user_ids": invalid_user_ids}},
+            )
+            await db.push_tokens.delete_many({"chat_session_id": {"$in": invalid_ids}})
+        return None
+
     secret = request.cookies.get(COOKIE, "")
     if not secret or len(secret) > 128:
         return None
@@ -229,8 +283,58 @@ async def require_chat(request: Request):
         raise HTTPException(401, "Session Chat expirée. Veuillez vous reconnecter au Chat.")
     row, user = cookie
     request.state.chat_session_id = row["id"]
+    request.state.chat_device_id = row.get("device_id")
     await touch_chat_session(request.app.state.db, row["id"])
     return safe_user(user)
+
+
+async def ensure_chat_device(request: Request, response: Response, row, user):
+    """Attach a legacy one-account cookie to a revocable device account group."""
+    device_secret = request.cookies.get(DEVICE_COOKIE, "")
+    if device_secret:
+        device = await request.app.state.db.identity_chat_devices.find_one({
+            "digest": digest(device_secret), "revoked": False, "expires_at": {"$gt": now()},
+        })
+        if device and row.get("device_id") == device["id"]:
+            return device
+        raise HTTPException(401, "La session de cet appareil a expiré. Reconnectez-vous au Chat.")
+
+    db = request.app.state.db
+    current_time = now()
+    device_secret = secrets.token_urlsafe(32)
+    device = {
+        "id": secrets.token_urlsafe(18), "digest": digest(device_secret),
+        "active_session_id": row["id"], "session_ids": [row["id"]],
+        "user_ids": [user["id"]], "created_at": current_time,
+        "expires_at": current_time + 30 * DAY,
+        "absolute_expires_at": current_time + 90 * DAY, "revoked": False,
+    }
+    await db.identity_chat_devices.insert_one(device)
+    await db.identity_chat_sessions.update_one(
+        {"id": row["id"], "user_id": user["id"], "revoked": False},
+        {"$set": {"device_id": device["id"]}},
+    )
+    response.set_cookie(
+        DEVICE_COOKIE, device_secret, max_age=30 * 86400, httponly=True,
+        secure=cookie_secure(request), samesite="lax", path="/api/",
+    )
+    return device
+
+
+async def chat_device_for_request(request: Request):
+    secret = request.cookies.get(DEVICE_COOKIE, "")
+    if not secret or len(secret) > 128:
+        return None
+    device = await request.app.state.db.identity_chat_devices.find_one({
+        "digest": digest(secret), "revoked": False, "expires_at": {"$gt": now()},
+    })
+    current_session_id = getattr(
+        request.state, "chat_session_id",
+        device.get("active_session_id") if device else None,
+    )
+    if not device or current_session_id not in device.get("session_ids", []):
+        return None
+    return device
 
 
 async def state(request, user, claims=None):
@@ -259,14 +363,23 @@ async def establish_chat(request, response: Response, user):
     db = request.app.state.db
     current = await cookie_identity(request)
     if current and current[1]["id"] == user["id"]:
+        await ensure_chat_device(request, response, current[0], current[1])
         await _mark_chat_opened(db, user["id"], now())
         return
+    device = None
     if current:
-        await db.identity_chat_sessions.update_one({"id": current[0]["id"]}, {"$set": {"revoked": True}})
-    secret, timestamp = secrets.token_urlsafe(32), now()
+        device = await ensure_chat_device(request, response, current[0], current[1])
+    device_secret = request.cookies.get(DEVICE_COOKIE, "")
+    if device is None and device_secret:
+        raise HTTPException(401, "La session de cet appareil a expiré. Reconnectez-vous au Chat.")
+
+    timestamp = now()
+    secret = secrets.token_urlsafe(32)
+    device_id = device["id"] if device else secrets.token_urlsafe(18)
     session = {
         "id": secrets.token_urlsafe(18), "digest": digest(secret),
         "user_id": user["id"], "email_digest": digest(user["email"].lower()),
+        "device_id": device_id,
         "device": request.headers.get("user-agent", "Appareil inconnu")[:240],
         "created_at": timestamp, "last_seen": timestamp,
         "expires_at": timestamp + 30 * DAY, "absolute_expires_at": timestamp + 90 * DAY,
@@ -281,6 +394,35 @@ async def establish_chat(request, response: Response, user):
     if app_platform in ("android", "ios"):
         session["app_platform"] = app_platform
     await db.identity_chat_sessions.insert_one(session)
+    if device:
+        result = await db.identity_chat_devices.update_one({
+            "id": device["id"], "revoked": False, "expires_at": {"$gt": now()},
+            "$expr": {"$and": [
+                {"$lt": [{"$size": {"$ifNull": ["$session_ids", []]}}, MAX_CHAT_ACCOUNTS]},
+                {"$eq": [{"$in": [user["id"], {"$ifNull": ["$user_ids", []]}]}, False]},
+            ]},
+        }, {
+            "$addToSet": {"session_ids": session["id"], "user_ids": user["id"]},
+            "$set": {"active_session_id": session["id"]},
+        })
+        if result.modified_count != 1:
+            await db.identity_chat_sessions.update_one(
+                {"id": session["id"]}, {"$set": {"revoked": True}},
+            )
+            raise HTTPException(409, "Les quatre comptes Chat de cet appareil sont déjà utilisés.")
+    else:
+        device_secret = secrets.token_urlsafe(32)
+        await db.identity_chat_devices.insert_one({
+            "id": device_id, "digest": digest(device_secret),
+            "active_session_id": session["id"],
+            "session_ids": [session["id"]], "user_ids": [user["id"]],
+            "created_at": timestamp, "expires_at": timestamp + 30 * DAY,
+            "absolute_expires_at": timestamp + 90 * DAY, "revoked": False,
+        })
+        response.set_cookie(
+            DEVICE_COOKIE, device_secret, max_age=30 * 86400, httponly=True,
+            secure=cookie_secure(request), samesite="lax", path="/api/",
+        )
     await _mark_chat_opened(db, user["id"], timestamp)
     response.set_cookie(COOKIE, secret, max_age=30 * 86400, httponly=True,
                         secure=cookie_secure(request), samesite="lax", path="/api/")
@@ -294,6 +436,26 @@ async def renew_chat(request, response, row):
     await request.app.state.db.identity_chat_sessions.update_one(
         {"id": row["id"], "revoked": False}, {"$set": {"expires_at": expiry, "last_seen": now()}},
     )
-    response.set_cookie(COOKIE, request.cookies[COOKIE],
-                        max_age=max(0, int((expiry - now()).total_seconds())),
-                        httponly=True, secure=cookie_secure(request), samesite="lax", path="/api/")
+    if request.cookies.get(COOKIE):
+        response.set_cookie(COOKIE, request.cookies[COOKIE],
+                            max_age=max(0, int((expiry - now()).total_seconds())),
+                            httponly=True, secure=cookie_secure(request), samesite="lax", path="/api/")
+    device_secret = request.cookies.get(DEVICE_COOKIE, "")
+    if device_secret:
+        device = await request.app.state.db.identity_chat_devices.find_one({
+            "digest": digest(device_secret), "revoked": False,
+        })
+        if device:
+            absolute = device.get("absolute_expires_at", absolute)
+            if absolute.tzinfo is None:
+                absolute = absolute.replace(tzinfo=timezone.utc)
+            device_expiry = min(now() + 30 * DAY, absolute)
+            await request.app.state.db.identity_chat_devices.update_one(
+                {"id": device["id"], "revoked": False},
+                {"$set": {"expires_at": device_expiry}},
+            )
+            response.set_cookie(
+                DEVICE_COOKIE, device_secret,
+                max_age=max(0, int((device_expiry - now()).total_seconds())),
+                httponly=True, secure=cookie_secure(request), samesite="lax", path="/api/",
+            )

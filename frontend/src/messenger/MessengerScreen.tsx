@@ -8,7 +8,7 @@ import { useChat } from "@/src/chat/ChatContext";
 import { api } from "@/src/api";
 import { storage } from "@/src/utils/storage";
 import { mergeChatAppearance, readChatAppearanceCache } from "./chatAppearance";
-import { messengerApi } from "./api";
+import { messengerApi, protectedFileUrl } from "./api";
 import { useConversations } from "./useConversations";
 import type { ChatStatus, Conversation, Message, MessengerCapabilities, Person } from "./types";
 import ConversationThread from "./ConversationThread";
@@ -106,6 +106,7 @@ export default function MessengerScreen() {
   const handledUserLink = useRef<string | null>(null);
   const handledPhoneLink = useRef<string | null>(null);
   const { user, loading: chatLoading, sessionExpired, refresh: refreshChat, logout } = useChat();
+  const previousChatUserId = useRef<string | null>(null);
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const conversationListScrollRef = useRef<ScrollView | null>(null);
@@ -130,6 +131,20 @@ export default function MessengerScreen() {
     setSelectedIds([]);
     setDeleteConfirmOpen(false);
   };
+  useEffect(() => {
+    const previousId = previousChatUserId.current;
+    const currentId = user?.id || null;
+    if (previousId && currentId !== previousId) {
+      setActiveNotificationConversation(null);
+      setSelectedIds([]);
+      setDeleteConfirmOpen(false);
+      setSelected(null);
+      setSelectedMessageId(null);
+      setSelectedMessageConversationId(null);
+      setPhotoPreview(null);
+    }
+    previousChatUserId.current = currentId;
+  }, [user?.id]);
   const deleteSelectedConversations = async () => {
     if (!selectedIds.length || deletingSelected) return;
     setDeletingSelected(true);
@@ -513,6 +528,24 @@ export default function MessengerScreen() {
       const rows = await api.get<ChatStatus[]>("/messenger/statuses");
       setStatusAuthorIds(new Set(rows.map(status => status.author_id)));
       setStatusUnreadAuthorIds(new Set(rows.filter(status => status.author_id !== user.id && !status.viewed_by_me).map(status => status.author_id)));
+      const pendingOwnStatusMedia = rows
+        .filter(status => status.author_id === user.id)
+        .flatMap(status => status.attachments || [])
+        .filter(file => Boolean(file.id) && !file.view_once && /^(image|video|audio)\//i.test(file.mime));
+      const preloadWorker = async () => {
+        while (pendingOwnStatusMedia.length) {
+          const file = pendingOwnStatusMedia.shift();
+          if (!file) continue;
+          await protectedFileUrl(file.id, {
+            scope: "stories",
+            mime: file.mime,
+            name: file.name,
+            stream: false,
+            userId: user.id,
+          }).catch(() => undefined);
+        }
+      };
+      void Promise.all([preloadWorker(), preloadWorker()]);
     } catch {
       setStatusAuthorIds(new Set());
       setStatusUnreadAuthorIds(new Set());
