@@ -43,6 +43,9 @@ export default function Wallet() {
   const [fullName, setFullName] = useState("");
   const [walletAddress, setWalletAddress] = useState("");
   const [loading, setLoading] = useState(false);
+  const [savedWallet, setSavedWallet] = useState(false);
+  const [walletLoaded, setWalletLoaded] = useState(false);
+  const [walletLoadError, setWalletLoadError] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -53,6 +56,7 @@ export default function Wallet() {
       try {
         const w = await api.get<any>("/wallet");
         if (w) {
+          setSavedWallet(true);
           setCountry(w.country || country);
           setFullName(w.full_name || "");
           const savedProfiles = w.profiles && typeof w.profiles === "object" ? w.profiles : {};
@@ -66,7 +70,11 @@ export default function Wallet() {
             setWalletAddress(w.wallet_address || "");
           }
         }
-      } catch {}
+      } catch {
+        setWalletLoadError("Impossible de vérifier votre portefeuille. Revenez à cet écran lorsque la connexion sera rétablie.");
+      } finally {
+        setWalletLoaded(true);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -143,10 +151,10 @@ export default function Wallet() {
   }, [country, fullName, method, operator, operators, phone, profilesDraft, user?.phone, walletAddress]);
 
   useEffect(() => {
-    if (payoutCatalogLoaded && method === "mobile" && operators.length === 0) {
+    if (!savedWallet && payoutCatalogLoaded && method === "mobile" && operators.length === 0) {
       switchMethod("crypto");
     }
-  }, [method, operators.length, payoutCatalogLoaded, switchMethod]);
+  }, [method, operators.length, payoutCatalogLoaded, savedWallet, switchMethod]);
 
   const save = async () => {
     if (!country || !fullName.trim()) {
@@ -174,6 +182,7 @@ export default function Wallet() {
         wallet_address: method === "crypto" ? walletAddress.trim() : "",
       });
       setProfilesDraft((current) => ({ ...current, [method]: currentDraft() }));
+      setSavedWallet(true);
     } catch (e: any) {
       Alert.alert(t("common.error"), e?.detail || t("wallet.save_error"));
       return;
@@ -200,15 +209,44 @@ export default function Wallet() {
         keyboardShouldPersistTaps="handled"
       >
         <Card>
-          <Text style={styles.step}>{t("wallet.step_country")}</Text>
-          <TouchableOpacity style={styles.field} onPress={() => setShowCP(true)} testID="wallet-country-btn">
-            <Text style={styles.fieldTxt}>
-              {selectedCountry ? `${selectedCountry.flag ? `${selectedCountry.flag} ` : ""}${localizedCountryName(selectedCountry.code, selectedCountry.name, lang)}` : t("common.select")}
-            </Text>
-            <Ionicons name="chevron-down" size={18} color={theme.colors.textSecondary} />
-          </TouchableOpacity>
+          {!walletLoaded ? (
+            <Text style={styles.hint}>Vérification du portefeuille enregistré…</Text>
+          ) : walletLoadError ? (
+            <Text style={styles.hint}>{walletLoadError}</Text>
+          ) : savedWallet ? (
+            <>
+              <Text style={styles.step}>Portefeuille de retrait enregistré</Text>
+              <Text style={styles.fieldTxt}>
+                Pays : {selectedCountry ? localizedCountryName(selectedCountry.code, selectedCountry.name, lang) : country}
+              </Text>
+              <Text style={styles.fieldTxt}>Mode : {method === "mobile" ? "Mobile Money" : "Crypto — USDT.BEP20"}</Text>
+              <Text style={styles.fieldTxt}>Titulaire : {fullName || "—"}</Text>
+              {method === "mobile" ? (
+                <>
+                  <Text style={styles.fieldTxt}>Opérateur : {operators.find((item) => item.value === operator)?.label || operator || "—"}</Text>
+                  <Text style={styles.fieldTxt}>Numéro : {phone || "—"}</Text>
+                </>
+              ) : (
+                <Text style={styles.fieldTxt}>Adresse : {walletAddress || "—"}</Text>
+              )}
+              <Text style={styles.hint}>
+                Ces informations sont en lecture seule. Pour corriger votre destination de retrait, contactez le service client.
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.step}>{t("wallet.step_country")}</Text>
+              <TouchableOpacity style={styles.field} onPress={() => setShowCP(true)} testID="wallet-country-btn">
+                <Text style={styles.fieldTxt}>
+                  {selectedCountry ? `${selectedCountry.flag ? `${selectedCountry.flag} ` : ""}${localizedCountryName(selectedCountry.code, selectedCountry.name, lang)}` : t("common.select")}
+                </Text>
+                <Ionicons name="chevron-down" size={18} color={theme.colors.textSecondary} />
+              </TouchableOpacity>
+            </>
+          )}
         </Card>
 
+        {walletLoaded && !walletLoadError && !savedWallet ? (<>
         <Card style={{ marginTop: 12 }}>
           <Text style={styles.step}>{t("wallet.step_method")}</Text>
           {!payoutCatalogLoaded ? (
@@ -294,6 +332,7 @@ export default function Wallet() {
             testID="wallet-save-btn"
           />
         </View>
+        </>) : null}
       </ScrollView>
 
       {/* Country picker */}

@@ -15,6 +15,9 @@ import { theme } from "@/src/theme";
 import { formatFCFA, formatDateTime } from "@/src/utils/format";
 
 type Section = "account" | "privileges" | "finance" | "network" | "level" | "history" | "notes" | "tree";
+type AdminWalletMethod = "mobile" | "crypto";
+type PayoutCountry = { code: string; name: string; operators: { code: string; name: string }[] };
+type CountryOption = { code: string; name: string; flag?: string };
 
 export default function ManageUser() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,6 +45,15 @@ export default function ManageUser() {
   // Track which withdrawal rows are expanded to reveal the payout wallet
   // details (phone, operator, country, etc.) — admin clicks a row to unfold.
   const [expandedWd, setExpandedWd] = useState<Record<string, boolean>>({});
+  const [walletDraft, setWalletDraft] = useState({
+    country: "TG", method: "mobile" as AdminWalletMethod, operator: "",
+    phone: "", full_name: "", wallet_address: "",
+  });
+  const [walletCountries, setWalletCountries] = useState<CountryOption[]>([]);
+  const [payoutCountries, setPayoutCountries] = useState<PayoutCountry[]>([]);
+  const [walletCountryPickerOpen, setWalletCountryPickerOpen] = useState(false);
+  const [walletSaving, setWalletSaving] = useState(false);
+  const [walletCatalogError, setWalletCatalogError] = useState("");
   const toggleExpand = (key: string) =>
     setExpandedWd((prev) => ({ ...prev, [key]: !prev[key] }));
   const copy = (v: string) => {
@@ -56,12 +68,48 @@ export default function ManageUser() {
     try {
       const r = await api.get(`/admin/users/${id}`);
       setData(r);
+      const wallet = r?.wallet;
+      if (wallet) {
+        const method: AdminWalletMethod = wallet.method === "crypto" || wallet.wallet_address ? "crypto" : "mobile";
+        const selected = wallet.profiles?.[method] || wallet;
+        setWalletDraft({
+          country: selected.country || r?.user?.country || "TG",
+          method,
+          operator: selected.operator || "",
+          phone: selected.phone || "",
+          full_name: selected.full_name || "",
+          wallet_address: selected.wallet_address || "",
+        });
+      } else if (r?.user?.country) {
+        setWalletDraft((current) => ({ ...current, country: r.user.country }));
+      }
     } catch (e: any) {
       Alert.alert("Erreur", e?.detail || "Impossible de charger l'utilisateur.");
     }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get<{ countries?: CountryOption[] }>("/config", { auth: false }),
+      api.get<{ countries?: PayoutCountry[] }>("/wallet/profile-catalog"),
+    ]).then(([config, catalog]) => {
+      if (!active) return;
+      const base = Array.isArray(config?.countries) ? config.countries : [];
+      const payout = Array.isArray(catalog?.countries) ? catalog.countries : [];
+      setPayoutCountries(payout);
+      setWalletCountries([
+        ...base,
+        ...payout.filter((country) => !base.some((item) => item.code === country.code)),
+      ]);
+      setWalletCatalogError("");
+    }).catch(() => {
+      if (active) setWalletCatalogError("Impossible de charger les pays et opérateurs disponibles.");
+    });
+    return () => { active = false; };
+  }, []);
 
   const loadTree = async (lvl: number) => {
     try {
@@ -114,6 +162,44 @@ export default function ManageUser() {
     }
   };
 
+  const saveWallet = async () => {
+    if (!walletDraft.country || !walletDraft.full_name.trim()) {
+      Alert.alert("Champs requis", "Le pays et le nom du titulaire sont obligatoires.");
+      return;
+    }
+    if (walletDraft.method === "mobile" &&
+      (!walletDraft.operator || walletDraft.phone.trim().length < 8)) {
+      Alert.alert("Portefeuille invalide", "Choisissez un opérateur disponible et saisissez un numéro valide.");
+      return;
+    }
+    if (walletDraft.method === "crypto" &&
+      !/^0x[0-9a-fA-F]{40}$/.test(walletDraft.wallet_address.trim())) {
+      Alert.alert("Adresse invalide", "Saisissez une adresse USDT BEP20 valide.");
+      return;
+    }
+    setWalletSaving(true);
+    try {
+      await api.put(`/admin/users/${id}/wallet`, {
+        ...walletDraft,
+        full_name: walletDraft.full_name.trim(),
+        phone: walletDraft.method === "mobile" ? walletDraft.phone.trim() : "",
+        wallet_address: walletDraft.method === "crypto" ? walletDraft.wallet_address.trim() : "",
+      });
+      if (typeof window !== "undefined" && typeof window.alert === "function") {
+        window.alert("Portefeuille de retrait mis à jour. Aucun retrait n’a été envoyé.");
+      } else {
+        Alert.alert("Succès", "Portefeuille de retrait mis à jour. Aucun retrait n’a été envoyé.");
+      }
+      await load();
+    } catch (e: any) {
+      const message = e?.detail || "Impossible de mettre à jour le portefeuille.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(`❌ ${message}`);
+      else Alert.alert("Erreur", message);
+    } finally {
+      setWalletSaving(false);
+    }
+  };
+
   if (!data) {
     return (
       <SafeAreaView style={styles.container}>
@@ -122,6 +208,8 @@ export default function ManageUser() {
     );
   }
   const u = data.user;
+  const selectedPayoutCountry = payoutCountries.find((item) => item.code === walletDraft.country);
+  const availablePayoutOperators = selectedPayoutCountry?.operators || [];
 
   const SECTIONS: { key: Section; label: string; icon: any; color: string }[] = [
     { key: "account", label: "Compte", icon: "person", color: theme.colors.primary },
@@ -229,6 +317,92 @@ export default function ManageUser() {
 
         {section === "finance" && (
           <>
+            <Card style={{ marginTop: 12 }}>
+              <Text style={styles.sectionTitle}>Modifier le portefeuille du retrait</Text>
+              {data.wallet ? (
+                <Text style={styles.meta}>La correction ne modifie pas les coordonnées déjà copiées dans les retraits existants.</Text>
+              ) : (
+                <Text style={styles.meta}>Aucun portefeuille n’est encore enregistré pour cet utilisateur.</Text>
+              )}
+              <Text style={styles.lbl}>Pays</Text>
+              <TouchableOpacity
+                style={styles.walletSelector}
+                onPress={() => setWalletCountryPickerOpen(true)}
+                testID="admin-wallet-country"
+              >
+                <Text style={styles.walletSelectorText}>
+                  {walletCountries.find((item) => item.code === walletDraft.country)?.name || walletDraft.country}
+                </Text>
+                <Ionicons name="chevron-down" size={18} color={theme.colors.textSecondary} />
+              </TouchableOpacity>
+              <Text style={styles.lbl}>Mode de retrait</Text>
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+                {(["mobile", "crypto"] as const).map((method) => (
+                  <TouchableOpacity
+                    key={method}
+                    style={[styles.chip, walletDraft.method === method && styles.chipOn]}
+                    onPress={() => setWalletDraft((current) => ({ ...current, method }))}
+                    testID={`admin-wallet-method-${method}`}
+                  >
+                    <Text style={[styles.chipT, walletDraft.method === method && { color: "#fff" }]}>
+                      {method === "mobile" ? "Mobile Money" : "Crypto"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Input
+                label="Nom du titulaire"
+                value={walletDraft.full_name}
+                onChangeText={(full_name) => setWalletDraft((current) => ({ ...current, full_name }))}
+                testID="admin-wallet-holder"
+              />
+              {walletDraft.method === "mobile" ? (
+                <>
+                  <Text style={styles.lbl}>Opérateur disponible</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    {availablePayoutOperators.map((operator) => (
+                      <TouchableOpacity
+                        key={operator.code}
+                        style={[styles.chip, walletDraft.operator === operator.code && styles.chipOn]}
+                        onPress={() => setWalletDraft((current) => ({ ...current, operator: operator.code }))}
+                        testID={`admin-wallet-operator-${operator.code}`}
+                      >
+                        <Text style={[styles.chipT, walletDraft.operator === operator.code && { color: "#fff" }]}>
+                          {operator.name || operator.code}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                    {availablePayoutOperators.length === 0 ? (
+                      <Text style={styles.meta}>Aucun opérateur disponible dans ce pays.</Text>
+                    ) : null}
+                  </View>
+                  <Input
+                    label="Numéro Mobile Money"
+                    value={walletDraft.phone}
+                    onChangeText={(phone) => setWalletDraft((current) => ({ ...current, phone }))}
+                    keyboardType="phone-pad"
+                    testID="admin-wallet-phone"
+                  />
+                </>
+              ) : (
+                <Input
+                  label="Adresse USDT BEP20"
+                  value={walletDraft.wallet_address}
+                  onChangeText={(wallet_address) => setWalletDraft((current) => ({ ...current, wallet_address }))}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  testID="admin-wallet-address"
+                />
+              )}
+              {walletCatalogError ? <Text style={styles.meta}>{walletCatalogError}</Text> : null}
+              <Button
+                title={walletSaving ? "Enregistrement…" : "Enregistrer le portefeuille"}
+                onPress={saveWallet}
+                loading={walletSaving}
+                disabled={walletSaving}
+                testID="admin-wallet-save"
+              />
+            </Card>
             <Card style={{ marginTop: 12 }}>
               <Text style={styles.sectionTitle}>Retraits</Text>
               {u.withdrawals_disabled ? (
@@ -558,6 +732,41 @@ export default function ManageUser() {
           </Card>
         )}
       </ScrollView>
+      <Modal
+        visible={walletCountryPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWalletCountryPickerOpen(false)}
+      >
+        <Pressable style={styles.walletModalBackdrop} onPress={() => setWalletCountryPickerOpen(false)}>
+          <View style={styles.walletModalCard}>
+            <Text style={styles.sectionTitle}>Choisir le pays</Text>
+            <ScrollView>
+              {walletCountries.map((country) => (
+                <TouchableOpacity
+                  key={country.code}
+                  style={styles.walletCountryRow}
+                  onPress={() => {
+                    const operators = payoutCountries.find((item) => item.code === country.code)?.operators || [];
+                    setWalletDraft((current) => ({
+                      ...current,
+                      country: country.code,
+                      operator: current.method === "mobile" && !operators.some((item) => item.code === current.operator)
+                        ? operators[0]?.code || ""
+                        : current.operator,
+                    }));
+                    setWalletCountryPickerOpen(false);
+                  }}
+                  testID={`admin-wallet-country-${country.code}`}
+                >
+                  <Text style={styles.walletSelectorText}>{country.name} ({country.code})</Text>
+                  {walletDraft.country === country.code ? <Ionicons name="checkmark" size={18} color={theme.colors.success} /> : null}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -619,6 +828,11 @@ const styles = StyleSheet.create({
   kv: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
   kvK: { color: theme.colors.textSecondary, fontSize: 12 },
   kvV: { color: theme.colors.textPrimary, fontWeight: "600", fontSize: 12, maxWidth: "60%" },
+  walletSelector: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, padding: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  walletSelectorText: { color: theme.colors.textPrimary, fontWeight: "600" },
+  walletModalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", padding: 20 },
+  walletModalCard: { backgroundColor: theme.colors.surface, borderRadius: 20, padding: 16, width: "100%", maxWidth: 420, maxHeight: "80%" },
+  walletCountryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   actionBtn: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 14, borderWidth: 1.5, marginBottom: 8 },
   actionBtnT: { flex: 1, fontWeight: "700" },
   lbl: { color: theme.colors.textPrimary, fontWeight: "600", marginBottom: 6, marginTop: 4 },
