@@ -18,3 +18,9 @@ Isoler le démarrage des rapprochements de paiement des tâches facultatives (Ch
 **Why:** Un échec d’import ou de démarrage d’un autre service ne doit pas désactiver les contrôles de paiement, et une erreur conservée uniquement dans la collection technique du prestataire laisse l’admin sans explication.
 
 **How to apply:** Garder des blocs de démarrage indépendants pour chaque worker, rendre les erreurs de vérification visibles sur la ligne de retrait et tester la réparation sans envoyer un second paiement.
+
+Si le bénéficiaire confirme avoir reçu les fonds alors que le retrait reste en attente, traiter le cas comme un écart de rapprochement de l’opération existante. Ne jamais relancer le transfert ni rembourser automatiquement; rapprocher le statut terminal, les montants et la comptabilité de façon idempotente.
+
+**Why:** L’utilisateur a confirmé que le bénéficiaire reçoit bien les fonds, malgré le statut local qui reste en attente.
+
+**How to apply:** Rechercher la cause de l’écart dans les données MoneyFusion et les statuts locaux. Corriger la normalisation si le contrat du prestataire l’explique; ne pas contourner les contrôles de bénéficiaire ou de montant ni effectuer d’action financière réelle pendant les tests.
