@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
+import json
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -209,21 +212,88 @@ async def match_phones(
 
 
 @api.get("/conversations")
-async def conversations(request: Request, archived: bool = False, user=Depends(chat_user)):
+async def conversations(
+    request: Request,
+    archived: bool = False,
+    limit: int | None = Query(default=None, ge=1, le=100),
+    cursor: str = Query(default="", max_length=1000),
+    user=Depends(chat_user),
+):
     db = request.app.state.db
     deleted_prefs = await db.spv_preferences.find(
         {"user_id": user["id"], "deleted": True},
         {"conversation_id": 1},
-    ).to_list(1000)
+    ).to_list(None)
     deleted_ids = {row["conversation_id"] for row in deleted_prefs}
+
+    # Keep the original array response for older clients. The Chat client uses
+    # the cursor form so a large account is not silently truncated at 300 rows.
+    if limit is None:
+        result = []
+        async for conv in db.spv_conversations.find({"members": user["id"]}).sort("updated_at", -1).limit(300):
+            if conv["id"] in deleted_ids:
+                continue
+            view = await conversation_view(db, conv, user["id"])
+            if view["archived"] == archived:
+                result.append(view)
+        return sorted(result, key=lambda c: (c["pinned"], c["updated_at"]), reverse=True)
+
+    cursor_position = None
+    if cursor:
+        try:
+            encoded = cursor + "=" * (-len(cursor) % 4)
+            decoded = json.loads(base64.urlsafe_b64decode(encoded).decode("utf-8"))
+            updated_at, conversation_id = decoded["updated_at"], decoded["id"]
+            if not isinstance(updated_at, str) or not isinstance(conversation_id, str):
+                raise ValueError("invalid cursor")
+            cursor_position = (updated_at, conversation_id)
+        except (ValueError, KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError, binascii.Error):
+            raise HTTPException(400, "Curseur de conversations invalide.")
+
     result = []
-    async for conv in db.spv_conversations.find({"members": user["id"]}).sort("updated_at", -1).limit(300):
-        if conv["id"] in deleted_ids:
-            continue
-        view = await conversation_view(db, conv, user["id"])
-        if view["archived"] == archived:
-            result.append(view)
-    return sorted(result, key=lambda c: (c["pinned"], c["updated_at"]), reverse=True)
+    scan_position = cursor_position
+    has_more = False
+    view_semaphore = asyncio.Semaphore(12)
+    batch_size = max(50, limit)
+
+    while True:
+        query = {"members": user["id"], "id": {"$nin": list(deleted_ids)}}
+        if scan_position:
+            query["$or"] = [
+                {"updated_at": {"$lt": scan_position[0]}},
+                {"updated_at": scan_position[0], "id": {"$lt": scan_position[1]}},
+            ]
+        batch = await db.spv_conversations.find(query).sort(
+            [("updated_at", -1), ("id", -1)]
+        ).limit(batch_size).to_list(batch_size)
+        if not batch:
+            break
+
+        async def make_view(conv):
+            async with view_semaphore:
+                return await conversation_view(db, conv, user["id"])
+
+        views = await asyncio.gather(*(make_view(conv) for conv in batch))
+        matching = [view for view in views if view["archived"] == archived]
+        result.extend(matching)
+
+        if len(result) > limit:
+            has_more = True
+            break
+        scan_position = (batch[-1].get("updated_at", ""), batch[-1]["id"])
+        if len(batch) < batch_size:
+            break
+
+    page_items = result[:limit]
+    next_cursor = None
+    if has_more and page_items:
+        last = page_items[-1]
+        cursor_json = json.dumps(
+            {"updated_at": last.get("updated_at", ""), "id": last["id"]},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        next_cursor = base64.urlsafe_b64encode(cursor_json).decode("ascii").rstrip("=")
+    return {"items": page_items, "next_cursor": next_cursor}
 
 
 @api.get("/lists")

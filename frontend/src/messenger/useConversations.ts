@@ -8,6 +8,7 @@ import {
   getPendingReads, removePendingRead, saveCachedConversations, saveCachedMessages,
 } from "./offlineCache";
 import { sortConversations } from "./conversationOrder";
+import { loadConversationPages, mergeConversationRows } from "./conversationPagination";
 
 const PRELOAD_CONVERSATION_LIMIT = 8;
 const PRELOAD_CONCURRENCY = 1;
@@ -24,6 +25,9 @@ export function useConversations(currentUserId?: string) {
   const [feedVersion, setFeedVersion] = useState(0);
   const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceipts>>({});
   const [typingByConversation, setTypingByConversation] = useState<Record<string, TypingPresence>>({});
+  const itemsRef = useRef<Conversation[]>([]);
+  const itemsUserIdRef = useRef<string>();
+  const refreshRequest = useRef(0);
   const typingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const currentUserIdRef = useRef(currentUserId);
   const archivedRef = useRef(archived);
@@ -33,6 +37,8 @@ export function useConversations(currentUserId?: string) {
   const preloadingIds = useRef<Set<string>>(new Set());
   currentUserIdRef.current = currentUserId;
   archivedRef.current = archived;
+  itemsRef.current = items;
+  itemsUserIdRef.current = itemsUserId;
 
   const preloadConversations = useCallback((userId: string, rows: Conversation[]) => {
     if (!userId || !rows.length) return;
@@ -96,13 +102,20 @@ export function useConversations(currentUserId?: string) {
 
   const refresh = useCallback(async () => {
     const userId = currentUserId;
+    const requestId = ++refreshRequest.current;
     if (!userId) {
       setItems([]);
+      itemsRef.current = [];
       setItemsUserId(undefined);
+      itemsUserIdRef.current = undefined;
       setError("");
       setLoading(false);
       return;
     }
+    const isCurrentRequest = () =>
+      refreshRequest.current === requestId
+      && currentUserIdRef.current === userId
+      && archivedRef.current === archived;
     try {
       const savedReadsPromise = getPendingReads(userId).then(savedReads => {
         savedReads.forEach(id => pendingReads.current.add(id));
@@ -110,14 +123,32 @@ export function useConversations(currentUserId?: string) {
           void Promise.all([...pendingReads.current].map(id => syncRead(userId, id)));
         }
       }).catch(() => undefined);
-      const [rows] = await Promise.all([
-        messengerApi.conversations(archived),
-        savedReadsPromise,
-      ]);
-      if (currentUserIdRef.current !== userId || archivedRef.current !== archived) return;
+      await savedReadsPromise;
+      const rows = await loadConversationPages(
+        (cursor, limit) => {
+          if (!isCurrentRequest()) return Promise.reject(new Error("Actualisation remplacée."));
+          return messengerApi.conversationsPage(archived, cursor, limit);
+        },
+        async page => {
+          if (!isCurrentRequest()) return;
+          const pageRows = page.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row);
+          const currentlyShown = itemsUserIdRef.current === userId ? itemsRef.current : [];
+          const visiblePartial = sortConversations(mergeConversationRows(currentlyShown, pageRows));
+          itemsRef.current = visiblePartial;
+          itemsUserIdRef.current = userId;
+          setItems(visiblePartial);
+          setItemsUserId(userId);
+          setLoading(false);
+          setError("");
+          await saveCachedConversations(userId, visiblePartial, archived).catch(() => undefined);
+        },
+      );
+      if (!isCurrentRequest()) return;
       const visibleRows = sortConversations(
         rows.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row),
       );
+      itemsRef.current = visibleRows;
+      itemsUserIdRef.current = userId;
       setItems(visibleRows);
       setItemsUserId(userId);
       setError("");
@@ -127,10 +158,10 @@ export function useConversations(currentUserId?: string) {
         void messengerApi.markConversationDelivered(row.id).catch(() => undefined);
       });
     } catch (e: any) {
-      if (currentUserIdRef.current === userId) setError(e?.detail || "Impossible de charger les conversations.");
+      if (isCurrentRequest()) setError(e?.detail || e?.message || "Impossible de charger les conversations.");
     }
     finally {
-      if (currentUserIdRef.current === userId && archivedRef.current === archived) setLoading(false);
+      if (isCurrentRequest()) setLoading(false);
     }
   }, [archived, currentUserId, preloadConversations, syncRead]);
 
@@ -161,6 +192,8 @@ export function useConversations(currentUserId?: string) {
     }
     setError("");
     setLoading(true);
+    itemsRef.current = [];
+    itemsUserIdRef.current = undefined;
     setItemsUserId(undefined);
     setItems([]);
     if (!userId) {
@@ -178,8 +211,11 @@ export function useConversations(currentUserId?: string) {
         if (!active || currentUserIdRef.current !== userId) return;
         savedReads.forEach(id => pendingReads.current.add(id));
         setItemsUserId(userId);
+        itemsUserIdRef.current = userId;
         if (cached) {
-          setItems(sortConversations(cached.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row)));
+          const visibleCached = sortConversations(cached.map(row => pendingReads.current.has(row.id) ? { ...row, unread: 0 } : row));
+          itemsRef.current = visibleCached;
+          setItems(visibleCached);
           setLoading(false);
         }
       } catch {

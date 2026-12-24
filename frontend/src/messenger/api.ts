@@ -8,10 +8,32 @@ import {
   type CacheScope,
 } from "./dataStorage";
 import { saveBlobToGallery } from "./nativeMediaStorage";
+import { loadConversationPages } from "./conversationPagination";
+import type { ConversationPage } from "./conversationPagination";
 import type { Attachment, Conversation, Message, Person, PublicChannel, ScheduledMessage, MessengerCapabilities } from "./types";
 
 export const messengerApi = {
-  conversations: (archived = false) => api.get<Conversation[]>(`/messenger/conversations?archived=${archived}`),
+  conversations: (archived = false) =>
+    loadConversationPages(
+      (cursor, limit) => messengerApi.conversationsPage(archived, cursor, limit),
+      () => {},
+    ),
+  conversationsPage: async (archived = false, cursor?: string, limit = 50) => {
+    const params = new URLSearchParams({ archived: String(archived), limit: String(limit) });
+    if (cursor) params.set("cursor", cursor);
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+    try {
+      return await api.get<ConversationPage>(`/messenger/conversations?${params}`, {
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (error) {
+      if (controller?.signal.aborted) throw new Error("Le chargement des conversations a expiré. Réessayez.");
+      throw error;
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  },
   conversation: (id: string) => api.get<Conversation>(`/messenger/conversations/${encodeURIComponent(id)}`),
   createConversation: (body: { kind: string; title?: string; member_ids?: string[]; is_public?: boolean }) =>
     api.post<Conversation>("/messenger/conversations", body),
