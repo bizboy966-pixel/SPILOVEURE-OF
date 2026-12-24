@@ -4,6 +4,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const read = name => fs.readFileSync(path.join(__dirname, "../src/messenger", name), "utf8");
 
+test("account profile does not display the APK download card", () => {
+  const profile = fs.readFileSync(path.join(__dirname, "../app/(app)/profile.tsx"), "utf8");
+  assert.doesNotMatch(profile, /ApkDownloadCard/);
+  assert.match(profile, /<ProfileHeaderCard user=\{user\} \/>/);
+  assert.match(profile, /profile-invite-card/);
+});
+
 test("profile menu exposes the existing settings screens with real SPILOVEURE styling", () => {
   const home = read("ProfileSettingsHome.tsx");
   for (const section of [
