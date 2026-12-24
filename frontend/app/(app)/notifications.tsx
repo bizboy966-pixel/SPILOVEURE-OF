@@ -10,6 +10,7 @@ import { theme } from "@/src/theme";
 import { api } from "@/src/api";
 import { BottomNav } from "@/src/components/BottomNav";
 import { useI18n } from "@/src/i18n";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 type Notif = {
   id: string;
@@ -42,6 +43,7 @@ function fmt(dt: string, language: "fr" | "en") {
 
 export default function NotificationsScreen() {
   const { t, lang } = useI18n();
+  const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
   const [items, setItems] = useState<Notif[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -106,7 +108,7 @@ export default function NotificationsScreen() {
       <FlatList
         data={items}
         keyExtractor={(it) => it.id}
-        contentContainerStyle={{ padding: 12, paddingBottom: 140 }}
+        contentContainerStyle={{ padding: 12, paddingBottom: bottomNavPadding }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
         ListEmptyComponent={
           <View style={styles.empty} testID="notif-empty">

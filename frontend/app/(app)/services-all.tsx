@@ -8,6 +8,7 @@ import { theme } from "@/src/theme";
 import { BottomNav } from "@/src/components/BottomNav";
 import { useServiceBadges } from "@/src/hooks/useServiceBadges";
 import { useI18n } from "@/src/i18n";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 /**
  * "Voir tout" — full catalog of every service available on the platform.
@@ -47,6 +48,7 @@ const EXTRA: Service[] = [
 export default function ServicesAllScreen() {
   const router = useRouter();
   const { t } = useI18n();
+  const bottomNavPadding = useBottomNavContentPadding();
   const badges = useServiceBadges();
 
   const renderCard = (s: Service) => {
@@ -96,7 +98,7 @@ export default function ServicesAllScreen() {
         </SafeAreaView>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 140 }}>
+      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: bottomNavPadding }}>
         <Text style={styles.sectionTitle}>{t("services_all.main")}</Text>
         <View style={styles.grid} testID="services-all-main">
           {MAIN.map(renderCard)}

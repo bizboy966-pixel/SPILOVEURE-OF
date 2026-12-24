@@ -25,6 +25,7 @@ import { useActivationGuard } from "@/src/components/ActivationGuard";
 import { useI18n } from "@/src/i18n";
 import { isAndroidApkWebView } from "@/src/utils/isAndroidApkWebView";
 import { setPublicCatalog } from "@/src/media/publicCatalogCache";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 /* -------------------------------------------------------------
  * Quick action pills — Dépôt / Retrait / Envoyer / Échange général.
@@ -62,6 +63,7 @@ const SERVICE_CARDS: Array<{
 export default function Dashboard() {
   const { t } = useI18n();
   const { user, refresh } = useAuth();
+  const bottomNavPadding = useBottomNavContentPadding();
   const isApkWebView = isAndroidApkWebView();
   const router = useRouter();
   const [stats, setStats] = useState<any>(null);
@@ -200,7 +202,7 @@ export default function Dashboard() {
       </LinearGradient>
 
       <ScrollView
-        contentContainerStyle={{ padding: 14, paddingBottom: 140, width: "100%", maxWidth: 1160, alignSelf: "center" }}
+        contentContainerStyle={{ padding: 14, paddingBottom: user ? bottomNavPadding : 24, width: "100%", maxWidth: 1160, alignSelf: "center" }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >

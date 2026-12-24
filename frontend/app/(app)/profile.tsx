@@ -17,12 +17,14 @@ import { ProfileHeaderCard } from "@/src/components/profile/ProfileHeaderCard";
 import { SupportGroupCard } from "@/src/components/profile/SupportGroupCard";
 import { useI18n } from "@/src/i18n";
 import { localizedCountryName } from "@/src/identity/countrySearch";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 type Country = { code: string; name: string; flag?: string };
 
 export default function Profile() {
   const router = useRouter();
   const { user } = useAuth();
+  const bottomNavPadding = useBottomNavContentPadding();
   const { t, lang } = useI18n();
   const link = `https://spiloveure.org/u/${user?.username || "admin"}`;
   const [notifState, setNotifState] = React.useState<"unknown" | "granted" | "default" | "denied" | "unsupported">("unknown");
@@ -93,7 +95,7 @@ export default function Profile() {
         </SafeAreaView>
       </LinearGradient>
 
-      <ScrollView style={{ marginTop: -36 }} contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: 140, width: "100%", maxWidth: 960, alignSelf: "center" }}>
+      <ScrollView style={{ marginTop: -36 }} contentContainerStyle={{ padding: 16, paddingTop: 0, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 960, alignSelf: "center" }}>
         <ProfileHeaderCard user={user} />
 
         <Card testID="profile-invite-card" style={{ marginTop: 12 }}>
