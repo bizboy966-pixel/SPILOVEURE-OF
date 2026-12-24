@@ -15,6 +15,7 @@ import { BottomNav } from "@/src/components/BottomNav";
 import { ChallengeCard, CurrentChallenge } from "@/src/components/tasks/ChallengeCard";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
 import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 /**
  * TÂCHES → Voir plus (v17 — 2026-02-14).
@@ -27,6 +28,7 @@ import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFil
  */
 export default function TasksMoreScreen() {
   const { t: translate } = useI18n();
+  const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
   const { task: focusTaskId } = useLocalSearchParams<{ task?: string }>();
   const [focus, setFocus] = useState<{ available: boolean; message: string } | null>(null);
@@ -161,7 +163,7 @@ export default function TasksMoreScreen() {
         </SafeAreaView>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 140, width: "100%", maxWidth: 760, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 760, alignSelf: "center" }}>
         {loading ? <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 24 }} testID="tasks-more-loading" /> : null}
 
         {focus ? (

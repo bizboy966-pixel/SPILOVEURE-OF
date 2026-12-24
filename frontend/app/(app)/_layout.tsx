@@ -13,6 +13,7 @@ import TelegramFab from "@/src/components/TelegramFab";
 import { ActivationProvider } from "@/src/components/ActivationGuard";
 import { NavigationTransitionProvider } from "@/src/messenger/NavigationTransition";
 import { api } from "@/src/api";
+import { BottomNavClearanceProvider } from "@/src/components/BottomNavClearance";
 
 /**
  * v27c (2026-02-14) — activation flow rétabli.
@@ -133,28 +134,30 @@ export default function AppLayout() {
   return (
     <ActivationProvider>
       <View style={{ flex: 1 }}>
-        <NavigationTransitionProvider>
-          <>
-            <Stack screenOptions={{ headerShown: false }} />
-            {user && inAppGroup && (
-              <>
-                <LoginAnnouncementPopup
-                  key={user.id}
-                  userId={user.id}
-                  onDone={() => setAnnouncementsDone(true)}
-                />
-                {!isMessenger && announcementsDone && (
-                  <PwaLoginInstallPrompt />
-                )}
-                {!isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
-                {!isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
-                {!isMessenger && announcementsDone && <NotificationToaster />}
-                {!isMessenger && announcementsDone && <PushBootstrap />}
-                {isDashboard && isActivated && <TelegramFab />}
-              </>
-            )}
-          </>
-        </NavigationTransitionProvider>
+        <BottomNavClearanceProvider>
+          <NavigationTransitionProvider>
+            <>
+              <Stack screenOptions={{ headerShown: false }} />
+              {user && inAppGroup && (
+                <>
+                  <LoginAnnouncementPopup
+                    key={user.id}
+                    userId={user.id}
+                    onDone={() => setAnnouncementsDone(true)}
+                  />
+                  {!isMessenger && announcementsDone && (
+                    <PwaLoginInstallPrompt />
+                  )}
+                  {!isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
+                  {!isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
+                  {!isMessenger && announcementsDone && <NotificationToaster />}
+                  {!isMessenger && announcementsDone && <PushBootstrap />}
+                  {isDashboard && isActivated && <TelegramFab />}
+                </>
+              )}
+            </>
+          </NavigationTransitionProvider>
+        </BottomNavClearanceProvider>
       </View>
     </ActivationProvider>
   );

@@ -24,6 +24,8 @@ import {
 } from "@/src/marketplace/marketplaceFlow";
 import { createMarketplaceLikeController } from "@/src/marketplace/marketplaceLikes";
 import { getPublicCatalog, prefetchMediaUrls, setPublicCatalog } from "@/src/media/publicCatalogCache";
+import { floatingBottomNavContentPadding } from "@/src/components/floatingBottomNavStyles";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Review = { id: string; user_id: string; username: string; rating: number; comment: string; at: string };
 type ListingComment = {
@@ -56,6 +58,9 @@ function MarketplaceScreenInner() {
   const isApkWebView = isAndroidApkWebView();
   const ScreenContainer = isApkWebView ? View : SafeAreaView;
   const { user: mainUser } = useAuth();
+  const insets = useSafeAreaInsets();
+  const parentSafeAreaIncludesBottom = Platform.OS === "ios" && !isApkWebView;
+  const safeAreaBottomForNav = parentSafeAreaIncludesBottom ? 0 : insets.bottom;
   const userId = mainUser?.id;
   const { user: chatUser, loading: chatLoading, refresh: refreshChat } = useChat();
   const [items, setItems] = useState<Listing[]>(() => getPublicCatalog<Listing>(userId, "marketplace") || []);
@@ -71,7 +76,7 @@ function MarketplaceScreenInner() {
   const [doubleTapLikeId, setDoubleTapLikeId] = useState<string | null>(null);
   const [pageHeight, setPageHeight] = useState(620);
   const [mediaWidth, setMediaWidth] = useState(0);
-  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? 120 : 0));
+  const [bottomNavHeight, setBottomNavHeight] = useState(() => (mainUser ? floatingBottomNavContentPadding(safeAreaBottomForNav) : 0));
   const [webViewport, setWebViewport] = useState<{ top: number; height: number } | null>(null);
   const [activeListingId, setActiveListingId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -174,8 +179,8 @@ function MarketplaceScreenInner() {
 
   useEffect(() => {
     if (!mainUser) setBottomNavHeight(0);
-    else setBottomNavHeight(previous => previous > 0 ? previous : 120);
-  }, [mainUser]);
+    else setBottomNavHeight(previous => previous > 0 ? previous : floatingBottomNavContentPadding(safeAreaBottomForNav));
+  }, [mainUser, safeAreaBottomForNav]);
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined" || typeof document === "undefined") return;
@@ -1340,7 +1345,7 @@ function MarketplaceScreenInner() {
           </KeyboardAvoidingView>
         </View>
       </Modal>
-      {mainUser ? <BottomNav onHeightChange={height => {
+      {mainUser ? <BottomNav bottomInsetOverride={parentSafeAreaIncludesBottom ? 0 : undefined} onHeightChange={height => {
         const clearance = height > 0 ? height : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}

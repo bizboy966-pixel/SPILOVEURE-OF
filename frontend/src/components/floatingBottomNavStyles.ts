@@ -1,4 +1,18 @@
+import { Platform } from "react-native";
 import { theme } from "../theme";
+
+const FLOATING_NAV_ESTIMATED_HEIGHT = 88;
+export const FLOATING_NAV_CONTENT_GAP = 12;
+
+export function floatingBottomNavBottomInset(safeAreaBottom: number): number {
+  return Platform.OS === "web" ? 34 : Math.max(0, safeAreaBottom);
+}
+
+export function floatingBottomNavContentPadding(safeAreaBottom: number): number {
+  return FLOATING_NAV_ESTIMATED_HEIGHT +
+    floatingBottomNavBottomInset(safeAreaBottom) +
+    FLOATING_NAV_CONTENT_GAP;
+}
 
 export const floatingBottomNavStyles = {
   bar: {

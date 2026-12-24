@@ -13,7 +13,9 @@ import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
 import { clearChatLogoutMarker, wasChatExplicitlyLoggedOut } from "../chat/chatLaunchState";
-import { floatingBottomNavStyles } from "./floatingBottomNavStyles";
+import { floatingBottomNavBottomInset, floatingBottomNavStyles } from "./floatingBottomNavStyles";
+import { useBottomNavMeasurement } from "./BottomNavClearance";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ChatEntryResult =
   | { status: "ready" }
@@ -67,8 +69,15 @@ function isActive(pathname: string, matchers: string[] | undefined): boolean {
   return matchers.some((m) => pathname.includes(m));
 }
 
-export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> = ({ onHeightChange }) => {
+export const BottomNav: React.FC<{
+  onHeightChange?: (height: number) => void;
+  bottomInsetOverride?: number;
+}> = ({ onHeightChange, bottomInsetOverride }) => {
   const { t } = useI18n();
+  const insets = useSafeAreaInsets();
+  const bottomInset = bottomInsetOverride ?? floatingBottomNavBottomInset(insets.bottom);
+  const { register } = useBottomNavMeasurement();
+  const navMeasurementKey = useRef({}).current;
   const router = useRouter();
   const pathname = usePathname() || "";
   const [plusOpen, setPlusOpen] = useState(false);
@@ -81,6 +90,8 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
   const navY = React.useRef(new Animated.Value(0)).current;
   const chatEntryRequest = useRef<{ userId: string; promise: Promise<ChatEntryResult> } | null>(null);
   const chatBootstrapAttempted = useRef<string | null>(null);
+
+  useEffect(() => () => register(navMeasurementKey, null), [navMeasurementKey, register]);
 
   const ensureChatSession = useCallback(async (expectedUserId: string): Promise<ChatEntryResult> => {
     const pending = chatEntryRequest.current;
@@ -380,9 +391,13 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
   return (
     <>
       {!navTransition.active && <Animated.View
-        style={[styles.floater, { transform: [{ translateY: navY }] }]}
+        style={[styles.floater, { bottom: bottomInset, transform: [{ translateY: navY }] }]}
         pointerEvents="box-none"
-        onLayout={event => onHeightChange?.(Math.round(event.nativeEvent.layout.height))}
+        onLayout={event => {
+          const height = Math.round(event.nativeEvent.layout.height) + bottomInset;
+          register(navMeasurementKey, height);
+          onHeightChange?.(height);
+        }}
       >
         <View style={styles.bar} testID="bottom-nav">
           {LEFT.map((it) => renderItem(it, "L"))}

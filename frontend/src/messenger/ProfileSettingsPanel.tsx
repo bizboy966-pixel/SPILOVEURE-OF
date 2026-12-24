@@ -214,7 +214,7 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       setAccountsLoading(false);
     }
   };
-  useEffect(() => { if (section === "Compte") void loadAccounts(); }, [section, user.id]);
+  useEffect(() => { if (section === null || section === "Compte") void loadAccounts(); }, [section, user.id]);
   useEffect(() => { if (section === "Appareils connectés") void loadSessions(); }, [section]);
   useEffect(() => {
     if (section !== null && !["Confidentialité", "Apparence", "Accessibilité", "Stockage et données"].includes(section)) return;
@@ -754,6 +754,9 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
     {section === null ? <ProfileSettingsHome
       username={user.username}
       accountUsername={user.account_username}
+      accounts={accounts}
+      accountsLoading={accountsLoading}
+      switchingAccountId={accountActionId}
       displayName={[user.profile_name, user.profile_first_name].filter(Boolean).join(" ") || user.full_name || user.account_username || user.username}
       phone={user.phone}
       chatUsername={user.chat_username || user.username}
@@ -761,6 +764,11 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
       photo={user.profile_photo || undefined}
       displayNameColor={displayNameColor}
       dark={settings.appearance === "dark"}
+      onSwitchAccount={switchChatAccount}
+      onManageAccounts={() => {
+        setError("");
+        setSection("Compte");
+      }}
       onPhotoView={() => setPhotoViewerOpen(true)}
       onPhotoChange={() => setPhotoOpen(true)}
       onOpen={name => {

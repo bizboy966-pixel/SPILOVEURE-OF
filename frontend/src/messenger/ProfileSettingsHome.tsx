@@ -1,5 +1,5 @@
 import React from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useI18n } from "@/src/i18n";
 import { chatVisual } from "./chatVisualTokens";
@@ -8,6 +8,9 @@ import { getDisplayNameColor, type DisplayNameColor } from "./chatAppearance";
 type ProfileSettingsHomeProps = {
   username: string;
   accountUsername?: string;
+  accounts?: ChatAccount[];
+  accountsLoading?: boolean;
+  switchingAccountId?: string | null;
   displayName?: string;
   phone?: string;
   chatUsername?: string;
@@ -15,9 +18,25 @@ type ProfileSettingsHomeProps = {
   photo?: string;
   displayNameColor?: DisplayNameColor;
   onOpen: (section: string) => void;
+  onSwitchAccount?: (account: ChatAccount) => void;
+  onManageAccounts?: () => void;
   onPhotoView?: () => void;
   onPhotoChange?: () => void;
   dark?: boolean;
+};
+
+type ChatAccount = {
+  session_id: string;
+  active: boolean;
+  user: {
+    id: string;
+    username: string;
+    chat_username?: string;
+    full_name?: string;
+    profile_name?: string;
+    profile_first_name?: string;
+    profile_photo?: string;
+  };
 };
 
 const settingsSections = [
@@ -97,6 +116,9 @@ const settingsSections = [
 export default function ProfileSettingsHome({
   username,
   accountUsername,
+  accounts = [],
+  accountsLoading = false,
+  switchingAccountId,
   displayName,
   phone,
   chatUsername,
@@ -104,6 +126,8 @@ export default function ProfileSettingsHome({
   photo,
   displayNameColor = "default",
   onOpen,
+  onSwitchAccount,
+  onManageAccounts,
   onPhotoView,
   onPhotoChange,
   dark = false,
@@ -113,6 +137,18 @@ export default function ProfileSettingsHome({
   const initials = name.slice(0, 1).toLocaleUpperCase() || "?";
   const principalAccount = accountUsername?.trim() || username;
   const handle = chatUsername?.trim() || username;
+  const visibleAccounts: ChatAccount[] = accounts.length
+    ? [...accounts].sort((first, second) => Number(second.active) - Number(first.active))
+    : [{
+      session_id: "current",
+      active: true,
+      user: {
+        id: "current",
+        username: principalAccount,
+        full_name: name,
+        profile_photo: photo,
+      },
+    }];
 
   return (
     <ScrollView
@@ -159,23 +195,63 @@ export default function ProfileSettingsHome({
         </View>
 
         <View style={[styles.accountsCard, dark && styles.cardDark]}>
-          <Text style={styles.groupHeading}>{t("chat.settings.accounts")}</Text>
-          <Pressable
-            onPress={() => onOpen("Compte")}
-            accessibilityRole="button"
-            accessibilityLabel={`${t("chat.settings.primary_account")}: ${principalAccount}`}
-            testID="profile-settings-primary-account"
-            style={({ pressed }) => [styles.accountLink, pressed && styles.rowPressed]}
-          >
-            <View style={styles.accountAvatar}>
-              {photo ? <Image source={{ uri: photo }} style={styles.accountAvatarImage} /> : <Text style={styles.accountAvatarInitial}>{initials}</Text>}
-            </View>
-            <View style={styles.accountCopy}>
-              <Text style={[styles.accountName, dark && styles.textBright]} numberOfLines={1}>{principalAccount}</Text>
-              <Text style={[styles.accountDescription, dark && styles.textMutedDark]}>{t("chat.settings.primary_account")}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={21} color="#252a31" />
-          </Pressable>
+          <View style={styles.accountsHeading}>
+            <Text style={[styles.groupHeading, styles.accountsTitle]}>{t("chat.settings.accounts")}</Text>
+            {accountsLoading ? <ActivityIndicator size="small" color={colors.blue} /> : null}
+            {onManageAccounts ? (
+              <Pressable
+                onPress={onManageAccounts}
+                accessibilityRole="button"
+                accessibilityLabel={t("chat.settings.manage_accounts")}
+                testID="profile-settings-manage-accounts"
+                style={({ pressed }) => [styles.manageAccountsButton, pressed && styles.rowPressed]}
+              >
+                <Ionicons name="add-circle-outline" size={21} color={colors.blue} />
+                <Text style={styles.manageAccountsText}>{t("chat.settings.manage_accounts")}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {visibleAccounts.map((account, index) => {
+            const accountName = [account.user.profile_name, account.user.profile_first_name].filter(Boolean).join(" ")
+              || account.user.full_name || account.user.chat_username || account.user.username;
+            const accountHandle = account.user.chat_username || account.user.username;
+            const switching = switchingAccountId === account.session_id;
+            const currentPhoto = account.user.profile_photo || (account.session_id === "current" ? photo : undefined);
+            return <Pressable
+              key={account.session_id}
+              onPress={() => account.active
+                ? onOpen("Compte")
+                : onSwitchAccount?.(account)}
+              disabled={!account.active && (!onSwitchAccount || !!switchingAccountId)}
+              accessibilityRole="button"
+              accessibilityLabel={account.active
+                ? `${accountName}, ${t("chat.settings.active_account")}`
+                : `${t("chat.settings.switch_account")}: ${accountName}`}
+              testID={account.active
+                ? "profile-settings-primary-account"
+                : `profile-settings-account-${account.user.id}`}
+              style={({ pressed }) => [
+                styles.accountLink,
+                index < visibleAccounts.length - 1 && styles.accountLinkBorder,
+                pressed && styles.rowPressed,
+              ]}
+            >
+              <View style={styles.accountAvatar}>
+                {currentPhoto
+                  ? <Image source={{ uri: currentPhoto }} style={styles.accountAvatarImage} />
+                  : <Text style={styles.accountAvatarInitial}>{accountName.slice(0, 1).toLocaleUpperCase() || "?"}</Text>}
+              </View>
+              <View style={styles.accountCopy}>
+                <Text style={[styles.accountName, dark && styles.textBright]} numberOfLines={1}>{accountName}</Text>
+                <Text style={[styles.accountDescription, dark && styles.textMutedDark]} numberOfLines={1}>
+                  {account.active ? t("chat.settings.active_account") : `@${accountHandle}`}
+                </Text>
+              </View>
+              {switching
+                ? <ActivityIndicator size="small" color={colors.blue} />
+                : <Ionicons name="chevron-forward" size={21} color={account.active ? colors.chevron : colors.blue} />}
+            </Pressable>;
+          })}
         </View>
 
         <View style={[styles.settingsListCard, dark && styles.cardDark]}>
@@ -420,8 +496,13 @@ const styles = StyleSheet.create({
   settingsDisplayName: { color: colors.ink, fontSize: 23, lineHeight: 28, fontWeight: "800", textAlign: "center", letterSpacing: -0.35 },
   settingsContactLine: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 4, textAlign: "center" },
   accountsCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 20, paddingTop: 17, paddingBottom: 14, marginBottom: 14 },
+  accountsHeading: { flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 8 },
   groupHeading: { color: "#4b91b8", fontSize: 15, fontWeight: "700", marginBottom: 13 },
+  accountsTitle: { flex: 1, marginBottom: 0 },
+  manageAccountsButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingLeft: 8 },
+  manageAccountsText: { color: colors.blue, fontSize: 12, fontWeight: "700" },
   accountLink: { minHeight: 57, flexDirection: "row", alignItems: "center", gap: 12 },
+  accountLinkBorder: { borderBottomWidth: 1, borderBottomColor: colors.line },
   accountAvatar: { width: 36, height: 36, borderRadius: 18, overflow: "hidden", backgroundColor: "#e5effb", alignItems: "center", justifyContent: "center" },
   accountAvatarImage: { width: "100%", height: "100%" },
   accountAvatarInitial: { color: colors.blue, fontWeight: "800", fontSize: 15 },

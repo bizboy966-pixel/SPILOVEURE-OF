@@ -8,6 +8,7 @@ import { theme } from "@/src/theme";
 import { BottomNav } from "@/src/components/BottomNav";
 import { useActivationGuard } from "@/src/components/ActivationGuard";
 import { useI18n } from "@/src/i18n";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 /**
  * TÂCHES — new v17 landing (2026-02-14).
@@ -53,6 +54,7 @@ const MAIN_CARDS = [
 
 export default function TasksScreen() {
   const { t } = useI18n();
+  const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
   const { showModal, isPending } = useActivationGuard();
 
@@ -72,7 +74,7 @@ export default function TasksScreen() {
         </SafeAreaView>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 140, width: "100%", maxWidth: 760, alignSelf: "center" }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 760, alignSelf: "center" }} showsVerticalScrollIndicator={false}>
         {MAIN_CARDS.map((c) => (
           <TouchableOpacity
             key={c.key}

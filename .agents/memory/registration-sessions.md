@@ -15,6 +15,12 @@ Sur un même appareil, le Chat accepte jusqu’à quatre comptes distincts. Si l
 
 **How to apply:** Ne pas bloquer l’ouverture simplement parce qu’un autre compte Chat est actif. Réutiliser la session locale si le compte est déjà enregistré et garder chaque cache, conversation et notification isolé par compte.
 
+Dans les paramètres du profil Chat, afficher tous les comptes de l’appareil sous « Comptes », avec le compte actif en premier. Toucher un autre compte le rend immédiatement actif et recharge ses propres contacts, conversations et paramètres.
+
+**Why:** L’utilisateur a précisé, avec une capture de référence, que le compte secondaire doit être directement sélectionnable depuis la liste « Comptes » du profil.
+
+**How to apply:** Garder un bouton distinct pour gérer/ajouter les comptes. Au changement, invalider l’état utilisateur précédent et charger les données depuis la session du compte sélectionné; ne jamais fusionner ses données avec celles des autres comptes.
+
 Conserver le formulaire (pseudo, téléphone, pays, parrainage et conditions) avant le paiement. Le préremplir depuis les nouvelles étapes de pays et d’e-mail. Resend est le fournisseur choisi pour SPILOVEURE.
 
 **Why:** L’utilisateur a confirmé « Conserver le formulaire avant paiement » puis « Resend pour SPILOVEURE ».

@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,6 +7,7 @@ import { useRouter } from "expo-router";
 import { theme } from "@/src/theme";
 import { BottomNav } from "@/src/components/BottomNav";
 import { translateFormText, useI18n } from "@/src/i18n";
+import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 type Props = {
   title: string;
@@ -33,6 +34,7 @@ export const ComingSoonScreen: React.FC<Props> = ({
 }) => {
   const router = useRouter();
   const { t } = useI18n();
+  const bottomNavPadding = useBottomNavContentPadding();
   const displayTitle = translateFormText(title, t);
   const displayDescription = translateFormText(description || t("common.coming_soon_desc"), t);
   return (
@@ -48,7 +50,11 @@ export const ComingSoonScreen: React.FC<Props> = ({
         </SafeAreaView>
       </LinearGradient>
 
-      <View style={styles.body} testID={testID || "coming-soon"}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.body, { paddingBottom: bottomNavPadding }]}
+        testID={testID || "coming-soon"}
+      >
         <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
           <Ionicons name={icon} size={56} color={iconColor} />
         </View>
@@ -64,7 +70,7 @@ export const ComingSoonScreen: React.FC<Props> = ({
           <Ionicons name="home" size={16} color="#fff" />
           <Text style={styles.ctaTxt}>{t("common.return_home")}</Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       <BottomNav />
     </View>
@@ -76,7 +82,7 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 6 },
   back: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.16)", alignItems: "center", justifyContent: "center" },
   title: { color: "#fff", fontSize: 20, fontWeight: "900", letterSpacing: -0.2 },
-  body: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 },
+  body: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 },
   iconCircle: {
     width: 128, height: 128, borderRadius: 64,
     alignItems: "center", justifyContent: "center",
