@@ -808,14 +808,14 @@ function MarketplaceScreenInner() {
                     loop
                     playsInline
                     preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
-                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", backgroundColor: "#050914" }}
+                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#050914" }}
                     data-testid={`mk-video-${item.id}`}
                   />
                 ) : entry.kind === "image" ? (
                   shouldPrepareListing && Math.abs(mediaIndex - index) <= 1 ? <>
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
-                      contentFit="cover"
+                      contentFit="contain"
                       cachePolicy="memory-disk"
                       transition={120}
                       recyclingKey={`${item.id}-${mediaIndex}`}
@@ -996,8 +996,7 @@ function MarketplaceScreenInner() {
             label="Partager"
             testID={`mk-share-${item.id}`}
             onPress={() => void shareListing(item)}
-            compact={compactActions}
-            lifted
+            compact={true}
           />
         </View>
       </View>
@@ -1341,7 +1340,7 @@ function MarketplaceScreenInner() {
         </View>
       </Modal>
       {mainUser ? <BottomNav onHeightChange={height => {
-        const clearance = height > 0 ? height : 0;
+        const clearance = height > 0 ? height + 24 : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
     </ScreenContainer>
@@ -1350,13 +1349,13 @@ function MarketplaceScreenInner() {
 }
 
 function ActionButton({
-  icon, label, color = "#fff", onPress, testID, busy = false, compact = false, lifted = false,
+  icon, label, color = "#fff", onPress, testID, busy = false, compact = false,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
-  label: string; color?: string; onPress: () => void; testID: string; busy?: boolean; compact?: boolean; lifted?: boolean;
+  label: string; color?: string; onPress: () => void; testID: string; busy?: boolean; compact?: boolean;
 }) {
   return (
-    <TouchableOpacity style={[styles.actionButton, compact && styles.actionButtonCompact, lifted && styles.actionButtonLifted]} onPress={onPress} testID={testID} accessibilityRole="button" accessibilityLabel={`${label}`}>
+    <TouchableOpacity style={[styles.actionButton, compact && styles.actionButtonCompact]} onPress={onPress} testID={testID} accessibilityRole="button" accessibilityLabel={`${label}`}>
       <View style={[styles.actionIcon, compact && styles.actionIconCompact]}>
         {busy ? <ActivityIndicator size="small" color={color} /> : <Ionicons name={icon} size={compact ? 21 : 25} color={color} />}
       </View>
@@ -1398,7 +1397,6 @@ const styles = StyleSheet.create({
   addContactBadge: { position: "absolute", bottom: -1, width: 19, height: 19, borderRadius: 10, backgroundColor: "#ee3d65", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#fff" },
   savedContactBadge: { backgroundColor: "#10B981" },
   actionButton: { width: 54, minHeight: 45, alignItems: "center", justifyContent: "center", gap: 1 },
-  actionButtonLifted: { transform: [{ translateY: -10 }] },
   actionIcon: { width: 36, height: 36, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.09)", alignItems: "center", justifyContent: "center" },
   actionIconCompact: { width: 32, height: 32 },
   actionButtonCompact: { minHeight: 0 },
