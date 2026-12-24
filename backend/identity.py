@@ -30,6 +30,7 @@ from levels import COUNTRIES
 from push_notifications import TokenIn, register_push_token
 from referral_defaults import registration_sponsor
 from password_recovery import router as recovery_router
+from profile_security import router as profile_security_router
 from account_login import login_account
 from models import LoginIn
 
@@ -39,6 +40,7 @@ def no_store(response: Response):
 
 router = APIRouter(prefix="/api/identity", dependencies=[Depends(check_origin), Depends(no_store)])
 router.include_router(recovery_router, prefix="")
+router.include_router(profile_security_router, prefix="")
 
 
 async def register_account(data, request):

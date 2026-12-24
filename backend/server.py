@@ -466,20 +466,12 @@ async def confirm_password(data: ConfirmPasswordIn, request: Request, user=Depen
 
 @api.post("/auth/update-profile")
 async def update_profile(data: UpdateProfileIn, request: Request, user=Depends(get_current_user)):
-    db = request.app.state.db
-    updates = {}
-    if data.phone:
-        updates["phone"] = data.phone
-    if data.email:
-        new_email = data.email.lower()
-        if new_email != user["email"]:
-            if await db.users.find_one({"email": new_email}):
-                raise HTTPException(400, "Cet e-mail est déjà utilisé.")
-            updates["email"] = new_email
-    if updates:
-        await db.users.update_one({"id": user["id"]}, {"$set": updates})
-    refreshed = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
-    return refreshed
+    # Kept as a clear rejection for older app versions. Email and phone
+    # changes now require the purpose-specific profile-security OTP flows.
+    raise HTTPException(
+        400,
+        "Utilisez les vérifications par code pour modifier votre e-mail ou votre téléphone.",
+    )
 
 
 from pydantic import BaseModel as _LangBaseModel  # noqa: E402

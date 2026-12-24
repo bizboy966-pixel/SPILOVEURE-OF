@@ -30,7 +30,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sortConversations } from "./conversationOrder";
 import { getConversationPreview, getOutgoingReceiptStatus } from "./messagePreview";
 import { removeCachedConversationMessages, saveCachedConversations } from "./offlineCache";
-import { getConversationListScrollStorageKey, normalizeConversationListScrollOffset } from "./conversationListPosition";
+import {
+  getConversationListScrollStorageKey,
+  normalizeConversationListScrollOffset,
+  normalizeConversationListScrollState,
+  type ConversationListScrollState,
+} from "./conversationListPosition";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 import { hasChatAccessCode, removeChatAccessCode } from "./chatAccessCode";
 import { ChatAccessLockScreen } from "./PrivacySecuritySettings";
@@ -111,7 +116,8 @@ export default function MessengerScreen() {
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
   const conversationListScrollRef = useRef<ScrollView | null>(null);
   const conversationListScrollPositions = useRef(new Map<string, number>());
-  const pendingConversationListScrollSave = useRef<{ key: string; offset: number } | null>(null);
+  const conversationListUserScrolledKey = useRef<string | null>(null);
+  const pendingConversationListScrollSave = useRef<{ key: string; scrollState: ConversationListScrollState } | null>(null);
   const conversationListScrollSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { width } = useWindowDimensions();
   const { bottom: bottomInset } = useSafeAreaInsets();
@@ -269,9 +275,17 @@ export default function MessengerScreen() {
     if (inMemoryOffset !== undefined) {
       setConversationListScrollRestore({ key: conversationListScrollKey, offset: inMemoryOffset });
     } else {
-      void storage.getItem<number>(conversationListScrollKey, 0).then(value => {
+      void storage.getItem<ConversationListScrollState>(
+        conversationListScrollKey,
+        { offset: 0, userScrolled: false },
+      ).then(value => {
         if (!active) return;
-        const offset = normalizeConversationListScrollOffset(value);
+        if (conversationListUserScrolledKey.current === conversationListScrollKey) {
+          const currentOffset = conversationListScrollPositions.current.get(conversationListScrollKey) ?? 0;
+          setConversationListScrollRestore({ key: conversationListScrollKey, offset: currentOffset });
+          return;
+        }
+        const offset = normalizeConversationListScrollState(value).offset;
         conversationListScrollPositions.current.set(conversationListScrollKey, offset);
         setConversationListScrollRestore({ key: conversationListScrollKey, offset });
       });
@@ -286,30 +300,47 @@ export default function MessengerScreen() {
     const pending = pendingConversationListScrollSave.current;
     if (!pending) return;
     pendingConversationListScrollSave.current = null;
-    void storage.setItem(pending.key, pending.offset);
+    void storage.setItem(pending.key, pending.scrollState);
   }, []);
   useEffect(() => () => {
     if (pendingConversationListScrollSave.current?.key === conversationListScrollKey) {
       flushConversationListScrollSave();
     }
   }, [conversationListScrollKey, flushConversationListScrollSave]);
+  const markConversationListUserScroll = useCallback(() => {
+    if (conversationListScrollKey) conversationListUserScrolledKey.current = conversationListScrollKey;
+  }, [conversationListScrollKey]);
   const saveConversationListScroll = useCallback((event: any) => {
     if (!conversationListScrollKey) return;
+    if (conversationListUserScrolledKey.current !== conversationListScrollKey) return;
     const offset = normalizeConversationListScrollOffset(event.nativeEvent.contentOffset?.y);
     conversationListScrollPositions.current.set(conversationListScrollKey, offset);
-    pendingConversationListScrollSave.current = { key: conversationListScrollKey, offset };
+    pendingConversationListScrollSave.current = {
+      key: conversationListScrollKey,
+      scrollState: { offset, userScrolled: true },
+    };
     if (conversationListScrollSaveTimer.current) clearTimeout(conversationListScrollSaveTimer.current);
     conversationListScrollSaveTimer.current = setTimeout(flushConversationListScrollSave, 250);
   }, [conversationListScrollKey, flushConversationListScrollSave]);
   const restoreConversationListScroll = useCallback(() => {
     if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
-    conversationListScrollRef.current?.scrollTo({ y: conversationListScrollRestore.offset, animated: false });
+    const offset = conversationListScrollPositions.current.get(conversationListScrollKey)
+      ?? conversationListScrollRestore.offset;
+    conversationListScrollRef.current?.scrollTo({ y: offset, animated: false });
   }, [conversationListScrollKey, conversationListScrollRestore]);
   useEffect(() => {
     if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
     const frame = requestAnimationFrame(restoreConversationListScroll);
     return () => cancelAnimationFrame(frame);
   }, [conversationListScrollKey, conversationListScrollRestore, restoreConversationListScroll]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || tab !== "Échanges" || !conversationListScrollKey) return;
+    const node = conversationListScrollRef.current as unknown as HTMLElement | null;
+    if (!node) return;
+    const markUserWheel = () => { conversationListUserScrolledKey.current = conversationListScrollKey; };
+    node.addEventListener("wheel", markUserWheel, { passive: true });
+    return () => node.removeEventListener("wheel", markUserWheel);
+  }, [conversationListScrollKey, tab, loading]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selected, setSelected] = useState<Conversation | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -1118,7 +1149,7 @@ export default function MessengerScreen() {
       <TouchableOpacity onPress={() => chooseFilter("Messages privés")} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Voir les messages privés</Text></TouchableOpacity>
     </View> : loading ? <View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View>
       : error && !items.length ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
-          : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView ref={conversationListScrollRef} onScroll={saveConversationListScroll} scrollEventThrottle={120} onContentSizeChange={restoreConversationListScroll} contentContainerStyle={{ paddingBottom: 156 + bottomInset }} testID="messenger-conversation-list">{visible.map(item => renderConversation(item))}</ScrollView>
+          : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView ref={conversationListScrollRef} onScroll={saveConversationListScroll} onScrollBeginDrag={markConversationListUserScroll} onTouchMove={markConversationListUserScroll} scrollEventThrottle={120} onContentSizeChange={restoreConversationListScroll} contentContainerStyle={{ paddingBottom: 220 + bottomInset }} testID="messenger-conversation-list">{visible.map(item => renderConversation(item))}</ScrollView>
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity
       style={[styles.fab, { bottom: 160 + bottomInset }]}
@@ -1130,7 +1161,7 @@ export default function MessengerScreen() {
       accessibilityLabel="Ouvrir la caméra"
       testID="messenger-home-camera-fab"
     >
-      <MaterialCommunityIcons name="camera-outline" size={25} color="#fff" />
+      <MaterialCommunityIcons name="camera-outline" size={22} color="#fff" />
     </TouchableOpacity>
     <TouchableOpacity
       style={[styles.fab, { bottom: 102 + bottomInset }]}
@@ -1139,7 +1170,7 @@ export default function MessengerScreen() {
       accessibilityLabel="Nouvelle conversation"
       testID="messenger-home-new-conversation-fab"
     >
-      <MaterialCommunityIcons name="message-plus-outline" size={25} color="#fff" />
+      <MaterialCommunityIcons name="message-plus-outline" size={22} color="#fff" />
     </TouchableOpacity>
   </View>;
 
@@ -1377,7 +1408,7 @@ const styles = StyleSheet.create({
   rowOpenTitle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowControls: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 10 }, rowOpenPreview: { flex: 1, minWidth: 0 },
     rowMain: { flex: 1, minWidth: 0 }, rowTop: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }, rowTitle: { flex: 1, flexShrink: 1, minWidth: 0, color: ink, fontSize: 15, fontWeight: "800" }, rowTime: { flexShrink: 0, color: muted, fontSize: 10 }, rowBottom: { flexDirection: "row", alignItems: "center", marginTop: 5, gap: 8 }, previewRow: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }, previewIcon: { flexShrink: 0 }, preview: { flex: 1, minWidth: 0, color: muted, fontSize: 12.5 }, draftText: { color: "#4f78b8" }, rowMarkers: { flexDirection: "row", alignItems: "center", gap: 5 }, unread: { minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: blue }, unreadText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   rowQuickActions: { flexDirection: "row", gap: 12, paddingTop: 5, opacity: .82 }, quickText: { color: blue, fontSize: 10, fontWeight: "700" },
-  fab: { position: "absolute", right: 18, bottom: 102, width: 50, height: 50, borderRadius: 17, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 4, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .17, shadowRadius: 8 },
+  fab: { position: "absolute", right: 18, bottom: 102, width: 42, height: 42, borderRadius: 14, backgroundColor: blue, alignItems: "center", justifyContent: "center", elevation: 4, shadowColor: "#0d4dac", shadowOffset: { width: 0, height: 3 }, shadowOpacity: .17, shadowRadius: 8 },
   loading: { padding: 18, gap: 14 }, skeleton: { height: 68, borderRadius: 18, backgroundColor: "#edf2f8" }, emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28 }, featureSoon: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, backgroundColor: chatVisual.paper }, emptyCircle: { width: 62, height: 62, borderRadius: 32, backgroundColor: "#eaf1ff", alignItems: "center", justifyContent: "center" }, emptyTitle: { color: ink, fontSize: 16, fontWeight: "800", textAlign: "center", marginTop: 13 }, emptyCopy: { color: muted, fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 7, maxWidth: 300 }, emptyLink: { color: blue, fontSize: 13, fontWeight: "800", marginTop: 10 }, emptyButton: { marginTop: 17, backgroundColor: blue, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 17 }, emptyButtonText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   bottomDock: { position: "absolute", left: 14, right: 14, bottom: 10, zIndex: 10, backgroundColor: "transparent" },
   bottomBar: floatingBottomNavStyles.bar,

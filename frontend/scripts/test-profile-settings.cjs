@@ -127,3 +127,18 @@ test("language choice persists locally and the user can navigate back", () => {
   assert.match(language, /paddingBottom: 150/);
   assert.match(panel, /Retour aux paramètres du profil/);
 });
+
+test("main account settings require OTPs for email, phone, and password changes", () => {
+  const settings = fs.readFileSync(path.join(__dirname, "../app/(app)/settings.tsx"), "utf8");
+  assert.match(settings, /\/identity\/profile-security\/email\/request-old/);
+  assert.match(settings, /\/identity\/profile-security\/email\/verify-old/);
+  assert.match(settings, /\/identity\/profile-security\/email\/request-new/);
+  assert.match(settings, /\/identity\/profile-security\/email\/verify-new/);
+  assert.match(settings, /\/identity\/profile-security\/phone\/request/);
+  assert.match(settings, /\/identity\/profile-security\/phone\/verify/);
+  assert.match(settings, /\/identity\/password-reset\/request/);
+  assert.match(settings, /\/identity\/password-reset\/confirm/);
+  assert.doesNotMatch(settings, /\/auth\/update-profile|current_password|settings-old-pwd/);
+  assert.doesNotMatch(settings, /SupportRow|settings\.support|\/settings\/support/);
+  assert.match(settings, /settings-language-btn/);
+});
