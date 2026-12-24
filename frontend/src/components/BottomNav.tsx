@@ -18,7 +18,6 @@ import { floatingBottomNavStyles } from "./floatingBottomNavStyles";
 type ChatEntryResult =
   | { status: "ready" }
   | { status: "verification" }
-  | { status: "conflict" }
   | { status: "unavailable" };
 
 /**
@@ -95,7 +94,7 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
         main_authenticated?: boolean;
         chat_authenticated?: boolean;
       }>("/identity/state", { credentials: "include" });
-      if (!main.user?.id || main.user.id !== expectedUserId) return { status: "conflict" };
+      if (!main.user?.id || main.user.id !== expectedUserId) return { status: "unavailable" };
 
       let existing: { user?: { id: string } } | null = null;
       try {
@@ -103,13 +102,12 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
       } catch (error: any) {
         if (error?.status !== 401) throw error;
       }
-      if (existing?.user?.id && existing.user.id !== expectedUserId) return { status: "conflict" };
-
       if (!(main.chat_access_allowed ?? main.email_verified) ||
           !(main.main_authenticated || main.chat_authenticated)) {
         return { status: "verification" };
       }
-      if (!existing) {
+      const shouldOpenSelectedAccount = !existing || existing.user?.id !== expectedUserId;
+      if (shouldOpenSelectedAccount) {
         await api.post("/identity/chat/open", undefined, { credentials: "include" });
       }
       const opened = await refreshChat();
@@ -311,10 +309,6 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
         navTransition.toChat(() => router.push("/messenger" as any));
         return;
       }
-      if (chatUser && user && chatUser.id !== user.id) {
-        if (typeof window !== "undefined") window.alert(t("chat.session_conflict"));
-        return;
-      }
       (async () => {
         try {
           if (!user?.id) {
@@ -322,10 +316,6 @@ export const BottomNav: React.FC<{ onHeightChange?: (height: number) => void }> 
             return;
           }
           const result = await ensureChatSession(user.id);
-          if (result.status === "conflict") {
-            if (typeof window !== "undefined") window.alert(t("chat.session_conflict"));
-            return;
-          }
           if (result.status === "verification") {
             router.push("/verify-email?source=chat&returnTo=%2Fmessenger" as any);
             return;

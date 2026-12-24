@@ -985,6 +985,48 @@ def test_revoking_one_added_chat_identity_keeps_other_device_accounts_usable(ide
     assert run(db.identity_chat_sessions.find_one({"user_id": "legacy"}))["revoked"] is False
 
 
+def test_opening_chat_from_another_main_account_joins_same_device(identity_app):
+    app, client = identity_app
+    verify(identity_app, token=create_access_token("legacy", "user"), email="legacy@example.com")
+    second_user = seed_chat_account(app.state.db, 1)
+
+    opened = client.post(
+        "/api/identity/chat/open",
+        headers=main_header(create_access_token(second_user["id"], "user")),
+    )
+
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["user"]["id"] == second_user["id"]
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == second_user["id"]
+    accounts = client.get("/api/identity/chat/accounts").json()["accounts"]
+    assert len(accounts) == 2
+    assert sum(account["active"] for account in accounts) == 1
+    assert next(account for account in accounts if account["active"])["user"]["id"] == second_user["id"]
+
+
+def test_opening_chat_reuses_an_account_already_saved_on_same_device(identity_app):
+    app, client = identity_app
+    verify(identity_app, token=create_access_token("legacy", "user"), email="legacy@example.com")
+    second_user = seed_chat_account(app.state.db, 1)
+    added = client.post("/api/identity/chat/accounts", json={
+        "identifier": second_user["email"], "password": "AccountPass1!",
+    })
+    assert added.status_code == 201
+    account_rows_before = client.get("/api/identity/chat/accounts").json()["accounts"]
+    session_id = next(row["session_id"] for row in account_rows_before if row["user"]["id"] == second_user["id"])
+
+    opened = client.post(
+        "/api/identity/chat/open",
+        headers=main_header(create_access_token(second_user["id"], "user")),
+    )
+
+    assert opened.status_code == 200, opened.text
+    account_rows_after = client.get("/api/identity/chat/accounts").json()["accounts"]
+    assert len(account_rows_after) == 2
+    assert next(row for row in account_rows_after if row["active"])["session_id"] == session_id
+    assert client.get("/api/identity/chat/session").json()["user"]["id"] == second_user["id"]
+
+
 def test_chat_account_login_requires_verified_chat_access_and_device_membership(identity_app):
     app, client = identity_app
     owner_token = create_access_token("legacy", "user")
