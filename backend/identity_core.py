@@ -374,6 +374,48 @@ async def establish_chat(request, response: Response, user):
     device = None
     if current:
         device = await ensure_chat_device(request, response, current[0], current[1])
+    if device:
+        existing_account = await request.app.state.db.identity_chat_sessions.find_one({
+            "id": {"$in": device.get("session_ids", [])},
+            "device_id": device["id"],
+            "user_id": user["id"],
+            "revoked": False,
+        })
+        if existing_account:
+            resolved = await session_row(request.app.state.db, existing_account["id"])
+            if resolved:
+                previous_active = device.get("active_session_id")
+                activated = await request.app.state.db.identity_chat_devices.update_one(
+                    {
+                        "id": device["id"], "session_ids": existing_account["id"],
+                        "revoked": False, "expires_at": {"$gt": now()},
+                    },
+                    {"$set": {"active_session_id": existing_account["id"]}},
+                )
+                if activated.modified_count != 1 and previous_active != existing_account["id"]:
+                    raise HTTPException(409, "Le compte Chat sélectionné n’est plus disponible sur cet appareil.")
+                if previous_active != existing_account["id"]:
+                    await request.app.state.db.push_tokens.delete_many({
+                        "chat_session_id": previous_active,
+                    })
+                await touch_chat_session(request.app.state.db, existing_account["id"])
+                await _mark_chat_opened(request.app.state.db, user["id"], now())
+                return
+
+            await request.app.state.db.identity_chat_sessions.update_one(
+                {"id": existing_account["id"], "device_id": device["id"]},
+                {"$set": {"revoked": True}},
+            )
+            await request.app.state.db.identity_chat_devices.update_one(
+                {"id": device["id"]},
+                {"$pull": {"session_ids": existing_account["id"], "user_ids": user["id"]}},
+            )
+            await request.app.state.db.push_tokens.delete_many({
+                "chat_session_id": existing_account["id"],
+            })
+            device = await request.app.state.db.identity_chat_devices.find_one(
+                {"id": device["id"], "revoked": False},
+            ) or device
     device_secret = request.cookies.get(DEVICE_COOKIE, "")
     if device is None and device_secret:
         raise HTTPException(401, "La session de cet appareil a expiré. Reconnectez-vous au Chat.")

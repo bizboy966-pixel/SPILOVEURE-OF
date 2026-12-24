@@ -9,6 +9,12 @@ Le Chat doit être accessible après vérification unique de l’e-mail par code
 
 **How to apply:** Faire respecter les états côté serveur. Le Chat reste indépendant de l’activation et de la session principale. Après activation et mot de passe, l’e-mail non vérifié ne bloque pas le tableau de bord ; seule l’entrée au Chat exige sa vérification. Ne pas modifier la durée d’inactivité existante, les montants, prestataires, confirmations ou règles d’activation. Conserver la landing page, le parrainage et les données existantes ; préparer une migration sauvegardable et réversible.
 
+Sur un même appareil, le Chat accepte jusqu’à quatre comptes distincts. Si la personne ouvre le Chat alors que son compte principal diffère du compte Chat actif, rattacher ou réactiver son compte sur cet appareil, puis permettre de choisir le profil depuis « Compte » sans perdre les conversations séparées.
+
+**Why:** L’utilisateur a demandé jusqu’à quatre comptes Chat sur le même téléphone et le sélecteur de compte associé.
+
+**How to apply:** Ne pas bloquer l’ouverture simplement parce qu’un autre compte Chat est actif. Réutiliser la session locale si le compte est déjà enregistré et garder chaque cache, conversation et notification isolé par compte.
+
 Conserver le formulaire (pseudo, téléphone, pays, parrainage et conditions) avant le paiement. Le préremplir depuis les nouvelles étapes de pays et d’e-mail. Resend est le fournisseur choisi pour SPILOVEURE.
 
 **Why:** L’utilisateur a confirmé « Conserver le formulaire avant paiement » puis « Resend pour SPILOVEURE ».

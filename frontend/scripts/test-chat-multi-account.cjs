@@ -34,6 +34,17 @@ test("Chat account login never saves a password or changes the main session", ()
   assert.match(identity, /await clearChatOfflineCache\(userId\)/);
 });
 
+test("Opening Chat for another main account activates it without a conflict prompt", () => {
+  const bottomNav = read("frontend/src/components/BottomNav.tsx");
+  const core = read("backend/identity_core.py");
+  assert.match(bottomNav, /const shouldOpenSelectedAccount = !existing \|\| existing\.user\?\.id !== expectedUserId/);
+  assert.match(bottomNav, /if \(shouldOpenSelectedAccount\) \{\s*await api\.post\("\/identity\/chat\/open"/);
+  assert.doesNotMatch(bottomNav, /chat\.session_conflict/);
+  assert.match(core, /existing_account = await request\.app\.state\.db\.identity_chat_sessions\.find_one/);
+  assert.match(core, /"active_session_id": existing_account\["id"\]/);
+  assert.match(core, /push_tokens\.delete_many\(\{\s*"chat_session_id": previous_active/);
+});
+
 test("switching accounts isolates user state and restarts real-time notifications", () => {
   const context = read("frontend/src/chat/ChatContext.tsx");
   const conversations = read("frontend/src/messenger/useConversations.ts");
