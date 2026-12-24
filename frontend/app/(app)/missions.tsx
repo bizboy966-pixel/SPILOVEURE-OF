@@ -20,6 +20,7 @@ import { useRouter } from "expo-router";
 import { api, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
+import { HttpLinkifiedText } from "@/src/components/HttpLinkifiedText";
 
 const TYPE_META: Record<string, { label: string; icon: any; color: string; emoji: string }> = {
   youtube:       { label: "YouTube",       icon: "logo-youtube",   color: "#FF0000", emoji: "📺" },
@@ -183,7 +184,7 @@ function WatchModal({ m, visible, onClose, onDone }: any) {
             </TouchableOpacity>
           </View>
           <Text style={styles.modalTitle}>{m.title}</Text>
-          {m.description ? <Text style={styles.modalSub}>{m.description}</Text> : null}
+          {m.description ? <HttpLinkifiedText style={styles.modalSub} testID={`watch-description-${m.id}`}>{m.description}</HttpLinkifiedText> : null}
 
           {m.type !== "questionnaire" ? (
             <>
@@ -311,7 +312,7 @@ function MissionCard({ m, onDone }: any) {
           <Text style={styles.reward}>+{fmt(m.reward)}</Text>
         </View>
         <Text style={styles.title}>{m.title}</Text>
-        {m.description ? <Text style={styles.desc} numberOfLines={2}>{m.description}</Text> : null}
+        {m.description ? <HttpLinkifiedText style={styles.desc} numberOfLines={2} testID={`mission-description-${m.id}`}>{m.description}</HttpLinkifiedText> : null}
 
         <View style={styles.metaRow}>
           <View style={styles.metaChip}>

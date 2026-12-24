@@ -9,6 +9,7 @@
     "build": "expo export --platform web --output-dir build",
     "serve": "npx serve -s build -l ${PORT:-3000}",
     "test:ads-comment-panel": "node --test tests/ads-comment-panel.test.cjs",
+    "test:mission-description-links": "node --test tests/mission-description-links.test.cjs",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "ios": "expo start --ios",
