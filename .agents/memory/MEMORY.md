@@ -41,3 +41,4 @@
 - [Installation de la PWA](pwa-installation-policy.md) — mémoriser l’installation PWA pour éviter les propositions répétées, sans toucher à l’APK Capacitor.
 - [URL du cache média](media-cache-url-lifetime.md) — ne pas révoquer une URL Blob partagée par le cache; révoquer uniquement les URL créées et détenues par le composant.
 - [Position de la liste des échanges](chat-list-position.md) — commencer en haut et ne restaurer que la position issue d’un défilement manuel.
+- [Cadrage des annonces Marketplace](marketplace-card-framing.md) — garder les fiches centrées et les textes/actions visibles au-dessus de la navigation flottante.

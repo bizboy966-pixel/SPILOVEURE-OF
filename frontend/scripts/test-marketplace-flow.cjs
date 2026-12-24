@@ -150,12 +150,14 @@ test("Comment authors, listing owners, and admins see deletion controls", () => 
 test("Only the Marketplace share action is raised above the bottom navigation", () => {
   assert.match(marketplace, /label="Partager"[\s\S]*?lifted/);
   assert.match(marketplace, /actionButtonLifted: \{ transform: \[\{ translateY: -10 \}\] \}/);
+  assert.match(marketplace, /label="Partager"[\s\S]*?compact=\{compactActions\}/);
+  assert.match(marketplace, /actionLabelCompact: \{ fontSize: 8 \}/);
 });
 
 test("Marketplace profile and social actions stay in a right-side vertical rail", () => {
-  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 10, width: 56, flexDirection: "column"/);
+  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 18, width: 56, flexDirection: "column"/);
   assert.match(marketplace, /const compactActions = pageHeight < 500/);
-  assert.match(marketplace, /actionRailCompact: \{ bottom: 10, gap: 4 \}/);
+  assert.match(marketplace, /actionRailCompact: \{ bottom: 18, gap: 4 \}/);
   assert.match(marketplace, /actionButtonCompact: \{ minHeight: 0 \}/);
   assert.match(marketplace, /actionIconCompact: \{ width: 32, height: 32 \}/);
   assert.match(marketplace, /sellerAvatarWrap/);
@@ -164,13 +166,14 @@ test("Marketplace profile and social actions stay in a right-side vertical rail"
   }
 });
 
-test("Marketplace product summary sits at the bottom without a separate background", () => {
-  assert.match(marketplace, /listingDetails: \{ position: "absolute", left: 0, right: 72, bottom: 10,/);
-  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 10, width: 56/);
+test("Marketplace product summary and full images stay visible above the bottom navigation", () => {
+  assert.match(marketplace, /listingDetails: \{ position: "absolute", left: 0, right: 72, bottom: 18,/);
+  assert.match(marketplace, /actionRail: \{ position: "absolute", right: 8, bottom: 18, width: 56/);
   assert.doesNotMatch(marketplace, /listingDetails: \{[^}]*backgroundColor/);
   assert.match(marketplace, /mediaStage: \{ flex: 1, minHeight: 220,/);
-  assert.match(marketplace, /contentFit="cover"/);
-  assert.match(marketplace, /objectFit: "cover"/);
+  assert.match(marketplace, /contentFit="contain"/);
+  assert.match(marketplace, /objectFit: "contain"/);
+  assert.match(marketplace, /mediaCount: \{ marginLeft: "auto", marginTop: 12,/);
   assert.doesNotMatch(marketplace, /mediaStageExpanded/);
   assert.match(marketplace, /detailsExpanded \? "Voir moins" : "Voir plus"/);
   assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
