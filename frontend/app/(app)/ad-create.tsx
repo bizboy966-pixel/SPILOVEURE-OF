@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api } from "../../src/api";
 import { useI18n } from "@/src/i18n";
+import { FileUploadStatus } from "@/src/components/FileUploadStatus";
+import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 type Pricing = {
   price_per_day: number;
@@ -48,6 +50,8 @@ function AdCreateScreenInner() {
   const [description, setDescription] = useState("");
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [coverUpload, setCoverUpload] = useState<{ file: File; status: string; progress: number | null; error?: string | null; canRetry?: boolean } | null>(null);
+  const [videoUpload, setVideoUpload] = useState<{ file: File; status: string; progress: number | null; error?: string | null; canRetry?: boolean } | null>(null);
   const coverInput = useRef<HTMLInputElement | null>(null);
   const videoInput = useRef<HTMLInputElement | null>(null);
 
@@ -82,12 +86,37 @@ function AdCreateScreenInner() {
 
   const uploadFile = async (f: File, kind: "cover" | "video") => {
     const setUploading = kind === "cover" ? setUploadingCover : setUploadingVideo;
+    const setUpload = kind === "cover" ? setCoverUpload : setVideoUpload;
+    const accepted = kind === "cover" ? UPLOAD_EXTENSIONS.user.image : UPLOAD_EXTENSIONS.user.video;
+    setUpload({ file: f, status: "Préparation du transfert…", progress: null });
+    const validationError = validateUploadFile(f, accepted, UPLOAD_LIMITS.direct);
+    if (validationError) {
+      setUpload({ file: f, status: "Import refusé", progress: null, error: validationError, canRetry: false });
+      return;
+    }
     setUploading(true);
     try {
-      const r = await api.upload<{ url: string }>("/user/uploads", f);
+      const r = await api.upload<{ url: string }>(
+        "/user/uploads",
+        f,
+        "file",
+        {},
+        (loaded, total) => setUpload({
+          file: f,
+          status: "Envoi en cours",
+          progress: total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null,
+        }),
+      );
       if (kind === "cover") setCoverUrl(r.url); else setVideoUrl(r.url);
-    } catch (e: any) {
-      if (typeof window !== "undefined") window.alert(`❌ ${e?.detail || "Échec de l'upload."}`);
+      setUpload({ file: f, status: "Importé sur le serveur", progress: 100 });
+    } catch (error: any) {
+      setUpload({
+        file: f,
+        status: "Échec de l’import",
+        progress: null,
+        error: uploadErrorMessage(error, "Échec de l’import."),
+        canRetry: ![400, 413, 415, 422].includes(error?.status),
+      });
     } finally { setUploading(false); }
   };
 
@@ -243,9 +272,20 @@ function AdCreateScreenInner() {
               <Ionicons name={coverUrl ? "checkmark-circle" : "image"} size={18} color="#fff" />
               <Text style={styles.uploadT}>{uploadingCover ? "Envoi…" : coverUrl ? "Remplacer" : (mediaType === "poster" ? "Importer l'affiche" : "Importer une image")}</Text>
             </TouchableOpacity>
+            <Text style={styles.uploadInfo}>JPG, PNG, WebP ou GIF · maximum 100 Mo.</Text>
+            {coverUpload ? (
+              <FileUploadStatus
+                file={coverUpload.file}
+                status={coverUpload.status}
+                progress={coverUpload.progress}
+                error={coverUpload.error}
+                onRetry={coverUpload.canRetry ? () => void uploadFile(coverUpload.file, "cover") : undefined}
+                testID="adcreate-cover-upload-status"
+              />
+            ) : null}
             {/* @ts-ignore RN Web */}
-            <input ref={coverInput} type="file" accept="image/*" style={{ display: "none" }}
-              onChange={(e: any) => { const f = e.target.files?.[0]; if (f) uploadFile(f, "cover"); }} />
+            <input ref={coverInput} type="file" accept={UPLOAD_EXTENSIONS.user.image.join(",")} style={{ display: "none" }}
+              onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadFile(f, "cover"); }} />
 
             {mediaType === "video" && (
               <>
@@ -262,9 +302,20 @@ function AdCreateScreenInner() {
                   <Ionicons name={videoUrl ? "checkmark-circle" : "videocam"} size={18} color="#fff" />
                   <Text style={styles.uploadT}>{uploadingVideo ? t("ads.uploading") : videoUrl ? t("ads.replace") : t("ads.import_video")}</Text>
                 </TouchableOpacity>
+                <Text style={styles.uploadInfo}>MP4, MOV, WebM ou M4V · maximum 100 Mo.</Text>
+                {videoUpload ? (
+                  <FileUploadStatus
+                    file={videoUpload.file}
+                    status={videoUpload.status}
+                    progress={videoUpload.progress}
+                    error={videoUpload.error}
+                    onRetry={videoUpload.canRetry ? () => void uploadFile(videoUpload.file, "video") : undefined}
+                    testID="adcreate-video-upload-status"
+                  />
+                ) : null}
                 {/* @ts-ignore RN Web */}
-                <input ref={videoInput} type="file" accept="video/*" style={{ display: "none" }}
-                  onChange={(e: any) => { const f = e.target.files?.[0]; if (f) uploadFile(f, "video"); }} />
+                <input ref={videoInput} type="file" accept={UPLOAD_EXTENSIONS.user.video.join(",")} style={{ display: "none" }}
+                  onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadFile(f, "video"); }} />
               </>
             )}
             <Text style={styles.label}>📝 Description</Text>

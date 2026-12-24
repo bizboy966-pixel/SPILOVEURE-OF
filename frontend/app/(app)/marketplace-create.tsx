@@ -6,12 +6,22 @@ import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
 import { useI18n } from "@/src/i18n";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
+import { FileUploadStatus } from "@/src/components/FileUploadStatus";
+import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 const CATEGORIES = ["Électronique", "Vêtements", "Maison", "Beauté", "Sport", "Automobile", "Immobilier", "Alimentation", "Livres", "Services", "Autre"];
 
 const MAX_IMAGES = 10;
 const MAX_VIDEOS = 5;
-const MAX_MARKETPLACE_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_MARKETPLACE_VIDEO_BYTES = UPLOAD_LIMITS.marketplaceVideo;
+type UploadFeedback = {
+  kind: "img" | "vid" | "aud";
+  file: File;
+  status: string;
+  progress: number | null;
+  error?: string | null;
+  canRetry?: boolean;
+};
 
 function MarketplaceCreateInner() {
   const { t } = useI18n();
@@ -28,27 +38,64 @@ function MarketplaceCreateInner() {
   const [description, setDescription] = useState("");
   const [commentsEnabled, setCommentsEnabled] = useState(true);
   const [uploading, setUploading] = useState<"img" | "vid" | "aud" | null>(null);
-  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [uploadFeedback, setUploadFeedback] = useState<UploadFeedback | null>(null);
+  const [retryImageFiles, setRetryImageFiles] = useState<File[]>([]);
   const [retryVideoFiles, setRetryVideoFiles] = useState<File[]>([]);
+  const [retryAudioFile, setRetryAudioFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const imgInput = useRef<HTMLInputElement | null>(null);
   const vidInput = useRef<HTMLInputElement | null>(null);
   const audInput = useRef<HTMLInputElement | null>(null);
 
   const uploadImages = async (files: File[]) => {
+    const remainingSlots = Math.max(0, MAX_IMAGES - images.length);
+    const selected = files.slice(0, remainingSlots);
+    if (!selected.length) return;
+    if (selected.length < files.length) window.alert(`Vous pouvez importer au maximum ${MAX_IMAGES} images.`);
+    setRetryImageFiles(selected);
     setUploading("img");
-    try {
-      const results: string[] = [];
-      for (const f of files) {
-        const r = await api.upload<{ url: string }>("/user/uploads", f);
-        results.push(r.url);
+    for (let index = 0; index < selected.length; index += 1) {
+      const file = selected[index];
+      setRetryImageFiles(selected.slice(index));
+      setUploadFeedback({ kind: "img", file, status: "Préparation de l’image…", progress: null });
+      const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image, UPLOAD_LIMITS.direct);
+      if (validationError) {
+        setUploadFeedback({
+          kind: "img", file, status: "Import refusé", progress: null,
+          error: validationError, canRetry: false,
+        });
+        setUploading(null);
+        return;
       }
-      setImages((p) => [...p, ...results].slice(0, MAX_IMAGES));
-    } catch (e: any) {
-      window.alert(`❌ ${e?.detail || t("marketplace.upload_failed")}`);
-    } finally {
-      setUploading(null);
+      try {
+        const result = await api.upload<{ url: string }>(
+          "/user/uploads",
+          file,
+          "file",
+          {},
+          (loaded, total) => setUploadFeedback({
+            kind: "img",
+            file,
+            status: "Envoi en cours",
+            progress: total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null,
+          }),
+        );
+        setImages((previous) => previous.includes(result.url) ? previous : [...previous, result.url].slice(0, MAX_IMAGES));
+        setRetryImageFiles(selected.slice(index + 1));
+        setUploadFeedback({ kind: "img", file, status: "Importé sur le serveur", progress: 100 });
+      } catch (error: any) {
+        setRetryImageFiles(selected.slice(index));
+        setUploadFeedback({
+          kind: "img", file, status: "Échec de l’import", progress: null,
+          error: uploadErrorMessage(error, t("marketplace.upload_failed")),
+          canRetry: ![400, 413, 415, 422].includes(error?.status),
+        });
+        setUploading(null);
+        return;
+      }
     }
+    setRetryImageFiles([]);
+    setUploading(null);
   };
 
   const fingerprintVideo = async (file: File) => {
@@ -75,16 +122,18 @@ function MarketplaceCreateInner() {
     let retryFrom = [...selected];
     setRetryVideoFiles([]);
     setUploading("vid");
-    setVideoProgress(0);
+    setUploadFeedback({ kind: "vid", file: selected[0], status: "Préparation du transfert par blocs…", progress: 0 });
     try {
       for (let fileIndex = 0; fileIndex < selected.length; fileIndex++) {
         const file = selected[fileIndex];
         retryFrom = selected.slice(fileIndex);
         setRetryVideoFiles(retryFrom);
-        setVideoProgress(0);
-        if (!file.size) throw { detail: t("marketplace.video_empty") };
-        if (file.size > MAX_MARKETPLACE_VIDEO_BYTES) {
-          throw { detail: t("marketplace.video_too_large") };
+        setUploadFeedback({ kind: "vid", file, status: "Préparation du transfert par blocs…", progress: 0 });
+        const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.video, MAX_MARKETPLACE_VIDEO_BYTES);
+        if (validationError) {
+          setUploadFeedback({ kind: "vid", file, status: "Import refusé", progress: null, error: validationError, canRetry: false });
+          setUploading(null);
+          return;
         }
 
         const session = await api.post<{
@@ -107,7 +156,10 @@ function MarketplaceCreateInner() {
         for (const index of uploadedChunks) {
           uploadedBytes += Math.min(session.chunk_size, file.size - index * session.chunk_size);
         }
-        setVideoProgress(Math.floor((uploadedBytes / file.size) * 100));
+        setUploadFeedback({
+          kind: "vid", file, status: "Reprise des blocs déjà reçus…",
+          progress: Math.floor((uploadedBytes / file.size) * 100),
+        });
 
         let completedResult = session.completed ? session.result : undefined;
         if (!session.completed) {
@@ -120,17 +172,24 @@ function MarketplaceCreateInner() {
               chunk,
               (loaded) => {
                 const currentBytes = Math.min(chunk.size, Math.max(0, loaded));
-                setVideoProgress(Math.min(99, Math.floor(((uploadedBytes + currentBytes) / file.size) * 100)));
+                setUploadFeedback({
+                  kind: "vid", file, status: "Envoi par blocs",
+                  progress: Math.min(99, Math.floor(((uploadedBytes + currentBytes) / file.size) * 100)),
+                });
               },
             );
             uploadedBytes += chunk.size;
-            setVideoProgress(Math.min(99, Math.floor((uploadedBytes / file.size) * 100)));
+            setUploadFeedback({
+              kind: "vid", file, status: "Envoi par blocs",
+              progress: Math.min(99, Math.floor((uploadedBytes / file.size) * 100)),
+            });
           }
+          setUploadFeedback({ kind: "vid", file, status: "Finalisation sur le serveur…", progress: 99 });
           completedResult = await api.post<{ url: string }>(
             `/marketplace/uploads/sessions/${session.id}/complete`,
           );
         }
-        if (!completedResult?.url) throw { detail: t("marketplace.video_finalize_failed") };
+        if (!completedResult?.url) throw { detail: t("marketplace.video_finalize_failed"), status: 422 };
         setVideos((previous) => (
           previous.includes(completedResult!.url!)
             ? previous
@@ -138,23 +197,53 @@ function MarketplaceCreateInner() {
         ));
         retryFrom = selected.slice(fileIndex + 1);
         setRetryVideoFiles(retryFrom);
-        setVideoProgress(100);
+        setUploadFeedback({ kind: "vid", file, status: "Importé sur le serveur", progress: 100 });
       }
     } catch (error: any) {
       setRetryVideoFiles(retryFrom);
-      window.alert(`❌ ${error?.detail || t("marketplace.video_network_error")}`);
+      setUploadFeedback((previous) => ({
+        kind: "vid",
+        file: retryFrom[0] || previous?.file || selected[0],
+        status: "Échec de l’import",
+        progress: previous?.progress ?? null,
+        error: uploadErrorMessage(error, t("marketplace.video_network_error")),
+        canRetry: ![400, 413, 415, 422].includes(error?.status),
+      }));
     } finally {
       setUploading(null);
     }
   };
 
   const uploadAudio = async (file: File) => {
+    setRetryAudioFile(file);
     setUploading("aud");
+    setUploadFeedback({ kind: "aud", file, status: "Préparation de l’audio…", progress: 0 });
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.audio, UPLOAD_LIMITS.direct);
+    if (validationError) {
+      setUploadFeedback({ kind: "aud", file, status: "Import refusé", progress: null, error: validationError, canRetry: false });
+      setUploading(null);
+      return;
+    }
     try {
-      const r = await api.upload<{ url: string }>("/user/uploads", file);
-      setAudio(r.url);
-    } catch (e: any) {
-      window.alert(`❌ ${e?.detail || t("marketplace.upload_failed")}`);
+      const result = await api.upload<{ url: string }>(
+        "/user/uploads",
+        file,
+        "file",
+        {},
+        (loaded, total) => setUploadFeedback({
+          kind: "aud", file, status: "Envoi en cours",
+          progress: total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null,
+        }),
+      );
+      setAudio(result.url);
+      setRetryAudioFile(null);
+      setUploadFeedback({ kind: "aud", file, status: "Importé sur le serveur", progress: 100 });
+    } catch (error: any) {
+      setUploadFeedback({
+        kind: "aud", file, status: "Échec de l’import", progress: null,
+        error: uploadErrorMessage(error, t("marketplace.upload_failed")),
+        canRetry: ![400, 413, 415, 422].includes(error?.status),
+      });
     } finally {
       setUploading(null);
     }
@@ -198,6 +287,7 @@ function MarketplaceCreateInner() {
         {/* ─── PHOTOS ────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.photos", { count: images.length, max: MAX_IMAGES })}</Text>
         <Text style={styles.hint}>{t("marketplace.photos_hint")}</Text>
+        <Text style={styles.hint}>JPG, PNG, WebP ou GIF · maximum 100 Mo par image.</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {images.map((url, i) => (
             <View key={i} style={styles.imgBox} testID={`mkc-img-${i}`}>
@@ -221,10 +311,21 @@ function MarketplaceCreateInner() {
           <Ionicons name="camera" size={18} color="#fff" />
           <Text style={styles.uploadT}>{uploading === "img" ? t("ads.uploading") : images.length ? t("marketplace.add_more_photos") : t("marketplace.add_photos")}</Text>
         </TouchableOpacity>
+        {uploadFeedback?.kind === "img" ? (
+          <FileUploadStatus
+            file={uploadFeedback.file}
+            status={uploadFeedback.status}
+            progress={uploadFeedback.progress}
+            error={uploadFeedback.error}
+            onRetry={uploadFeedback.canRetry && retryImageFiles.length ? () => void uploadImages(retryImageFiles) : undefined}
+            testID="mkc-image-upload-status"
+          />
+        ) : null}
 
         {/* ─── VIDÉOS ─────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.videos", { count: videos.length, max: MAX_VIDEOS })}</Text>
         <Text style={styles.hint}>{t("marketplace.videos_hint")}</Text>
+        <Text style={styles.hint}>MP4, MOV, WebM ou M4V · maximum 2 Go par vidéo. Transfert par blocs reprenable.</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {videos.map((url, i) => (
             <View key={i} style={styles.videoBox} testID={`mkc-vid-${i}`}>
@@ -246,32 +347,21 @@ function MarketplaceCreateInner() {
           <Ionicons name="videocam" size={18} color="#fff" />
           <Text style={styles.uploadT}>{uploading === "vid" ? t("ads.uploading") : videos.length ? t("marketplace.add_more_videos") : t("marketplace.add_videos")}</Text>
         </TouchableOpacity>
-        {(uploading === "vid" || retryVideoFiles.length > 0) && (
-          <View style={styles.videoProgress} testID="mkc-video-progress">
-            <Text style={styles.videoProgressText}>
-              {uploading === "vid"
-                ? t("marketplace.video_upload_progress", { percent: videoProgress ?? 0 })
-                : t("marketplace.video_upload_interrupted")}
-            </Text>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${videoProgress ?? 0}%` }]} />
-            </View>
-            {uploading !== "vid" && retryVideoFiles.length > 0 && (
-              <TouchableOpacity
-                style={styles.retryUpload}
-                onPress={() => uploadVideos(retryVideoFiles)}
-                testID="mkc-resume-video"
-              >
-                <Ionicons name="refresh" size={16} color="#fff" />
-                <Text style={styles.uploadT}>{t("marketplace.resume_video_upload")}</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
+        {uploadFeedback?.kind === "vid" ? (
+          <FileUploadStatus
+            file={uploadFeedback.file}
+            status={uploadFeedback.status}
+            progress={uploadFeedback.progress}
+            error={uploadFeedback.error}
+            onRetry={uploadFeedback.canRetry && retryVideoFiles.length ? () => void uploadVideos(retryVideoFiles) : undefined}
+            testID="mkc-video-progress"
+          />
+        ) : null}
 
         {/* ─── MUSIQUE ────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.music")}</Text>
         <Text style={styles.hint}>{t("marketplace.music_hint")}</Text>
+        <Text style={styles.hint}>MP3, M4A, AAC, OGG ou WAV · maximum 100 Mo.</Text>
         {audio ? (
           <View style={styles.audioBox} testID="mkc-audio">
             <Ionicons name="musical-notes" size={22} color="#7B61FF" />
@@ -293,16 +383,26 @@ function MarketplaceCreateInner() {
             <Text style={styles.uploadT}>{uploading === "aud" ? t("ads.uploading") : t("marketplace.add_music")}</Text>
           </TouchableOpacity>
         )}
+        {uploadFeedback?.kind === "aud" ? (
+          <FileUploadStatus
+            file={uploadFeedback.file}
+            status={uploadFeedback.status}
+            progress={uploadFeedback.progress}
+            error={uploadFeedback.error}
+            onRetry={uploadFeedback.canRetry && retryAudioFile ? () => void uploadAudio(retryAudioFile) : undefined}
+            testID="mkc-audio-upload-status"
+          />
+        ) : null}
 
         {/* Hidden file inputs */}
         {/* @ts-ignore RN Web */}
-        <input ref={imgInput} type="file" accept="image/*" multiple style={{ display: "none" }}
+        <input ref={imgInput} type="file" accept={UPLOAD_EXTENSIONS.user.image.join(",")} multiple style={{ display: "none" }}
           onChange={(e: any) => { const fs = Array.from(e.target.files || []) as File[]; if (fs.length) uploadImages(fs); e.target.value = ""; }} />
         {/* @ts-ignore RN Web */}
-        <input ref={vidInput} type="file" accept="video/*" multiple style={{ display: "none" }}
+        <input ref={vidInput} type="file" accept={UPLOAD_EXTENSIONS.user.video.join(",")} multiple style={{ display: "none" }}
           onChange={(e: any) => { const fs = Array.from(e.target.files || []) as File[]; if (fs.length) uploadVideos(fs); e.target.value = ""; }} />
         {/* @ts-ignore RN Web */}
-        <input ref={audInput} type="file" accept="audio/*" style={{ display: "none" }}
+        <input ref={audInput} type="file" accept={UPLOAD_EXTENSIONS.user.audio.join(",")} style={{ display: "none" }}
           onChange={(e: any) => { const f = e.target.files?.[0]; if (f) uploadAudio(f); e.target.value = ""; }} />
 
         <Text style={styles.section}>{t("marketplace.info")}</Text>
@@ -375,11 +475,6 @@ const styles = StyleSheet.create({
   audioRm: { backgroundColor: theme.colors.danger, borderRadius: 14, width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   uploadBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: theme.colors.primary, padding: 10, borderRadius: 12 },
   uploadT: { color: "#fff", fontWeight: "800", fontSize: 13 },
-  videoProgress: { gap: 7, padding: 10, backgroundColor: theme.colors.surface, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border },
-  videoProgressText: { color: theme.colors.textPrimary, fontSize: 12, fontWeight: "700" },
-  progressTrack: { height: 8, overflow: "hidden", borderRadius: 8, backgroundColor: theme.colors.border },
-  progressFill: { height: "100%", borderRadius: 8, backgroundColor: "#7B61FF" },
-  retryUpload: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#7B61FF", padding: 9, borderRadius: 10 },
   publish: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: theme.colors.success, padding: 14, borderRadius: 12, marginTop: 16 },
   publishT: { color: "#fff", fontWeight: "900" },
 });

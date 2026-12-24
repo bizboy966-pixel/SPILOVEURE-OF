@@ -1,6 +1,7 @@
 import { storage } from "@/src/utils/storage";
 import { assertIsolatedTestRequest } from "@/src/testBuildSafety";
 import { Platform } from "react-native";
+import { sendMultipartUpload } from "./multipartUpload";
 
 const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
@@ -348,7 +349,13 @@ export const api = {
     request<T>(p, { method: "PATCH", body: body ? JSON.stringify(body) : undefined, ...opts }),
   delete: <T = any>(p: string, opts: any = {}) => request<T>(p, { method: "DELETE", ...opts }),
   /** Upload a single file via multipart/form-data. */
-  upload: async <T = any>(p: string, file: File | Blob, fieldName: string = "file", fields: Record<string, string | number> = {}): Promise<T> => {
+  upload: async <T = any>(
+    p: string,
+    file: File | Blob,
+    fieldName: string = "file",
+    fields: Record<string, string | number> = {},
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<T> => {
     if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
       assertIsolatedTestRequest(BASE, p, "POST");
     }
@@ -366,6 +373,19 @@ export const api = {
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const adminStepUpToken = isAdminRequest(p) ? getAdminStepUpToken() : null;
     if (adminStepUpToken) headers["X-Admin-Step-Up"] = adminStepUpToken;
+    if (onProgress) {
+      try {
+        return await sendMultipartUpload<T>(`${BASE}/api${p}`, fd, headers, isChat, onProgress);
+      } catch (error: any) {
+        const message = error?.detail || error?.message;
+        if (isChat && error?.status === 401) reportChatUnauthorized();
+        if (error?.status === 403 && (message === "ADMIN_2FA_REQUIRED" || message === "ADMIN_2FA_SETUP_REQUIRED")) {
+          setAdminStepUpToken(null);
+          try { _onAdminStepUpRequired?.(); } catch { /* ignore handler failures */ }
+        }
+        throw error;
+      }
+    }
     const res = await fetch(`${BASE}/api${p}`, { method: "POST", headers, body: fd as any, ...(isChat ? { credentials: "include" as RequestCredentials } : {}) });
     const text = await res.text();
     let data: any = null;
