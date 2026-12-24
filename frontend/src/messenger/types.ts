@@ -36,7 +36,8 @@ export type Conversation = {
   draft: string; read_at?: string; member_profiles: Person[]; is_public?: boolean; is_saved?: boolean;
 };
 export type Post = {
-  id: string; author_id: string; author_name: string; text: string; attachments: Attachment[];
+  id: string; author_id: string; author_name: string; title?: string;
+  content_type?: "article" | "tip"; text: string; attachments: Attachment[];
   visibility: "contacts" | "public"; created_at: string; is_official?: boolean;
   reactions: Record<string, string[]>; comments: { id: string; user_id: string; username: string; text: string; created_at: string }[];
 };

@@ -116,14 +116,25 @@ def test_only_admin_publishes_official_news_and_read_badge_clears(messenger_app)
     })
     assert refused.status_code == 403
 
+    empty = call(messenger_app, "post", "/feed", json={
+        "title": "", "text": "", "visibility": "public", "attachments": [],
+    })
+    assert empty.status_code == 400
+
     published = call(messenger_app, "post", "/feed", json={
-        "text": "Annonce SPILOVEURE", "visibility": "contacts", "attachments": [],
+        "title": "Protégez votre compte",
+        "content_type": "tip",
+        "text": "Activez la vérification de votre adresse e-mail.",
+        "visibility": "contacts", "attachments": [],
     })
     assert published.status_code == 200, published.text
     news = published.json()
     assert news["is_official"] is True
     assert news["visibility"] == "public"
     assert news["author_name"] == "SPILOVEURE"
+    assert news["title"] == "Protégez votre compte"
+    assert news["content_type"] == "tip"
+    assert news["text"] == "Activez la vérification de votre adresse e-mail."
 
     visible = call(messenger_app, "get", "/feed", "eve")
     assert visible.status_code == 200

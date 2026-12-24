@@ -377,6 +377,8 @@ async def update_privacy_rule(key: str, body: PrivacyRuleIn, request: Request, u
 
 
 class PostIn(BaseModel):
+    title: str = Field(default="", max_length=180)
+    content_type: Literal["article", "tip"] = "article"
     text: str = Field(default="", max_length=8000)
     visibility: str = Field(default="contacts", pattern="^(contacts|public)$")
     attachments: list[Attachment] = Field(default_factory=list, max_length=8)
@@ -455,13 +457,14 @@ async def publish(body: PostIn, request: Request, user=Depends(chat_user)):
     db = request.app.state.db
     if user.get("role") != "admin":
         raise HTTPException(403, "Seuls les administrateurs peuvent publier une actualité SPILOVEURE.")
-    if not body.text.strip() and not body.attachments:
+    if not body.title.strip() and not body.text.strip() and not body.attachments:
         raise HTTPException(400, "Votre publication est vide.")
     await rate_limit(db, user["id"], "spv_posts", 5)
     attachments = await attachments_checked(db, body.attachments, user, "feed")
     row = {
         "id": identifier(), "author_id": user["id"], "sender_id": user["id"],
-        "author_name": "SPILOVEURE", "text": body.text.strip(),
+        "author_name": "SPILOVEURE", "title": body.title.strip(),
+        "content_type": body.content_type, "text": body.text.strip(),
         "visibility": "public", "is_official": True,
         "attachments": attachments, "created_at": now(),
         "reactions": {}, "comments": [],

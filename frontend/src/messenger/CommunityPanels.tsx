@@ -2,13 +2,16 @@ import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/src/api";
-import { messengerApi } from "./api";
+import { MediaLightbox, type Slide } from "@/src/components/MediaLightbox";
+import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import type { Attachment, ContactState, Person, Post } from "./types";
 import StatusStories from "./StatusStories";
+import MediaComposer from "./MediaComposer";
 import ProtectedMessageMedia from "./ProtectedMessageMedia";
 import ChatProfilePanel from "./ChatProfilePanel";
 import { chatVisual } from "./chatVisualTokens";
 import { isNativePhoneContactsAvailable, readDevicePhoneContacts, requestPhoneContactsPermission, syncNativeChatActions } from "./phoneContacts";
+import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import { useDataStoragePolicy } from "./useDataStoragePolicy";
 
 const blue = chatVisual.brand, ink = chatVisual.ink, muted = chatVisual.muted;
@@ -172,12 +175,19 @@ type FeedProps = {
 export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAuthor, requestedStatusId, onStatusRequestConsumed, onStatusViewerClose, onUnreadCount, onStatusReply }: FeedProps) {
   const { shouldAutoDownload } = useDataStoragePolicy(userId);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [title, setTitle] = useState("");
   const [text, setText] = useState("");
+  const [contentType, setContentType] = useState<"article" | "tip">("article");
+  const [mediaFiles, setMediaFiles] = useState<File[]>([]);
+  const [publishing, setPublishing] = useState(false);
   const [canPublish, setCanPublish] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [comment, setComment] = useState<Record<string, string>>({});
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [mediaViewer, setMediaViewer] = useState<{ slides: Slide[]; index: number; title?: string; description?: string } | null>(null);
+  const [openingMediaFor, setOpeningMediaFor] = useState<string | null>(null);
+  const [mediaOpenError, setMediaOpenError] = useState("");
+  const [retryMedia, setRetryMedia] = useState<{ post: Post; index: number } | null>(null);
   const load = async () => {
     try {
       const rows = await api.get<Post[]>("/messenger/feed");
@@ -194,10 +204,49 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
   };
   useEffect(() => { load(); }, []);
   useEffect(() => { if (version > 0) load(); }, [version]);
+  const createPost = async (body: string, uploaded: Attachment[]) => {
+    await api.post("/messenger/feed", {
+      title: title.trim(),
+      content_type: contentType,
+      text: body.trim(),
+      visibility: "public",
+      attachments: uploaded,
+    });
+    setTitle("");
+    setText("");
+    setContentType("article");
+    setMediaFiles([]);
+    await load();
+  };
   const publish = async () => {
-    if (!canPublish || (!text.trim() && !attachments.length)) return;
-    try { await api.post("/messenger/feed", { text: text.trim(), visibility: "public", attachments }); setText(""); setAttachments([]); await load(); }
-    catch (e: any) { setError(e?.detail || "Publication impossible."); }
+    if (!canPublish || (!title.trim() && !text.trim())) return;
+    setPublishing(true);
+    setError("");
+    try {
+      await createPost(text, []);
+    } catch (e: any) {
+      setError(messengerErrorMessage(e, "Publication impossible."));
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const publishWithMedia = async (files: File[], mediaCaption: string) => {
+    setPublishing(true);
+    setError("");
+    try {
+      const uploaded: Attachment[] = [];
+      for (const file of files) {
+        uploaded.push(await messengerApi.feedFile(file, "other", userId));
+      }
+      const body = [text.trim(), mediaCaption.trim()].filter(Boolean).join("\n\n");
+      await createPost(body, uploaded);
+    } catch (e: any) {
+      const message = messengerErrorMessage(e, "Publication impossible.");
+      setError(message);
+      throw new Error(message);
+    } finally {
+      setPublishing(false);
+    }
   };
   const addComment = async (id: string) => {
     if (!comment[id]?.trim()) return;
@@ -205,19 +254,57 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
     catch (e: any) { setError(e?.detail || "Commentaire impossible."); }
   };
   const attachFeedFile = () => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined") {
+      setError("L’ajout de photos et vidéos est disponible depuis la version web.");
+      return;
+    }
     const input = document.createElement("input"); input.type = "file"; input.multiple = true; input.accept = "image/*,video/*";
     input.onchange = async () => {
       try {
-        const uploaded: Attachment[] = [];
-        for (const file of Array.from(input.files || [])) {
-          if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} dépasse 20 Mo.`);
-          uploaded.push(await messengerApi.feedFile(file, "other", userId));
+        const selected = Array.from(input.files || []).map(normalizeMediaFile);
+        if (!selected.length) return;
+        if (selected.length > 8) throw new Error("Ajoutez jusqu’à 8 photos ou vidéos par publication.");
+        if (selected.some(file => !file.type.startsWith("image/") && !file.type.startsWith("video/"))) {
+          throw new Error("Seules les photos et les vidéos peuvent être ajoutées à une actualité.");
         }
-        setAttachments(old => [...old, ...uploaded]);
+        validateChatFiles(selected);
+        setMediaFiles(selected);
+        setError("");
       } catch (e: any) { setError(e?.detail || e.message || "Téléversement impossible."); }
     };
     input.click();
+  };
+  const openPostMedia = async (post: Post, mediaIndex: number, loadedUrl?: string) => {
+    const media = (post.attachments || []).filter(file => file.mime.startsWith("image/") || file.mime.startsWith("video/"));
+    if (!media.length || openingMediaFor) return;
+    setOpeningMediaFor(post.id);
+    setMediaOpenError("");
+    setRetryMedia({ post, index: mediaIndex });
+    try {
+      const slides = await Promise.all(media.map(async (file, index) => ({
+        kind: file.mime.startsWith("video/") ? "video" as const : "image" as const,
+        url: index === mediaIndex && loadedUrl
+          ? loadedUrl
+          : await protectedFileUrl(file.id, {
+            cache: true,
+            scope: "other",
+            mime: file.mime,
+            name: file.name,
+            userId,
+          }),
+      })));
+      setMediaViewer({
+        slides,
+        index: Math.min(mediaIndex, slides.length - 1),
+        title: post.title || (post.content_type === "tip" ? "Astuce SPILOVEURE" : "Article SPILOVEURE"),
+        description: post.text,
+      });
+      setRetryMedia(null);
+    } catch (e: any) {
+      setMediaOpenError(messengerErrorMessage(e, "Impossible d’ouvrir les médias de cette publication."));
+    } finally {
+      setOpeningMediaFor(null);
+    }
   };
   return <View style={styles.panel}>
     <StatusStories userId={userId} userPhoto={userPhoto} version={version} requestedAuthorId={requestedStatusAuthor} requestedStatusId={requestedStatusId} onRequestConsumed={onStatusRequestConsumed} onViewerClose={onStatusViewerClose} onReply={onStatusReply} />
@@ -225,30 +312,90 @@ export function FeedPanel({ userId, userPhoto, version = 0, requestedStatusAutho
     {error ? <TouchableOpacity onPress={load} style={styles.error}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity> : null}
     <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
       {canPublish ? <View style={styles.composeCard}>
-        <Text style={styles.composeTitle}>Publier une actualité officielle</Text>
-        <TextInput value={text} onChangeText={setText} placeholder="Message ou annonce SPILOVEURE…" multiline style={styles.postInput} />
-        {attachments.map(file => <View key={file.id} style={styles.feedAttachment}><Text style={styles.feedAttachmentName}>{file.name}</Text><TouchableOpacity onPress={() => setAttachments(old => old.filter(a => a.id !== file.id))}><Ionicons name="close-circle" size={18} color={muted} /></TouchableOpacity></View>)}
-        <View style={styles.composeFooter}>
-          <TouchableOpacity onPress={attachFeedFile} accessibilityLabel="Ajouter une photo ou vidéo"><Ionicons name="image-outline" size={19} color={blue} /></TouchableOpacity>
-          <TouchableOpacity onPress={publish} style={[styles.publish, (!text.trim() && !attachments.length) && styles.disabled]} disabled={!text.trim() && !attachments.length}><Text style={styles.publishText}>Publier</Text></TouchableOpacity>
+        <Text style={styles.composeTitle}>Publier un article ou une astuce</Text>
+        <View style={styles.contentTypeRow} testID="official-feed-content-type">
+          {(["article", "tip"] as const).map(type => <TouchableOpacity
+            key={type}
+            onPress={() => setContentType(type)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: contentType === type }}
+            testID={`official-feed-type-${type}`}
+            style={[styles.contentTypeButton, contentType === type && styles.contentTypeButtonActive]}
+          ><Text style={[styles.contentTypeText, contentType === type && styles.contentTypeTextActive]}>{type === "tip" ? "Astuce" : "Article"}</Text></TouchableOpacity>)}
         </View>
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder={contentType === "tip" ? "Titre de l’astuce" : "Titre de l’article"}
+          maxLength={180}
+          style={styles.postTitleInput}
+          testID="official-feed-title"
+        />
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder={contentType === "tip" ? "Expliquez cette astuce aux membres…" : "Rédigez le contenu de l’article…"}
+          multiline
+          maxLength={8000}
+          style={styles.postInput}
+          testID="official-feed-body"
+        />
+        <View style={styles.composeFooter}>
+          <TouchableOpacity onPress={attachFeedFile} accessibilityRole="button" accessibilityLabel="Ajouter des photos ou vidéos" testID="official-feed-add-media" style={styles.mediaButton}>
+            <Ionicons name="images-outline" size={18} color={blue} />
+            <Text style={styles.mediaButtonText}>Médias</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={publish} style={[styles.publish, ((!title.trim() && !text.trim()) || publishing) && styles.disabled]} disabled={(!title.trim() && !text.trim()) || publishing} testID="official-feed-publish">
+            {publishing ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.publishText}>Publier</Text>}
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.composeHint}>Jusqu’à 8 photos ou vidéos, retouchables avant publication. Les publications restent dans Actualités.</Text>
       </View> : <Text style={styles.officialHint}>Les actualités officielles publiées par SPILOVEURE apparaîtront ici.</Text>}
-      {loading ? <ActivityIndicator color={blue} style={{ marginTop: 25 }} /> : posts.length === 0 ? <Text style={styles.empty}>Aucune actualité pour le moment.</Text> : posts.map(post => <View key={post.id} style={styles.postCard}>
-        <View style={styles.postHeader}><View style={styles.avatar}><Text style={styles.avatarText}>S</Text></View><View style={{ flex: 1 }}><View style={styles.officialTitle}><Text style={styles.personName}>{post.author_name}</Text><Ionicons name="checkmark-circle" size={16} color={blue} /></View><Text style={styles.personMeta}>{new Date(post.created_at).toLocaleString()} · Actualité officielle</Text></View>{post.author_id === userId && <TouchableOpacity onPress={async () => { if (typeof window === "undefined" || window.confirm("Supprimer cette actualité ?")) { await api.delete(`/messenger/feed/${encodeURIComponent(post.id)}`).then(load).catch(e => setError(e?.detail || "Suppression impossible.")); } }}><Ionicons name="trash-outline" size={18} color={muted} /></TouchableOpacity>}</View>
-        {!!post.text && <Text style={styles.postText}>{post.text}</Text>}
-        {post.attachments?.map(file => <ProtectedMessageMedia
-          key={file.id}
-          file={file}
-          userId={userId}
-          scope="other"
-          autoLoad={shouldAutoDownload(file.mime, file.size)}
-          onOpen={() => {}}
-        />)}
-        <View style={styles.postActions}><TouchableOpacity onPress={() => api.post(`/messenger/feed/${encodeURIComponent(post.id)}/reaction`, { emoji: "👍" }).then(load).catch(e => setError(e?.detail || "Réaction impossible."))} style={styles.postAction}><Text style={styles.action}>👍 J’aime</Text></TouchableOpacity><Text style={styles.personMeta}>{Object.values(post.reactions || {}).reduce((n, a) => n + a.length, 0)} réactions · {post.comments.length} commentaires</Text></View>
-        {post.comments.map(item => <View key={item.id} style={styles.comment}><Text style={styles.commentText}><Text style={{ fontWeight: "800" }}>{item.username} </Text>{item.text}</Text></View>)}
-        <View style={styles.commentRow}><TextInput value={comment[post.id] || ""} onChangeText={v => setComment(old => ({ ...old, [post.id]: v }))} placeholder="Écrire un commentaire" style={styles.commentInput} /><TouchableOpacity onPress={() => addComment(post.id)}><Ionicons name="send" size={19} color={blue} /></TouchableOpacity></View>
-      </View>)}
+      {loading ? <ActivityIndicator color={blue} style={{ marginTop: 25 }} /> : posts.length === 0 ? <Text style={styles.empty}>Aucune actualité pour le moment.</Text> : posts.map(post => {
+        const media = (post.attachments || []).filter(file => file.mime.startsWith("image/") || file.mime.startsWith("video/"));
+        return <View key={post.id} style={styles.postCard}>
+          <View style={styles.postHeader}><View style={styles.avatar}><Text style={styles.avatarText}>S</Text></View><View style={{ flex: 1 }}><View style={styles.officialTitle}><Text style={styles.personName}>{post.author_name}</Text><Ionicons name="checkmark-circle" size={16} color={blue} /></View><Text style={styles.personMeta}>{new Date(post.created_at).toLocaleString()} · {post.content_type === "tip" ? "Astuce SPILOVEURE" : post.content_type === "article" ? "Article SPILOVEURE" : "Actualité officielle"}</Text></View>{post.author_id === userId && <TouchableOpacity onPress={async () => { if (typeof window === "undefined" || window.confirm("Supprimer cette actualité ?")) { await api.delete(`/messenger/feed/${encodeURIComponent(post.id)}`).then(load).catch(e => setError(e?.detail || "Suppression impossible.")); } }}><Ionicons name="trash-outline" size={18} color={muted} /></TouchableOpacity>}</View>
+          {!!post.title && <Text style={styles.postHeadline}>{post.title}</Text>}
+          {!!post.text && <Text style={styles.postText}>{post.text}</Text>}
+          {post.attachments?.map(file => {
+            const mediaIndex = media.findIndex(item => item.id === file.id);
+            return <ProtectedMessageMedia
+              key={file.id}
+              file={file}
+              userId={userId}
+              scope="other"
+              autoLoad={shouldAutoDownload(file.mime, file.size)}
+              maxWidth={520}
+              onOpen={url => {
+                if (mediaIndex >= 0) void openPostMedia(post, mediaIndex, url);
+              }}
+            />;
+          })}
+          {openingMediaFor === post.id ? <View style={styles.mediaOpening}><ActivityIndicator size="small" color={blue} /><Text style={styles.personMeta}>Ouverture des médias…</Text></View> : null}
+          {mediaOpenError && retryMedia?.post.id === post.id ? <TouchableOpacity onPress={() => void openPostMedia(retryMedia.post, retryMedia.index)} style={styles.mediaRetry}><Text style={styles.mediaRetryText}>{mediaOpenError} · Réessayer</Text></TouchableOpacity> : null}
+          <View style={styles.postActions}><TouchableOpacity onPress={() => api.post(`/messenger/feed/${encodeURIComponent(post.id)}/reaction`, { emoji: "👍" }).then(load).catch(e => setError(e?.detail || "Réaction impossible."))} style={styles.postAction}><Text style={styles.action}>👍 J’aime</Text></TouchableOpacity><Text style={styles.personMeta}>{Object.values(post.reactions || {}).reduce((n, a) => n + a.length, 0)} réactions · {post.comments.length} commentaires</Text></View>
+          {post.comments.map(item => <View key={item.id} style={styles.comment}><Text style={styles.commentText}><Text style={{ fontWeight: "800" }}>{item.username} </Text>{item.text}</Text></View>)}
+          <View style={styles.commentRow}><TextInput value={comment[post.id] || ""} onChangeText={v => setComment(old => ({ ...old, [post.id]: v }))} placeholder="Écrire un commentaire" style={styles.commentInput} /><TouchableOpacity onPress={() => addComment(post.id)}><Ionicons name="send" size={19} color={blue} /></TouchableOpacity></View>
+        </View>;
+      })}
     </ScrollView>
+    <MediaComposer
+      files={mediaFiles}
+      visible={mediaFiles.length > 0}
+      allowViewOnce={false}
+      onClose={() => setMediaFiles([])}
+      onConfirm={publishWithMedia}
+    />
+    <MediaLightbox
+      open={!!mediaViewer}
+      slides={mediaViewer?.slides || []}
+      index={mediaViewer?.index || 0}
+      onClose={() => setMediaViewer(null)}
+      onIndexChange={index => setMediaViewer(current => current ? { ...current, index } : current)}
+      title={mediaViewer?.title}
+      description={mediaViewer?.description}
+      testID="official-feed-media-viewer"
+    />
   </View>;
 }
 
@@ -287,10 +434,22 @@ const styles = StyleSheet.create({
   action: { color: blue, fontWeight: "700", fontSize: 12 }, pendingRequest: { color: muted, fontSize: 11, fontWeight: "700", padding: 5 }, savedLabel: { color: "#13864b", fontSize: 11, fontWeight: "800", padding: 5 }, loadMore: { alignSelf: "center", minWidth: 200, padding: 12, marginVertical: 10, alignItems: "center", borderRadius: 14, backgroundColor: "#edf3ff" }, accept: { alignSelf: "flex-end", backgroundColor: blue, borderRadius: 15, paddingVertical: 7, paddingHorizontal: 13, marginTop: -8, marginBottom: 8 }, acceptText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   empty: { color: muted, fontSize: 13, textAlign: "center", marginTop: 28, paddingHorizontal: 20 }, error: { backgroundColor: "#fff1f0", borderRadius: 10, padding: 10 }, errorText: { color: "#bf3e45", fontSize: 12 },
   composeCard: { backgroundColor: chatVisual.surface, borderWidth: 1, borderColor: chatVisual.border, borderRadius: 18, padding: 17, marginBottom: 16 }, composeTitle: { color: ink, fontWeight: "800", marginBottom: 9 },
-  feedAttachment: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 7, backgroundColor: "#eef4ff", borderRadius: 8, marginBottom: 5 }, feedAttachmentName: { color: ink, fontSize: 12, flex: 1, minWidth: 0 },
-  postInput: { minHeight: 76, color: ink, outlineStyle: "none" as any, fontSize: 14, textAlignVertical: "top" }, composeFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderColor: "#e9edf3", paddingTop: 9 },
+  contentTypeRow: { flexDirection: "row", gap: 8, marginBottom: 11 },
+  contentTypeButton: { minHeight: 34, justifyContent: "center", paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: chatVisual.border, backgroundColor: chatVisual.surfaceSoft },
+  contentTypeButtonActive: { borderColor: blue, backgroundColor: chatVisual.surfaceBlue },
+  contentTypeText: { color: muted, fontSize: 12, fontWeight: "700" },
+  contentTypeTextActive: { color: blue },
+  postTitleInput: { minHeight: 44, color: ink, outlineStyle: "none" as any, fontSize: 15, fontWeight: "700", borderBottomWidth: 1, borderColor: chatVisual.border, marginBottom: 6 },
+  postInput: { minHeight: 94, color: ink, outlineStyle: "none" as any, fontSize: 14, textAlignVertical: "top", paddingTop: 11, lineHeight: 21 },
+  composeFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderColor: "#e9edf3", paddingTop: 9 },
+  mediaButton: { minHeight: 39, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, borderRadius: 11, backgroundColor: chatVisual.surfaceBlue },
+  mediaButtonText: { color: blue, fontSize: 12, fontWeight: "800" },
+  composeHint: { color: muted, fontSize: 11, lineHeight: 16, marginTop: 9 },
+  mediaOpening: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9 },
+  mediaRetry: { backgroundColor: "#fff1f0", borderRadius: 10, padding: 9, marginTop: 6 },
+  mediaRetryText: { color: "#b83a42", fontSize: 12 },
   visibility: { flexDirection: "row", gap: 5, alignItems: "center" }, visibilityText: { color: blue, fontSize: 12, fontWeight: "700" }, publish: { backgroundColor: blue, borderRadius: 17, paddingVertical: 8, paddingHorizontal: 16 }, publishText: { color: "#fff", fontSize: 12, fontWeight: "800" }, disabled: { opacity: .45 },
-  postCard: { backgroundColor: chatVisual.surface, borderWidth: 1, borderColor: chatVisual.border, borderRadius: 18, padding: 17, marginBottom: 14 }, postHeader: { flexDirection: "row", alignItems: "center", gap: 11 }, officialTitle: { flexDirection: "row", alignItems: "center", gap: 5 }, postText: ({ color: ink, fontSize: 15, lineHeight: 23, marginTop: 13, marginBottom: 12, maxWidth: "100%", overflowWrap: "anywhere", wordBreak: "break-word" } as any), postActions: { borderTopWidth: 1, borderColor: chatVisual.border, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 11 },
+  postCard: { backgroundColor: chatVisual.surface, borderWidth: 1, borderColor: chatVisual.border, borderRadius: 18, padding: 17, marginBottom: 14 }, postHeader: { flexDirection: "row", alignItems: "center", gap: 11 }, officialTitle: { flexDirection: "row", alignItems: "center", gap: 5 }, postHeadline: { color: ink, fontSize: 19, lineHeight: 25, fontWeight: "900", marginTop: 14 }, postText: ({ color: ink, fontSize: 15, lineHeight: 23, marginTop: 9, marginBottom: 12, maxWidth: "100%", overflowWrap: "anywhere", wordBreak: "break-word" } as any), postActions: { borderTopWidth: 1, borderColor: chatVisual.border, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 11 },
   postAction: { paddingVertical: 4 }, comment: { borderTopWidth: 1, borderColor: "#f0f2f5", paddingVertical: 7 }, commentText: { color: ink, fontSize: 12, lineHeight: 18 }, commentRow: { flexDirection: "row", alignItems: "center", backgroundColor: "#f4f6f9", borderRadius: 19, paddingHorizontal: 12, marginTop: 8 }, commentInput: { flex: 1, height: 38, color: ink, outlineStyle: "none" as any, fontSize: 12 },
     profileCard: { alignItems: "center", paddingVertical: 24, backgroundColor: "#f7f9fc", borderRadius: 15, marginBottom: 9 }, profileAvatar: { width: 72, height: 72, borderRadius: 40, backgroundColor: blue, alignItems: "center", justifyContent: "center", marginBottom: 10, overflow: "visible" }, profileAvatarImage: { width: 72, height: 72, borderRadius: 40 }, profileCamera: { position: "absolute", right: -2, bottom: -2, width: 25, height: 25, borderRadius: 13, backgroundColor: blue, borderWidth: 2, borderColor: "#fff", alignItems: "center", justifyContent: "center" }, profileLetter: { color: "#fff", fontSize: 29, fontWeight: "900" }, profileName: { color: ink, fontWeight: "900", fontSize: 18 },
     personalLinkCard: { backgroundColor: "#f5f8ff", borderColor: "#e1eaff", borderWidth: 1, borderRadius: 14, padding: 13, marginBottom: 8 }, personalLinkTitle: { color: muted, fontSize: 11, fontWeight: "800" }, personalHandle: { color: ink, fontSize: 15, fontWeight: "900", marginTop: 4 }, personalUrl: ({ color: blue, fontSize: 11, lineHeight: 17, marginTop: 3, overflowWrap: "anywhere", wordBreak: "break-word" } as any), personalLinkActions: { flexDirection: "row", gap: 10, marginTop: 10 }, personalLinkButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#e8f0ff", borderRadius: 18, minHeight: 34, paddingHorizontal: 12 }, personalLinkActionText: { color: blue, fontSize: 12, fontWeight: "800" },
