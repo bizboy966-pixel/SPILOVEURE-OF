@@ -83,6 +83,12 @@ function harness(platform) {
     "./conversationListPosition": {
       getConversationListScrollStorageKey: () => "test-chat-scroll",
       normalizeConversationListScrollOffset: value => typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0,
+      normalizeConversationListScrollState: value => value && typeof value === "object" && value.userScrolled === true
+        ? {
+          offset: typeof value.offset === "number" && Number.isFinite(value.offset) ? Math.max(0, value.offset) : 0,
+          userScrolled: true,
+        }
+        : { offset: 0, userScrolled: false },
     },
     "@/src/components/floatingBottomNavStyles": {
       floatingBottomNavStyles: {
