@@ -141,9 +141,10 @@ export default function ConnectedDevicesSettingsPanel({
     if (!pendingConfirmation || confirmationSubmitting) return;
     setConfirmationSubmitting(true);
     if (pendingConfirmation.kind === "revoke") {
+      const current = pendingConfirmation.session.current;
       await runAction(
         () => onRevokeSession(pendingConfirmation.session.id),
-        "La session a été terminée.",
+        current ? "Le compte a été déconnecté de cet appareil." : "La session a été terminée.",
       );
     } else {
       await runAction(
@@ -322,6 +323,34 @@ export default function ConnectedDevicesSettingsPanel({
                   <Ionicons name="chevron-forward" size={17} color={chatVisual.muted} />
                 )}
               </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Déconnecter le compte de cet appareil"
+                accessibilityState={{ disabled: isBusy, busy: busySessionId === currentSession.id }}
+                disabled={isBusy}
+                onPress={() => confirmRevoke(currentSession)}
+                style={({ pressed }) => [
+                  styles.closeOthersButton,
+                  isBusy && styles.closeOthersDisabled,
+                  pressed && styles.pressed,
+                ]}
+                testID="revoke-current-session-button"
+              >
+                {busySessionId === currentSession.id ? (
+                  <Ionicons name="time-outline" size={20} color={chatVisual.muted} />
+                ) : (
+                  <Ionicons name="log-out-outline" size={20} color={isBusy ? chatVisual.muted : chatVisual.danger} />
+                )}
+                <View style={styles.closeOthersCopy}>
+                  <Text style={[styles.closeOthersTitle, isBusy && styles.disabledText]}>
+                    {busySessionId === currentSession.id ? "Déconnexion en cours…" : "Déconnecter ce compte"}
+                  </Text>
+                  <Text style={styles.closeOthersSubtitle}>
+                    Seul ce compte sera retiré de cet appareil
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color={chatVisual.muted} />
+              </Pressable>
               {otherSessions.length === 0 ? (
                 <Text style={styles.noOthersHint}>Aucune autre session à fermer.</Text>
               ) : null}
@@ -370,7 +399,7 @@ export default function ConnectedDevicesSettingsPanel({
                     </View>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Terminer la session sur ${session.device_name || session.device || "cet appareil"}`}
+                      accessibilityLabel={`Déconnecter le compte sur ${session.device_name || session.device || "cet appareil"}`}
                       accessibilityState={{ disabled: isBusy || closingOthers, busy: isSessionBusy }}
                       disabled={isBusy || closingOthers}
                       onPress={() => confirmRevoke(session)}
@@ -392,7 +421,7 @@ export default function ConnectedDevicesSettingsPanel({
                         />
                       )}
                       <Text style={[styles.revokeText, isBusy && styles.disabledText]}>
-                        {isSessionBusy ? "Fermeture…" : "Terminer"}
+                        {isSessionBusy ? "Déconnexion…" : "Déconnecter"}
                       </Text>
                     </Pressable>
                   </View>
@@ -459,16 +488,20 @@ export default function ConnectedDevicesSettingsPanel({
           </View>
           <Text style={styles.modalTitle}>
             {pendingConfirmation?.kind === "revoke"
-              ? "Terminer cette session ?"
+              ? pendingConfirmation.session.current
+                ? "Déconnecter ce compte ?"
+                : "Terminer cette session ?"
               : "Fermer les autres sessions ?"}
           </Text>
           <Text style={styles.modalCopy}>
             {pendingConfirmation?.kind === "revoke"
-              ? `L’accès au Chat sera fermé sur ${
-                  pendingConfirmation.session.device_name ||
-                  pendingConfirmation.session.device ||
-                  "cet appareil"
-                }.`
+              ? pendingConfirmation.session.current
+                ? "Ce compte sera retiré de cet appareil. Si d’autres comptes y sont enregistrés, l’un d’eux prendra le relais ; sinon, le Chat se fermera ici."
+                : `L’accès au Chat sera fermé sur ${
+                    pendingConfirmation.session.device_name ||
+                    pendingConfirmation.session.device ||
+                    "cet appareil"
+                  }.`
               : "Tous les autres appareils seront déconnectés. Cette session restera ouverte sur cet appareil."}
           </Text>
           <View style={styles.confirmationDetail}>
@@ -509,7 +542,9 @@ export default function ConnectedDevicesSettingsPanel({
               accessibilityRole="button"
               accessibilityLabel={
                 pendingConfirmation?.kind === "revoke"
-                  ? "Confirmer la fin de cette session"
+                  ? pendingConfirmation.session.current
+                    ? "Confirmer la déconnexion de ce compte"
+                    : "Confirmer la fin de cette session"
                   : "Confirmer la fermeture des autres sessions"
               }
               accessibilityState={{ disabled: confirmationSubmitting, busy: confirmationSubmitting }}
@@ -529,7 +564,9 @@ export default function ConnectedDevicesSettingsPanel({
                 {confirmationSubmitting
                   ? "Fermeture…"
                   : pendingConfirmation?.kind === "revoke"
-                    ? "Terminer la session"
+                    ? pendingConfirmation.session.current
+                      ? "Déconnecter ce compte"
+                      : "Terminer la session"
                     : "Fermer les autres"}
               </Text>
             </Pressable>

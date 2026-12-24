@@ -384,6 +384,19 @@ test("status creation includes styled text, clipped audio, and multi-photo layou
   assert.equal(JSON.stringify(statusMediaTools.layoutCell("grid", 3, 4)), JSON.stringify({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 }));
 });
 
+test("own status media is cached before publish, preloaded on return, and held until visible", () => {
+  const api = fs.readFileSync(path.join(__dirname, "../src/messenger/api.ts"), "utf8");
+  const screen = fs.readFileSync(path.join(__dirname, "../src/messenger/MessengerScreen.tsx"), "utf8");
+  const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
+  assert.match(api, /if \(scope === "stories"\) await cacheWrite/);
+  assert.match(screen, /filter\(status => status\.author_id === user\.id\)/);
+  assert.match(screen, /stream: false/);
+  assert.match(statusStories, /isCachedMediaUrl\(objectUrl\)/);
+  assert.match(statusStories, /mediaReadyStoryId !== story\.id/);
+  assert.match(statusStories, /onLoad=\{\(\) => story && markMediaReady\(story\.id\)\}/);
+  assert.match(statusStories, /testID="status-media-retry"/);
+});
+
 test("status voice starts only after an upward lock gesture and exposes recording controls", () => {
   const voiceEditor = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusVoiceEditor.tsx"), "utf8");
   const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");

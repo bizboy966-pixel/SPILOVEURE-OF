@@ -391,9 +391,27 @@ export default function ProfileSettingsPanel({ user, initialSection, onOpenConta
   };
   const revokeSession = async (id: string) => {
     if (sessionActionId || closingOtherSessions) return;
+    const target = sessions.find(session => session.id === id);
     setSessionActionId(id);
     setError("");
     try {
+      if (target?.current) {
+        // Ensure legacy sessions are attached to this device before removing
+        // the active account; ChatContext then activates another local account
+        // or handles the final sign-out.
+        const deviceAccounts = await api.get<{ accounts: ChatAccount[] }>(
+          "/identity/chat/accounts",
+          { auth: false, credentials: "include" },
+        );
+        if (!deviceAccounts.accounts?.some(account => account.session_id === id && account.user.id === user.id)) {
+          throw new Error("Ce compte n’est plus actif sur cet appareil.");
+        }
+        const nextUser = await removeAccountFromDevice(id, user.id);
+        if (nextUser && !(await loadSessions())) {
+          throw new Error("Le compte a été déconnecté, mais la liste des appareils n’a pas pu être actualisée.");
+        }
+        return;
+      }
       await api.delete(`/identity/chat/sessions/${encodeURIComponent(id)}`, { auth: false, credentials: "include" });
       if (!(await loadSessions())) throw new Error("La session a été fermée, mais la liste n’a pas pu être actualisée.");
     } finally {

@@ -8,7 +8,7 @@ import { useChat } from "@/src/chat/ChatContext";
 import { api } from "@/src/api";
 import { storage } from "@/src/utils/storage";
 import { mergeChatAppearance, readChatAppearanceCache } from "./chatAppearance";
-import { messengerApi } from "./api";
+import { messengerApi, protectedFileUrl } from "./api";
 import { useConversations } from "./useConversations";
 import type { ChatStatus, Conversation, Message, MessengerCapabilities, Person } from "./types";
 import ConversationThread from "./ConversationThread";
@@ -528,6 +528,24 @@ export default function MessengerScreen() {
       const rows = await api.get<ChatStatus[]>("/messenger/statuses");
       setStatusAuthorIds(new Set(rows.map(status => status.author_id)));
       setStatusUnreadAuthorIds(new Set(rows.filter(status => status.author_id !== user.id && !status.viewed_by_me).map(status => status.author_id)));
+      const pendingOwnStatusMedia = rows
+        .filter(status => status.author_id === user.id)
+        .flatMap(status => status.attachments || [])
+        .filter(file => Boolean(file.id) && !file.view_once && /^(image|video|audio)\//i.test(file.mime));
+      const preloadWorker = async () => {
+        while (pendingOwnStatusMedia.length) {
+          const file = pendingOwnStatusMedia.shift();
+          if (!file) continue;
+          await protectedFileUrl(file.id, {
+            scope: "stories",
+            mime: file.mime,
+            name: file.name,
+            stream: false,
+            userId: user.id,
+          }).catch(() => undefined);
+        }
+      };
+      void Promise.all([preloadWorker(), preloadWorker()]);
     } catch {
       setStatusAuthorIds(new Set());
       setStatusUnreadAuthorIds(new Set());

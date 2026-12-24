@@ -7,6 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { KeyboardAwareScrollView } from "@/src/components/KeyboardAwareScrollView";
 import { api } from "@/src/api";
+import { useChat } from "@/src/chat/ChatContext";
 import { hasChatAccessCode, removeChatAccessCode, saveChatAccessCode, verifyChatAccessCode } from "./chatAccessCode";
 import type { ContactState, Person } from "./types";
 import { chatVisual } from "./chatVisualTokens";
@@ -95,6 +96,7 @@ const formatDate = (value?: string) => {
 };
 
 export default function PrivacySecuritySettings({ userId, onBack, onAccessCodeChange }: Props) {
+  const { removeAccount: removeAccountFromDevice } = useChat();
   const [modal, setModal] = useState<ModalState>(null);
   const [rules, setRules] = useState<PrivacyRules>(PRIVACY_DEFAULTS);
   const [disappearingSeconds, setDisappearingSeconds] = useState(0);
@@ -113,6 +115,7 @@ export default function PrivacySecuritySettings({ userId, onBack, onAccessCodeCh
   const [confirmCode, setConfirmCode] = useState("");
   const [codeError, setCodeError] = useState("");
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionActionId, setSessionActionId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -217,6 +220,32 @@ export default function PrivacySecuritySettings({ userId, onBack, onAccessCodeCh
       setError(e?.detail || "Les appareils connectés ne sont pas disponibles.");
     } finally {
       setSessionsLoading(false);
+    }
+  };
+
+  const disconnectSession = async (session: Session) => {
+    if (sessionActionId) return;
+    setSessionActionId(session.id);
+    setError("");
+    try {
+      if (session.current) {
+        const deviceAccounts = await api.get<{
+          accounts: { session_id: string; user: { id: string } }[];
+        }>("/identity/chat/accounts", { auth: false, credentials: "include" });
+        if (!deviceAccounts.accounts?.some(account => account.session_id === session.id && account.user.id === userId)) {
+          throw new Error("Ce compte n’est plus actif sur cet appareil.");
+        }
+        const nextUser = await removeAccountFromDevice(session.id, userId);
+        if (nextUser) await loadSessions();
+        else setModal(null);
+        return;
+      }
+      await api.delete(`/identity/chat/sessions/${encodeURIComponent(session.id)}`, { auth: false, credentials: "include" });
+      setSessions(current => current.filter(item => item.id !== session.id));
+    } catch (e: any) {
+      setError(e?.detail || e?.message || "Impossible de déconnecter cet appareil.");
+    } finally {
+      setSessionActionId(null);
     }
   };
 
@@ -606,20 +635,18 @@ export default function PrivacySecuritySettings({ userId, onBack, onAccessCodeCh
                       {session.device_name ? <Text style={styles.rowHint}>{session.device_name}</Text> : null}
                       <Text style={styles.rowHint}>Dernière activité : {formatDate(session.last_seen)}</Text>
                     </View>
-                    {!session.current ? (
-                      <TouchableOpacity
-                        onPress={async () => {
-                          try {
-                            await api.delete(`/identity/chat/sessions/${encodeURIComponent(session.id)}`, { auth: false, credentials: "include" });
-                            setSessions(current => current.filter(item => item.id !== session.id));
-                          } catch (e: any) { setError(e?.detail || "Impossible de fermer cette session."); }
-                        }}
-                        accessibilityRole="button"
-                        testID={`privacy-session-revoke-${session.id}`}
-                      >
-                        <Text style={styles.dangerButtonText}>Déconnecter</Text>
-                      </TouchableOpacity>
-                    ) : null}
+                    <TouchableOpacity
+                      onPress={() => void disconnectSession(session)}
+                      disabled={sessionActionId !== null}
+                      accessibilityRole="button"
+                      accessibilityLabel={session.current ? "Déconnecter ce compte de cet appareil" : "Déconnecter cet appareil"}
+                      accessibilityState={{ disabled: sessionActionId !== null, busy: sessionActionId === session.id }}
+                      testID={`privacy-session-revoke-${session.id}`}
+                    >
+                      {sessionActionId === session.id
+                        ? <ActivityIndicator size="small" color={chatVisual.danger} />
+                        : <Text style={styles.dangerButtonText}>Déconnecter</Text>}
+                    </TouchableOpacity>
                   </View>
                 ))}
               </ScrollView>

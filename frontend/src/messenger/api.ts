@@ -223,7 +223,11 @@ async function uploadChatFile(
     // missing, in which case we fail rather than silently storing locally.
     const uploaded = await api.upload<Attachment>(legacyPath, file, "file", legacyFields);
     await recordDataTransfer(file.size, file.type, "upload", userId, file.name);
-    if (!metadata.view_once && uploaded?.id) void saveMediaBlob(uploaded.id, file, scope, userId);
+    if (!metadata.view_once && uploaded?.id) {
+      const cacheWrite = saveMediaBlob(uploaded.id, file, scope, userId);
+      if (scope === "stories") await cacheWrite;
+      else void cacheWrite;
+    }
     return uploaded;
   }
   if (!capabilities.r2_direct_uploads) {
@@ -256,7 +260,11 @@ async function uploadChatFile(
   }
   const completed = await api.post<Attachment>(`/messenger/uploads/${encodeURIComponent(ticket.id)}/complete`, {});
   await recordDataTransfer(file.size, file.type, "upload", userId, file.name);
-  if (!metadata.view_once && completed?.id) void saveMediaBlob(completed.id, file, scope, userId);
+  if (!metadata.view_once && completed?.id) {
+    const cacheWrite = saveMediaBlob(completed.id, file, scope, userId);
+    if (scope === "stories") await cacheWrite;
+    else void cacheWrite;
+  }
   return completed;
 }
 
