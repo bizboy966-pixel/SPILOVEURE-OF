@@ -38,3 +38,4 @@
 - [Identité SPILOVEURE distincte](spiloveure-brand-separation.md) — ne pas présenter les fonctions génériques de SPILOVEURE comme Telegram.
 - [Présentation des campagnes](advertising-landing-scope.md) — distinguer la promotion d’entreprises, de formations et de plateformes du Marketplace de produits physiques.
 - [Préférence de langue locale](language-preference.md) — une langue déjà choisie sur l’appareil ne doit pas être écrasée par l’ancienne préférence du compte.
+- [Installation de la PWA](pwa-installation-policy.md) — mémoriser l’installation PWA pour éviter les propositions répétées, sans toucher à l’APK Capacitor.

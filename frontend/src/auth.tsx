@@ -34,6 +34,7 @@ export type User = {
 type Ctx = {
   user: User | null;
   loading: boolean;
+  authSuccessId: number;
   signIn: (identifier: string, password: string) => Promise<void>;
   signUp: (payload: any) => Promise<void>;
   signOut: () => Promise<void>;
@@ -46,6 +47,7 @@ const AuthContext = createContext<Ctx | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authSuccessId, setAuthSuccessId] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -136,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(r.access_token); // sync update BEFORE any subsequent request
     await storage.secureSet("auth_token", r.access_token);
     setUser(r.user);
+    setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(r.user.id);
   };
 
@@ -149,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(r.access_token);
     await storage.secureSet("auth_token", r.access_token);
     setUser(r.user);
+    setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(r.user.id);
   };
 
@@ -165,11 +169,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthToken(accessToken);
     await storage.secureSet("auth_token", accessToken);
     setUser(nextUser);
+    setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(nextUser.id);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut, refresh, adoptSession }}>
+    <AuthContext.Provider value={{ user, loading, authSuccessId, signIn, signUp, signOut, refresh, adoptSession }}>
       {children}
     </AuthContext.Provider>
   );
