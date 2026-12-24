@@ -420,9 +420,14 @@ export default function Withdrawal() {
                     <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
                       {h.method === "crypto" ? "Retrait crypto" : `${h.operator} • ${h.phone}`}
                     </Text>
+                  {h.reconciliation_required ? (
+                    <Text style={{ color: theme.colors.warning, fontSize: 11, fontWeight: "700", marginTop: 3 }}>
+                      {h.reconciliation_message || "Vérification manuelle requise."}
+                    </Text>
+                  ) : null}
                   <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>{formatDateTime(h.created_at)}</Text>
                 </View>
-                <StatusBadge status={h.status} />
+                <StatusBadge status={h.reconciliation_required ? "reconciliation_required" : h.status} />
               </View>
             ))
           )}
@@ -450,6 +455,7 @@ function StatusBadge({ status }: { status: string }) {
     processing: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "En cours" },
     dispatched: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "En cours" },
     unknown: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "Vérification en cours" },
+    reconciliation_required: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "Vérification requise" },
     settling_completed: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "Finalisation" },
     settling_rejected: { bg: theme.colors.warningBg, color: theme.colors.warning, label: "Remboursement en cours" },
     validated: { bg: theme.colors.successBg, color: theme.colors.success, label: t("status.validated") },

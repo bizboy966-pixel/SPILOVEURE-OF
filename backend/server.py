@@ -1755,7 +1755,21 @@ async def my_withdrawals(
         "id", "amount", "fee", "net_payout", "status", "method", "operator",
         "phone", "network", "asset_code", "wallet_address", "created_at",
     )
-    return [{key: item[key] for key in public_fields if key in item} for item in items]
+    public_items = []
+    for item in items:
+        public_item = {key: item[key] for key in public_fields if key in item}
+        mismatch_pending = (
+            item.get("status") not in ("completed", "validated", "rejected", "failed")
+            and str(item.get("gateway_error_code") or "").startswith("moneyfusion_verified_")
+        )
+        if mismatch_pending:
+            public_item["reconciliation_required"] = True
+            public_item["reconciliation_message"] = (
+                "Les informations vérifiées ne correspondent pas au retrait. "
+                "Il reste bloqué pour vérification."
+            )
+        public_items.append(public_item)
+    return public_items
 
 
 
