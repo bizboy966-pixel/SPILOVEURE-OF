@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import jwt
 import pytest
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from mongomock_motor import AsyncMongoMockClient
 
@@ -136,6 +136,179 @@ def test_default_sponsor_unavailable_fails_explicitly(identity_app, monkeypatch)
 
 def main_header(token):
     return {"Authorization": "Bearer " + token}
+
+
+def test_profile_email_change_requires_both_codes_and_is_single_use(identity_app):
+    app, client = identity_app
+    token = create_access_token("legacy", "user")
+    headers = main_header(token)
+    started = client.post(
+        "/api/identity/profile-security/email/request-old",
+        json={"new_email": "changed@example.com"}, headers=headers,
+    )
+    assert started.status_code == 202, started.text
+    flow_id = started.json()["flow_id"]
+    old_recipient, old_code = app.state.email_sender.messages[-1]
+    assert old_recipient == "legacy@example.com"
+
+    wrong = "000000" if old_code != "000000" else "999999"
+    rejected = client.post(
+        "/api/identity/profile-security/email/verify-old",
+        json={"flow_id": flow_id, "code": wrong}, headers=headers,
+    )
+    assert rejected.status_code == 400
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["email"] == "legacy@example.com"
+    assert client.post(
+        "/api/identity/profile-security/email/request-new",
+        json={"flow_id": flow_id}, headers=headers,
+    ).status_code == 400
+
+    verified_old = client.post(
+        "/api/identity/profile-security/email/verify-old",
+        json={"flow_id": flow_id, "code": old_code}, headers=headers,
+    )
+    assert verified_old.status_code == 200
+    sent_new = client.post(
+        "/api/identity/profile-security/email/request-new",
+        json={"flow_id": flow_id}, headers=headers,
+    )
+    assert sent_new.status_code == 202
+    new_recipient, new_code = app.state.email_sender.messages[-1]
+    assert new_recipient == "changed@example.com"
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["email"] == "legacy@example.com"
+
+    wrong_new = "111111" if new_code != "111111" else "222222"
+    assert client.post(
+        "/api/identity/profile-security/email/verify-new",
+        json={"flow_id": flow_id, "code": wrong_new}, headers=headers,
+    ).status_code == 400
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["email"] == "legacy@example.com"
+    completed = client.post(
+        "/api/identity/profile-security/email/verify-new",
+        json={"flow_id": flow_id, "code": new_code}, headers=headers,
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["email"] == "changed@example.com"
+    user = run(app.state.db.users.find_one({"id": "legacy"}))
+    assert user["email"] == "changed@example.com"
+    assert user["email_verified"] is True
+    assert user["email_verified_address"] == "changed@example.com"
+    assert user["email_verified_at"]
+    assert client.post(
+        "/api/identity/profile-security/email/verify-new",
+        json={"flow_id": flow_id, "code": new_code}, headers=headers,
+    ).status_code == 400
+    assert client.get("/api/test/protected", headers=headers).status_code == 200
+
+
+def test_email_change_rejects_duplicate_addresses_without_modifying_account(identity_app):
+    app, client = identity_app
+    run(app.state.db.users.insert_one({
+        "id": "other", "email": "taken@example.com", "status": "active",
+    }))
+    response = client.post(
+        "/api/identity/profile-security/email/request-old",
+        json={"new_email": "TAKEN@example.com"},
+        headers=main_header(create_access_token("legacy", "user")),
+    )
+    assert response.status_code == 400
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["email"] == "legacy@example.com"
+    assert app.state.email_sender.messages == []
+
+
+def test_legacy_profile_update_route_rejects_email_and_phone_bypass(identity_app):
+    from models import UpdateProfileIn
+    from server import update_profile
+
+    app, _ = identity_app
+    before = run(app.state.db.users.find_one({"id": "legacy"}))
+    with pytest.raises(HTTPException):
+        run(update_profile(
+            UpdateProfileIn(email="bypass@example.com", phone="+22891111111"),
+            request=None,
+            user={"id": "legacy"},
+        ))
+    after = run(app.state.db.users.find_one({"id": "legacy"}))
+    assert after["email"] == before["email"]
+    assert after["phone"] == before["phone"]
+
+
+def test_phone_change_waits_for_email_code_and_enforces_attempt_limit(identity_app):
+    app, client = identity_app
+    headers = main_header(create_access_token("legacy", "user"))
+    started = client.post(
+        "/api/identity/profile-security/phone/request",
+        json={"phone": "+22890123456"}, headers=headers,
+    )
+    assert started.status_code == 202, started.text
+    flow_id = started.json()["flow_id"]
+    recipient, code = app.state.email_sender.messages[-1]
+    assert recipient == "legacy@example.com"
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["phone"] == "+22890000000"
+
+    wrong = "333333" if code != "333333" else "444444"
+    for _ in range(5):
+        assert client.post(
+            "/api/identity/profile-security/phone/verify",
+            json={"flow_id": flow_id, "code": wrong}, headers=headers,
+        ).status_code == 400
+    assert client.post(
+        "/api/identity/profile-security/phone/verify",
+        json={"flow_id": flow_id, "code": code}, headers=headers,
+    ).status_code == 400
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["phone"] == "+22890000000"
+
+
+def test_phone_change_is_committed_only_once_after_valid_code(identity_app):
+    app, client = identity_app
+    headers = main_header(create_access_token("legacy", "user"))
+    invalid = client.post(
+        "/api/identity/profile-security/phone/request",
+        json={"phone": "bad"}, headers=headers,
+    )
+    assert invalid.status_code == 422
+    assert app.state.email_sender.messages == []
+
+    started = client.post(
+        "/api/identity/profile-security/phone/request",
+        json={"phone": "+22890123456"}, headers=headers,
+    )
+    assert started.status_code == 202
+    flow_id = started.json()["flow_id"]
+    code = app.state.email_sender.messages[-1][1]
+    saved = client.post(
+        "/api/identity/profile-security/phone/verify",
+        json={"flow_id": flow_id, "code": code}, headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["phone"] == "+22890123456"
+    assert client.post(
+        "/api/identity/profile-security/phone/verify",
+        json={"flow_id": flow_id, "code": code}, headers=headers,
+    ).status_code == 400
+
+
+def test_expired_profile_code_does_not_change_phone(identity_app):
+    app, client = identity_app
+    headers = main_header(create_access_token("legacy", "user"))
+    started = client.post(
+        "/api/identity/profile-security/phone/request",
+        json={"phone": "+22890123456"}, headers=headers,
+    )
+    assert started.status_code == 202
+    flow_id = started.json()["flow_id"]
+    code = app.state.email_sender.messages[-1][1]
+    flow = run(app.state.db.identity_profile_changes.find_one({"id": flow_id}))
+    run(app.state.db.identity_profile_codes.update_one(
+        {"id": flow["challenge_id"]},
+        {"$set": {"expires_at": now() - timedelta(seconds=1)}},
+    ))
+    result = client.post(
+        "/api/identity/profile-security/phone/verify",
+        json={"flow_id": flow_id, "code": code}, headers=headers,
+    )
+    assert result.status_code == 400
+    assert run(app.state.db.users.find_one({"id": "legacy"}))["phone"] == "+22890000000"
 
 
 def verify(pair, token=None, email="new@example.com", client=None, extra_headers=None):
