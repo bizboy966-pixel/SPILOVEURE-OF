@@ -6,6 +6,7 @@ import { useI18n } from "@/src/i18n";
 import { CommunityPopup } from "@/src/components/CommunityPopup";
 import { SupportGroupPopup } from "@/src/components/SupportGroupPopup";
 import { LoginAnnouncementPopup } from "@/src/components/LoginAnnouncementPopup";
+import { PwaLoginInstallPrompt } from "@/src/components/PwaLoginInstallPrompt";
 import { NotificationToaster } from "@/src/components/NotificationToaster";
 import { PushBootstrap } from "@/src/components/PushBootstrap";
 import TelegramFab from "@/src/components/TelegramFab";
@@ -142,6 +143,9 @@ export default function AppLayout() {
                   userId={user.id}
                   onDone={() => setAnnouncementsDone(true)}
                 />
+                {!isMessenger && announcementsDone && (
+                  <PwaLoginInstallPrompt />
+                )}
                 {!isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
                 {!isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
                 {!isMessenger && announcementsDone && <NotificationToaster />}

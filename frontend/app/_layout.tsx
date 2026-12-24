@@ -19,6 +19,7 @@ import { OfflineStatus } from "@/src/components/OfflineStatus";
 import { OfflinePublicContentSync } from "@/src/components/OfflinePublicContentSync";
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
+import { initializePwaInstallEvents } from "@/src/pwaInstall";
 
 SplashScreen.preventAutoHideAsync();
 const CLIENT_BUILD_ID = process.env.EXPO_PUBLIC_BUILD_ID || "";
@@ -117,6 +118,7 @@ export default function RootLayout() {
     // React Native also exposes `window` and `navigator`, but has no browser
     // document or service worker. Keep this PWA-only boot work off Android/iOS.
     if (Platform.OS !== "web" || typeof document === "undefined" || process.env.EXPO_PUBLIC_CAPACITOR_NATIVE === "1") return;
+    initializePwaInstallEvents();
 
     const ensureLink = (rel: string, href: string, extra: Record<string, string> = {}) => {
       try {

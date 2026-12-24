@@ -66,6 +66,7 @@ let state: InstallState = {
   swRegistered: false,
 };
 const listeners = new Set<(s: InstallState) => void>();
+let installEventsInitialized = false;
 
 function emit() {
   const snapshot = { ...state };
@@ -80,6 +81,47 @@ export function onInstallChange(cb: (s: InstallState) => void): () => void {
 
 export function getInstallState(): InstallState {
   return { ...state };
+}
+
+// Register browser install events at app startup, before a user reaches the
+// authenticated area. The deferred prompt is short-lived and must be captured
+// before login, but the native prompt itself is only opened from a user click.
+export function initializePwaInstallEvents(): void {
+  if (installEventsInitialized || typeof window === "undefined") return;
+  installEventsInitialized = true;
+  state.platform = getPlatform();
+  state.isStandalone = detectStandalone();
+  try {
+    const version = require("./version").CLIENT_VERSION;
+    (window as any).__SPILOVEURE_CLIENT_VERSION__ = version;
+    if (state.isStandalone && !getInstalledVersion()) {
+      setInstalledVersion(String(version));
+    }
+  } catch {}
+
+  window.addEventListener("beforeinstallprompt", (event: Event) => {
+    const installEvent = event as Event & {
+      prompt?: () => Promise<void>;
+      userChoice?: Promise<{ outcome: "accepted" | "dismissed" }>;
+    };
+    try { installEvent.preventDefault(); } catch {}
+    deferredPrompt = installEvent;
+    state.canPrompt = true;
+    emit();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    state.canPrompt = false;
+    state.isStandalone = true;
+    try {
+      const version = (window as any).__SPILOVEURE_CLIENT_VERSION__;
+      if (version) setInstalledVersion(String(version));
+    } catch {}
+    emit();
+  });
+
+  emit();
 }
 
 export function getPlatform(): PwaPlatform {
@@ -103,48 +145,9 @@ function detectStandalone(): boolean {
 }
 
 export async function registerServiceWorker(): Promise<void> {
-  state.platform = getPlatform();
-  state.isStandalone = detectStandalone();
+  initializePwaInstallEvents();
 
   if (typeof window === "undefined") { emit(); return; }
-
-  // v27an → publish CLIENT_VERSION on window so the appinstalled handler
-  // can persist it without a circular import.
-  try {
-    const v = require("./version").CLIENT_VERSION;
-    (window as any).__SPILOVEURE_CLIENT_VERSION__ = v;
-    // If we're already running in standalone mode and no install record
-    // exists yet, backfill the installed version — the browser didn't
-    // fire appinstalled because the install happened in a previous
-    // session.
-    if (state.isStandalone && !getInstalledVersion()) {
-      setInstalledVersion(String(v));
-    }
-  } catch {}
-
-  // Capture the native install prompt as soon as the browser offers it.
-  window.addEventListener("beforeinstallprompt", (ev: any) => {
-    try { ev.preventDefault(); } catch {}
-    deferredPrompt = ev;
-    state.canPrompt = true;
-    emit();
-  });
-
-  window.addEventListener("appinstalled", () => {
-    deferredPrompt = null;
-    state.canPrompt = false;
-    state.isStandalone = true;
-    // Persist the client version at install-time so the Profil card can
-    // decide between "✅ Déjà installée" and "Mettre à jour" after any
-    // reload / reconnexion / nouvel appareil.
-    try {
-      // CLIENT_VERSION is baked at build time; we re-read it from the
-      // module instead of importing to avoid a circular dep.
-      const v = (window as any).__SPILOVEURE_CLIENT_VERSION__;
-      if (v) setInstalledVersion(String(v));
-    } catch {}
-    emit();
-  });
 
   if ("serviceWorker" in navigator) {
     try {
