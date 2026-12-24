@@ -996,7 +996,8 @@ function MarketplaceScreenInner() {
             label="Partager"
             testID={`mk-share-${item.id}`}
             onPress={() => void shareListing(item)}
-            compact={true}
+            compact={compactActions}
+            lifted
           />
         </View>
       </View>
@@ -1349,13 +1350,13 @@ function MarketplaceScreenInner() {
 }
 
 function ActionButton({
-  icon, label, color = "#fff", onPress, testID, busy = false, compact = false,
+  icon, label, color = "#fff", onPress, testID, busy = false, compact = false, lifted = false,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
-  label: string; color?: string; onPress: () => void; testID: string; busy?: boolean; compact?: boolean;
+  label: string; color?: string; onPress: () => void; testID: string; busy?: boolean; compact?: boolean; lifted?: boolean;
 }) {
   return (
-    <TouchableOpacity style={[styles.actionButton, compact && styles.actionButtonCompact]} onPress={onPress} testID={testID} accessibilityRole="button" accessibilityLabel={`${label}`}>
+    <TouchableOpacity style={[styles.actionButton, compact && styles.actionButtonCompact, lifted && styles.actionButtonLifted]} onPress={onPress} testID={testID} accessibilityRole="button" accessibilityLabel={`${label}`}>
       <View style={[styles.actionIcon, compact && styles.actionIconCompact]}>
         {busy ? <ActivityIndicator size="small" color={color} /> : <Ionicons name={icon} size={compact ? 21 : 25} color={color} />}
       </View>
@@ -1385,10 +1386,10 @@ const styles = StyleSheet.create({
   topOverlay: { position: "absolute", top: 12, left: 12, right: 12, zIndex: 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   audioButton: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, backgroundColor: "rgba(0,0,0,0.45)" },
   audioText: { color: "#fff", fontSize: 11, fontWeight: "800" },
-  mediaCount: { marginLeft: "auto", backgroundColor: "rgba(0,0,0,0.48)", borderRadius: 15, paddingHorizontal: 10, paddingVertical: 5 },
+  mediaCount: { marginLeft: "auto", marginTop: 12, backgroundColor: "rgba(0,0,0,0.48)", borderRadius: 15, paddingHorizontal: 10, paddingVertical: 5 },
   mediaCountText: { color: "#fff", fontWeight: "800", fontSize: 11 },
-  actionRail: { position: "absolute", right: 8, bottom: 10, width: 56, flexDirection: "column", alignItems: "center", justifyContent: "flex-end", gap: 10, zIndex: 3 },
-  actionRailCompact: { bottom: 10, gap: 4 },
+  actionRail: { position: "absolute", right: 8, bottom: 18, width: 56, flexDirection: "column", alignItems: "center", justifyContent: "flex-end", gap: 10, zIndex: 3 },
+  actionRailCompact: { bottom: 18, gap: 4 },
   sellerAvatarWrap: { width: 42, height: 46, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   avatarButton: { width: 38, height: 38, borderRadius: 20, borderWidth: 2, borderColor: "#fff", overflow: "hidden", backgroundColor: "#dbeafe" },
   sellerAvatar: { width: "100%", height: "100%" },
@@ -1400,9 +1401,10 @@ const styles = StyleSheet.create({
   actionIcon: { width: 36, height: 36, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.09)", alignItems: "center", justifyContent: "center" },
   actionIconCompact: { width: 32, height: 32 },
   actionButtonCompact: { minHeight: 0 },
+  actionButtonLifted: { transform: [{ translateY: -10 }] },
   actionLabel: { color: "#fff", textAlign: "center", fontSize: 9, fontWeight: "800", maxWidth: "100%" },
   actionLabelCompact: { fontSize: 8 },
-  listingDetails: { position: "absolute", left: 0, right: 72, bottom: 10, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 5, gap: 4, zIndex: 2 },
+  listingDetails: { position: "absolute", left: 0, right: 72, bottom: 18, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 5, gap: 4, zIndex: 2 },
   listingSummary: { gap: 2 },
   sellerLine: { flexDirection: "row", alignItems: "center", gap: 5 },
   sellerName: { color: "#fff", fontSize: 15, fontWeight: "900", maxWidth: "72%", textShadowColor: "rgba(0,0,0,.65)", textShadowRadius: 5 },
