@@ -63,24 +63,25 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
     assert.ok(marketplace.includes(token), `Missing Marketplace interaction: ${token}`);
   }
   assert.match(marketplace, /import \{ BottomNav \} from "@\/src\/components\/BottomNav"/);
-  assert.match(marketplace, /\{mainUser \? <BottomNav onHeightChange=/);
+  assert.match(marketplace, /\{mainUser \? <BottomNav bottomInsetOverride=\{parentSafeAreaIncludesBottom \? 0 : undefined\} onHeightChange=/);
   assert.match(marketplace, /onPress=\{\(\) => void toggleLike\(item\)\}/);
   assert.match(marketplace, /toggleLike\(listing, true\)/);
   assert.doesNotMatch(marketplace, /busy=\{socialBusy\[`like:/);
 });
 
-test("Marketplace keeps empty states light and the feed area beneath navigation dark", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#050914" \}\}>/);
-  assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#050914" \}\}/);
+test("Marketplace keeps its snapping media canvas black and empty states light", () => {
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#000" \}\}>/);
+  assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#000" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
-  assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#050914" \}/);
-  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#050914" \}/);
+  assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#000" \}/);
+  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#000" \}/);
+  assert.match(marketplace, /mediaSlide: \{[^}]*backgroundColor: "#000"[^}]*alignItems: "center", justifyContent: "center"/);
   assert.match(marketplace, /emptyTitle: \{ color: theme\.colors\.textPrimary/);
   assert.match(marketplace, /emptyText: \{ color: theme\.colors\.textSecondary/);
 });
 
-test("Marketplace media swipes horizontally and details stay folded until requested", () => {
+test("Marketplace media swipes horizontally while each listing remains its own vertical page", () => {
   assert.match(marketplace, /<ScrollView[\s\S]*?horizontal[\s\S]*?pagingEnabled[\s\S]*?nestedScrollEnabled/);
   assert.match(marketplace, /onScroll=\{event => \{[\s\S]*?mediaIdxRef\.current\[item\.id\] = nextIndex/);
   assert.match(marketplace, /onMomentumScrollEnd=\{event =>/);
@@ -91,7 +92,10 @@ test("Marketplace media swipes horizontally and details stay folded until reques
   assert.match(marketplace, /const \[expanded, setExpanded\] = useState<Record<string, boolean>>\(\{\}\)/);
   assert.match(marketplace, /const detailsExpanded = Boolean\(expanded\[item\.id\]\)/);
   assert.match(marketplace, /detailsExpanded \? "Voir moins" : "Voir plus"/);
-  assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
+  assert.match(marketplace, /numberOfLines=\{detailsExpanded \? 5 : 2\}[\s\S]*?testID=\{`mk-desc-/);
+  assert.match(marketplace, /contentFit="contain"\s+contentPosition="center"/);
+  assert.match(marketplace, /objectFit: "contain", objectPosition: "center"/);
+  assert.match(marketplace, /pagingEnabled[\s\S]*?snapToInterval=\{pageHeight\}[\s\S]*?disableIntervalMomentum/);
 });
 
 test("Marketplace ends the feed at the measured navigation without an extra blank strip", () => {
@@ -176,7 +180,7 @@ test("Marketplace product summary and full images stay visible above the bottom 
   assert.match(marketplace, /mediaCount: \{ marginLeft: "auto", marginTop: 12,/);
   assert.doesNotMatch(marketplace, /mediaStageExpanded/);
   assert.match(marketplace, /detailsExpanded \? "Voir moins" : "Voir plus"/);
-  assert.match(marketplace, /\{detailsExpanded && \([\s\S]*?testID=\{`mk-desc-/);
+  assert.match(marketplace, /numberOfLines=\{detailsExpanded \? 5 : 2\}[\s\S]*?testID=\{`mk-desc-/);
 });
 
 test("Shared listing URL identifies the selected product", () => {

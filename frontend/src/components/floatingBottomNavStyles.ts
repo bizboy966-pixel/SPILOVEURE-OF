@@ -4,7 +4,7 @@ import { theme } from "../theme";
 const FLOATING_NAV_ESTIMATED_HEIGHT = 88;
 export const FLOATING_NAV_CONTENT_GAP = 12;
 export const FLOATING_NAV_WEB_CONTENT_GAP = 40;
-export const FLOATING_NAV_WEB_VISUAL_BOTTOM_INSET = 12;
+export const FLOATING_NAV_WEB_VISUAL_BOTTOM_INSET = 6;
 
 export function floatingBottomNavBottomInset(safeAreaBottom: number): number {
   return Platform.OS === "web" ? 34 : Math.max(0, safeAreaBottom);
