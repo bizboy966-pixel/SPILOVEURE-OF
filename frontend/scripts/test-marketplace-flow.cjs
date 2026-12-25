@@ -63,7 +63,7 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
     assert.ok(marketplace.includes(token), `Missing Marketplace interaction: ${token}`);
   }
   assert.match(marketplace, /import \{ BottomNav \} from "@\/src\/components\/BottomNav"/);
-  assert.match(marketplace, /\{mainUser \? <BottomNav bottomInsetOverride=\{parentSafeAreaIncludesBottom \? 0 : undefined\} onHeightChange=/);
+  assert.match(marketplace, /\{mainUser \? <BottomNav variant="docked" bottomInsetOverride=\{parentSafeAreaIncludesBottom \? 0 : undefined\} onHeightChange=/);
   assert.match(marketplace, /onPress=\{\(\) => void toggleLike\(item\)\}/);
   assert.match(marketplace, /toggleLike\(listing, true\)/);
   assert.doesNotMatch(marketplace, /busy=\{socialBusy\[`like:/);
@@ -108,6 +108,21 @@ test("Marketplace ends the feed at the measured navigation without an extra blan
   assert.match(marketplace, /itemVisiblePercentThreshold: 80/);
   assert.match(marketplace, /getItemLayout=\{\(_, index\) => \(\{ length: pageHeight, offset: pageHeight \* index, index \}\)\}/);
   assert.match(marketplace, /feedPage: \{[^}]*maxWidth: 680[^}]*alignSelf: "center"/);
+});
+
+test("Marketplace uses a dark edge-docked navigation without changing other screens", () => {
+  assert.match(marketplace, /header: \{[^}]*backgroundColor: "#000"[^}]*borderBottomWidth/);
+  assert.match(marketplace, /<BottomNav variant="docked"/);
+  assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
+  assert.match(marketplace, /contentFit="contain"\s+contentPosition="center"/);
+  assert.match(marketplace, /objectFit: "contain", objectPosition: "center"/);
+
+  const nav = read("src/components/BottomNav.tsx");
+  assert.match(nav, /variant\?: "floating" \| "docked"/);
+  assert.match(nav, /variant = "floating"/);
+  assert.match(nav, /dockedFloater: \{[^}]*paddingHorizontal: 0,[^}]*paddingTop: 0,[^}]*backgroundColor: "#000"/);
+  assert.match(nav, /dockedBar: \{[^}]*borderRadius: 0,[^}]*borderTopWidth:/);
+  assert.match(nav, /dockedCentreBtn: \{[^}]*width: 42,[^}]*height: 42/);
 });
 
 test("Marketplace plays only the active listing audio or video and exposes sound fallbacks", () => {
