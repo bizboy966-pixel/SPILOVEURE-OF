@@ -70,12 +70,12 @@ test("Marketplace interactions remain wired with its bottom navigation", () => {
 });
 
 test("Marketplace keeps its snapping media canvas black and empty states light", () => {
-  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: "#000" \}\}>/);
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: theme\.colors\.primary \}\}>/);
   assert.match(marketplace, /contentContainerStyle=\{\{ flexGrow: 1, backgroundColor: "#000" \}\}/);
   assert.match(marketplace, /loadingState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /emptyState: \{[^}]*backgroundColor: "#fff"/);
   assert.match(marketplace, /feedArea: \{ flex: 1, backgroundColor: "#000"[^}]*\}/);
-  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: "#000" \}/);
+  assert.match(marketplace, /viewportRoot: \{ flex: 1, minHeight: 0, backgroundColor: theme\.colors\.primary \}/);
   assert.match(marketplace, /mediaSlide: \{[^}]*backgroundColor: "#000"[^}]*alignItems: "center", justifyContent: "center"/);
   assert.match(marketplace, /emptyTitle: \{ color: theme\.colors\.textPrimary/);
   assert.match(marketplace, /emptyText: \{ color: theme\.colors\.textSecondary/);
@@ -112,6 +112,8 @@ test("Marketplace ends the feed at the measured navigation without an extra blan
 
 test("Marketplace keeps its blue header and floating bottom navigation", () => {
   assert.match(marketplace, /header: \{[^}]*backgroundColor: theme\.colors\.primary/);
+  assert.match(marketplace, /<ScreenContainer style=\{\{ flex: 1, backgroundColor: theme\.colors\.primary \}\}>/);
+  assert.match(marketplace, /viewportRoot: \{[^}]*backgroundColor: theme\.colors\.primary/);
   assert.doesNotMatch(marketplace, /<BottomNav[^>]*variant=/);
   assert.match(marketplace, /feedArea: \{[^}]*borderBottomWidth: StyleSheet\.hairlineWidth/);
   assert.match(marketplace, /feedArea: \{[^}]*borderBottomColor: theme\.colors\.primary/);
