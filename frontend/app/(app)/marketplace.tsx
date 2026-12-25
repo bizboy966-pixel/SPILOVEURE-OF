@@ -27,6 +27,8 @@ import { getPublicCatalog, prefetchMediaUrls, setPublicCatalog } from "@/src/med
 import { floatingBottomNavContentPadding } from "@/src/components/floatingBottomNavStyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+const MARKETPLACE_HEADER_HEIGHT = 58;
+
 type Review = { id: string; user_id: string; username: string; rating: number; comment: string; at: string };
 type ListingComment = {
   id: string; listing_id: string; user_id: string; username: string;
@@ -1027,7 +1029,8 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: theme.colors.primary }}>
+    <View pointerEvents="none" style={styles.bottomBlueBand} />
+    <ScreenContainer style={{ flex: 1, backgroundColor: "transparent" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1374,7 +1377,7 @@ function ActionButton({
 }
 
 const styles = StyleSheet.create({
-  header: { minHeight: 58, backgroundColor: theme.colors.primary, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 10, zIndex: 2 },
+  header: { height: MARKETPLACE_HEADER_HEIGHT, backgroundColor: theme.colors.primary, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 10, zIndex: 2 },
   headerButton: { width: 38, height: 38, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", alignItems: "center", justifyContent: "center" },
   headerTitle: { flex: 1, color: "#fff", fontWeight: "900", fontSize: 19 },
   searchInput: { flex: 1, height: 42, color: "#fff", fontSize: 15, outlineStyle: "none" as any },
@@ -1382,7 +1385,8 @@ const styles = StyleSheet.create({
   notice: { zIndex: 3, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#10845f", paddingHorizontal: 14, paddingVertical: 9 },
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
-  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: theme.colors.primary },
+  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#000" },
+  bottomBlueBand: { position: "absolute", left: 0, right: 0, bottom: 0, height: MARKETPLACE_HEADER_HEIGHT, backgroundColor: theme.colors.primary, zIndex: 0 },
   feedArea: { flex: 1, backgroundColor: "#000", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.primary },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#000", position: "relative" },
