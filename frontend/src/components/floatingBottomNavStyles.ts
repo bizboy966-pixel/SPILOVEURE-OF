@@ -3,15 +3,20 @@ import { theme } from "../theme";
 
 const FLOATING_NAV_ESTIMATED_HEIGHT = 88;
 export const FLOATING_NAV_CONTENT_GAP = 12;
+export const FLOATING_NAV_WEB_CONTENT_GAP = 40;
 
 export function floatingBottomNavBottomInset(safeAreaBottom: number): number {
   return Platform.OS === "web" ? 34 : Math.max(0, safeAreaBottom);
 }
 
+export function floatingBottomNavContentGap(): number {
+  return Platform.OS === "web" ? FLOATING_NAV_WEB_CONTENT_GAP : FLOATING_NAV_CONTENT_GAP;
+}
+
 export function floatingBottomNavContentPadding(safeAreaBottom: number): number {
   return FLOATING_NAV_ESTIMATED_HEIGHT +
     floatingBottomNavBottomInset(safeAreaBottom) +
-    FLOATING_NAV_CONTENT_GAP;
+    floatingBottomNavContentGap();
 }
 
 export const floatingBottomNavStyles = {

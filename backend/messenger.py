@@ -277,8 +277,11 @@ async def conversations(
         matching = [view for view in views if view["archived"] == archived]
         result.extend(matching)
 
-        if len(result) > limit:
-            has_more = True
+        if len(result) >= limit:
+            # Do not build another full batch of conversation views just to
+            # prove that a next page exists. A full raw batch is enough to
+            # return a cursor; the next request can cheaply confirm the end.
+            has_more = len(result) > limit or len(batch) == batch_size
             break
         scan_position = (batch[-1].get("updated_at", ""), batch[-1]["id"])
         if len(batch) < batch_size:

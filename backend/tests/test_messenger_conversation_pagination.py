@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from mongomock_motor import AsyncMongoMockClient
 
 from identity_core import digest, initialize as identity_initialize, now
+import messenger as messenger_module
 from messenger import api as messenger_api
 from messenger_core import initialize as messenger_initialize
 
@@ -75,6 +76,30 @@ def test_conversation_pages_retrieve_more_than_300_rows_without_gaps_or_duplicat
         assert ids[0] == "conv-324"
         assert ids[-1] == "conv-000"
         assert sum(row["archived"] for row in rows) == 0
+
+
+def test_first_conversation_page_does_not_build_an_extra_view_batch(monkeypatch):
+    app = make_app()
+    original_view = messenger_module.conversation_view
+    viewed = 0
+
+    async def counted_view(*args, **kwargs):
+        nonlocal viewed
+        viewed += 1
+        return await original_view(*args, **kwargs)
+
+    monkeypatch.setattr(messenger_module, "conversation_view", counted_view)
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/messenger/conversations",
+            params={"limit": 50},
+            headers={"Cookie": "spv_chat_session=chat_alice"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert len(response.json()["items"]) == 50
+    assert response.json()["next_cursor"]
+    assert viewed == 50
 
 
 def test_archived_pages_scan_past_active_conversations_and_invalid_cursor_is_rejected():

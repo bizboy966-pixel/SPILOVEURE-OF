@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { api, reportChatUnauthorized } from "@/src/api";
-import { messengerApi } from "./api";
+import { messengerApi, messengerErrorMessage } from "./api";
 import type { Conversation, ReadReceipts } from "./types";
 import {
   addPendingRead, getCachedConversations, getCachedMessages, getMemoryCachedMessages,
@@ -158,7 +158,7 @@ export function useConversations(currentUserId?: string) {
         void messengerApi.markConversationDelivered(row.id).catch(() => undefined);
       });
     } catch (e: any) {
-      if (isCurrentRequest()) setError(e?.detail || e?.message || "Impossible de charger les conversations.");
+      if (isCurrentRequest()) setError(messengerErrorMessage(e, "Impossible de charger les conversations."));
     }
     finally {
       if (isCurrentRequest()) setLoading(false);
