@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { floatingBottomNavContentPadding, FLOATING_NAV_CONTENT_GAP } from "./floatingBottomNavStyles";
+import { floatingBottomNavContentGap, floatingBottomNavContentPadding } from "./floatingBottomNavStyles";
 
 type BottomNavClearanceValue = {
   height: number;
@@ -39,6 +39,6 @@ export function useBottomNavContentPadding(): number {
   const { height } = useBottomNavMeasurement();
   const insets = useSafeAreaInsets();
   return height > 0
-    ? Math.ceil(height + FLOATING_NAV_CONTENT_GAP)
+    ? Math.ceil(height + floatingBottomNavContentGap())
     : floatingBottomNavContentPadding(insets.bottom);
 }

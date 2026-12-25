@@ -89,9 +89,17 @@ test("the failed page can be retried and its rows merge without duplicates", asy
 
 test("conversation rows remain scoped to the active account while refreshes are merged", () => {
   const hook = fs.readFileSync(path.join(frontendRoot, "src/messenger/useConversations.ts"), "utf8");
+  const api = fs.readFileSync(path.join(frontendRoot, "src/messenger/api.ts"), "utf8");
+  const context = fs.readFileSync(path.join(frontendRoot, "src/chat/ChatContext.tsx"), "utf8");
   assert.match(hook, /itemsUserIdRef\.current === userId \? itemsRef\.current : \[\]/);
   assert.match(hook, /itemsRef\.current = \[\];\s*itemsUserIdRef\.current = undefined/);
   assert.match(hook, /if \(isCurrentRequest\(\)\) setError/);
   assert.match(hook, /catch \(e: any\)[\s\S]{0,220}setError/);
+  assert.match(hook, /messengerErrorMessage\(e,\s*"Impossible de charger les conversations\."\)/);
   assert.match(hook, /if \(!isCurrentRequest\(\)\) return;/);
+  assert.match(api, /conversationPageInFlight/);
+  assert.match(api, /CONVERSATION_PAGE_CACHE_MS/);
+  assert.match(api, /getActiveDataStorageUserId\(\)/);
+  assert.match(context, /setActiveDataStorageUserId\(chatUser\.id\)/);
+  assert.match(context, /setActiveDataStorageUserId\(""\)/);
 });

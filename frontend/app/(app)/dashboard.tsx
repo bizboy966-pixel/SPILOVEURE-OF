@@ -57,7 +57,7 @@ const SERVICE_CARDS: Array<{
   { key: "emploi",      label: "Emploi",      icon: "briefcase", color: "#7B61FF", bg: "#EDE9FE", route: "/(app)/emploi" },
   { key: "premium",     label: "Application Premium", icon: "diamond", color: "#7B61FF", bg: "#EDE9FE", route: "/(app)/premium-apps" },
   { key: "lottery",     label: "Jackpot",     icon: "gift",      color: "#F97316", bg: "#FFEDD5", route: "/(app)/lottery" },
-  { key: "advertising", label: "Espace publicitaire", icon: "tv", color: "#10B981", bg: "#D1FAE5", route: "/(app)/advertising" },
+  { key: "advertising", label: "Campagne", icon: "megaphone", color: "#10B981", bg: "#D1FAE5", route: "/(app)/advertising" },
 ];
 
 export default function Dashboard() {

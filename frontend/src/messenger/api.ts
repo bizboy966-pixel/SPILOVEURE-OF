@@ -12,6 +12,22 @@ import { loadConversationPages } from "./conversationPagination";
 import type { ConversationPage } from "./conversationPagination";
 import type { Attachment, Conversation, Message, Person, PublicChannel, ScheduledMessage, MessengerCapabilities } from "./types";
 
+const CONVERSATION_PAGE_CACHE_MS = 900;
+const MAX_CONVERSATION_PAGE_CACHE_ENTRIES = 240;
+const conversationPageCache = new Map<string, { page: ConversationPage; expiresAt: number }>();
+const conversationPageInFlight = new Map<string, Promise<ConversationPage>>();
+
+function pruneConversationPageCache(now = Date.now()) {
+  for (const [key, value] of conversationPageCache) {
+    if (value.expiresAt <= now) conversationPageCache.delete(key);
+  }
+  while (conversationPageCache.size > MAX_CONVERSATION_PAGE_CACHE_ENTRIES) {
+    const oldest = conversationPageCache.keys().next().value;
+    if (oldest === undefined) break;
+    conversationPageCache.delete(oldest);
+  }
+}
+
 export const messengerApi = {
   conversations: (archived = false) =>
     loadConversationPages(
@@ -21,17 +37,37 @@ export const messengerApi = {
   conversationsPage: async (archived = false, cursor?: string, limit = 50) => {
     const params = new URLSearchParams({ archived: String(archived), limit: String(limit) });
     if (cursor) params.set("cursor", cursor);
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+    const ownerId = getActiveDataStorageUserId() || "chat-session";
+    const cacheKey = `${encodeURIComponent(ownerId)}:${params.toString()}`;
+    const now = Date.now();
+    pruneConversationPageCache(now);
+    const cached = conversationPageCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.page;
+    const pending = conversationPageInFlight.get(cacheKey);
+    if (pending) return pending;
+
+    const request = (async () => {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+      try {
+        return await api.get<ConversationPage>(`/messenger/conversations?${params}`, {
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } catch (error) {
+        if (controller?.signal.aborted) throw new Error("Le chargement des conversations a expiré. Réessayez.");
+        throw error;
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+    })();
+    conversationPageInFlight.set(cacheKey, request);
     try {
-      return await api.get<ConversationPage>(`/messenger/conversations?${params}`, {
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-    } catch (error) {
-      if (controller?.signal.aborted) throw new Error("Le chargement des conversations a expiré. Réessayez.");
-      throw error;
+      const page = await request;
+      conversationPageCache.set(cacheKey, { page, expiresAt: Date.now() + CONVERSATION_PAGE_CACHE_MS });
+      pruneConversationPageCache();
+      return page;
     } finally {
-      if (timeout) clearTimeout(timeout);
+      if (conversationPageInFlight.get(cacheKey) === request) conversationPageInFlight.delete(cacheKey);
     }
   },
   conversation: (id: string) => api.get<Conversation>(`/messenger/conversations/${encodeURIComponent(id)}`),

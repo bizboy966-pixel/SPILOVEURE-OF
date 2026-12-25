@@ -3,40 +3,45 @@ import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } fr
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
+import { useI18n } from "@/src/i18n";
+import { FeatureGuard } from "@/src/components/FeatureGuard";
 
-// Espace publicitaire — 3 options, all "Bientôt disponible" for now.
 function AdvertisingScreenInner() {
   const router = useRouter();
-  const options: { key: string; icon: any; title: string; sub: string }[] = [
+  const { t } = useI18n();
+  const options = [
     {
       key: "video",
-      icon: "videocam",
-      title: "🎥 Ajouter une vidéo publicitaire",
-      sub: "Promouvez vos produits, services ou activités auprès de la communauté SPILOVEURE.",
+      icon: "videocam-outline",
+      title: t("ad_campaign.video_title"),
+      sub: t("ad_campaign.video_description"),
     },
     {
       key: "poster",
-      icon: "image",
-      title: "🖼 Ajouter une affiche publicitaire",
-      sub: "Mettez en avant vos produits, services ou évènements avec une affiche visuelle.",
+      icon: "image-outline",
+      title: t("ad_campaign.poster_title"),
+      sub: t("ad_campaign.poster_description"),
     },
     {
       key: "special-task",
-      icon: "flash",
-      title: "🎯 Créer une tâche spéciale",
-      sub: "Créez une campagne rémunérée pour promouvoir vos contenus auprès de la communauté.",
+      icon: "clipboard-outline",
+      title: t("ad_campaign.task_title"),
+      sub: t("ad_campaign.task_description"),
     },
-  ];
+  ] as const;
 
-  const soon = () => {
-    if (typeof window !== "undefined") window.alert("🚧 Bientôt disponible");
-  };
-
-  const onPress = (key: string) => {
-    if (key === "video") { router.push("/(app)/ad-create" as any); return; }
-    if (key === "poster") { router.push("/(app)/ad-create?type=poster" as any); return; }
-    if (key === "special-task") { router.push("/(app)/special-task-create" as any); return; }
-    soon();
+  const onPress = (key: (typeof options)[number]["key"]) => {
+    switch (key) {
+      case "video":
+        router.push("/(app)/ad-create" as any);
+        break;
+      case "poster":
+        router.push("/(app)/ad-create?type=poster" as any);
+        break;
+      case "special-task":
+        router.push("/(app)/special-task-create" as any);
+        break;
+    }
   };
 
   return (
@@ -45,34 +50,50 @@ function AdvertisingScreenInner() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} testID="adv-back">
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.title}>📣 Espace publicitaire</Text>
+        <View style={styles.headerTitle}>
+          <View style={styles.headerIcon}>
+            <Ionicons name="megaphone-outline" size={19} color="#fff" />
+          </View>
+          <Text style={styles.title}>{t("ad_campaign.title")}</Text>
+        </View>
       </View>
-      <ScrollView contentContainerStyle={styles.list}>
-        <Text style={styles.intro}>
-          Boostez votre visibilité : publiez du contenu publicitaire ou lancez une campagne rémunérée à destination de nos membres.
-        </Text>
+      <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+        <View style={styles.introCard}>
+          <View style={styles.introIcon}>
+            <Ionicons name="trending-up-outline" size={21} color={theme.colors.primary} />
+          </View>
+          <View style={styles.introCopy}>
+            <Text style={styles.introEyebrow}>{t("ad_campaign.eyebrow")}</Text>
+            <Text style={styles.introTitle}>{t("ad_campaign.intro_title")}</Text>
+            <Text style={styles.introBody}>{t("ad_campaign.intro_body")}</Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionHeading}>
+          <Text style={styles.sectionTitle}>{t("ad_campaign.choose_format")}</Text>
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>{t("ad_campaign.format_count")}</Text>
+          </View>
+        </View>
 
         {options.map((o) => (
           <TouchableOpacity
             key={o.key}
             style={styles.card}
             onPress={() => onPress(o.key)}
+            activeOpacity={0.78}
             testID={`adv-option-${o.key}`}
+            accessibilityRole="button"
+            accessibilityLabel={o.title}
           >
             <View style={styles.iconBox}>
-              <Ionicons name={o.icon} size={22} color="#fff" />
+              <Ionicons name={o.icon} size={23} color={theme.colors.primary} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={styles.cardCopy}>
               <Text style={styles.cardTitle}>{o.title}</Text>
               <Text style={styles.cardSub}>{o.sub}</Text>
             </View>
-            {(o.key === "video" || o.key === "poster" || o.key === "special-task") ? (
-              <Ionicons name="chevron-forward" size={20} color={theme.colors.textSecondary} />
-            ) : (
-              <View style={styles.soonBadge}>
-                <Text style={styles.soonText}>Bientôt</Text>
-              </View>
-            )}
+            <Ionicons name="chevron-forward" size={19} color={theme.colors.textMuted} />
           </TouchableOpacity>
         ))}
       </ScrollView>
@@ -84,43 +105,72 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.background },
   header: {
     flexDirection: "row", alignItems: "center", gap: 12,
-    paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14,
+    paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14,
     backgroundColor: theme.colors.primary,
   },
   backBtn: {
-    width: 36, height: 36, borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.2)",
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center", justifyContent: "center",
   },
-  title: { color: "#fff", fontWeight: "900", fontSize: 18 },
-  list: { padding: 16, gap: 12 },
-  intro: { color: theme.colors.textSecondary, fontSize: 13, marginBottom: 4 },
-  card: {
-    flexDirection: "row", alignItems: "center", gap: 12,
-    padding: 14, borderRadius: 16,
+  headerTitle: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 },
+  headerIcon: {
+    width: 34, height: 34, borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    alignItems: "center", justifyContent: "center",
+  },
+  title: { color: "#fff", fontWeight: "800", fontSize: 19, letterSpacing: -0.3 },
+  list: { padding: 18, gap: 14, paddingBottom: 28 },
+  introCard: {
+    flexDirection: "row", alignItems: "flex-start", gap: 13,
+    padding: 17, borderRadius: 20,
     backgroundColor: theme.colors.surface,
     borderWidth: 1, borderColor: theme.colors.border,
+    ...theme.shadow.card,
   },
-  iconBox: {
-    width: 44, height: 44, borderRadius: 22,
-    backgroundColor: theme.colors.primary,
+  introIcon: {
+    width: 42, height: 42, borderRadius: 14,
+    backgroundColor: theme.colors.primaryBg,
     alignItems: "center", justifyContent: "center",
   },
-  cardTitle: { color: theme.colors.textPrimary, fontWeight: "800", fontSize: 14 },
-  cardSub: { color: theme.colors.textSecondary, fontSize: 12, marginTop: 2 },
-  soonBadge: {
-    backgroundColor: theme.colors.warning,
-    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14,
+  introCopy: { flex: 1 },
+  introEyebrow: {
+    color: theme.colors.primary, fontSize: 10, fontWeight: "800",
+    letterSpacing: 0.7, textTransform: "uppercase", marginBottom: 4,
   },
-  soonText: { color: "#fff", fontWeight: "800", fontSize: 10 },
+  introTitle: { color: theme.colors.textPrimary, fontSize: 16, fontWeight: "800", letterSpacing: -0.2 },
+  introBody: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 5 },
+  sectionHeading: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    marginTop: 3, marginBottom: 1,
+  },
+  sectionTitle: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: "800" },
+  countBadge: {
+    paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999,
+    backgroundColor: theme.colors.primaryBg,
+  },
+  countBadgeText: { color: theme.colors.primary, fontSize: 10, fontWeight: "800", letterSpacing: 0.25 },
+  card: {
+    flexDirection: "row", alignItems: "center", gap: 14,
+    padding: 16, borderRadius: 20,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1, borderColor: theme.colors.border,
+    ...theme.shadow.card,
+  },
+  iconBox: {
+    width: 50, height: 50, borderRadius: 16,
+    backgroundColor: theme.colors.primaryBg,
+    alignItems: "center", justifyContent: "center",
+  },
+  cardCopy: { flex: 1 },
+  cardTitle: { color: theme.colors.textPrimary, fontWeight: "800", fontSize: 14, lineHeight: 19 },
+  cardSub: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 5 },
 });
 
-
-import { FeatureGuard } from "@/src/components/FeatureGuard";
-
 export default function AdvertisingScreen() {
+  const { t } = useI18n();
   return (
-    <FeatureGuard featureKey="ads" title="Publicité désactivée">
+    <FeatureGuard featureKey="ads" title={t("ad_campaign.disabled_title")}>
       <AdvertisingScreenInner />
     </FeatureGuard>
   );

@@ -19,8 +19,10 @@ test("floating navigation includes device safe-area space in its actual position
   assert.match(nav, /register\(navMeasurementKey,\s*height\)/);
   assert.match(nav, /bottomInsetOverride\?: number/);
   assert.match(sizing, /Platform\.OS\s*===\s*"web"\s*\?\s*34/);
+  assert.match(sizing, /FLOATING_NAV_WEB_CONTENT_GAP\s*=\s*40/);
+  assert.match(sizing, /floatingBottomNavContentGap\(\)[\s\S]*Platform\.OS\s*===\s*"web"\s*\?\s*FLOATING_NAV_WEB_CONTENT_GAP/);
   assert.match(sizing, /FLOATING_NAV_ESTIMATED_HEIGHT[\s\S]*FLOATING_NAV_CONTENT_GAP/);
-  assert.match(clearance, /height \+ FLOATING_NAV_CONTENT_GAP/);
+  assert.match(clearance, /height \+ floatingBottomNavContentGap\(\)/);
   assert.match(layout, /<BottomNavClearanceProvider>[\s\S]*<Stack/);
 });
 
