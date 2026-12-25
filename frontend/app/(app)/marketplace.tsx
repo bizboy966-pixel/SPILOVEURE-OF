@@ -1383,7 +1383,7 @@ const styles = StyleSheet.create({
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
   viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#000" },
-  feedArea: { flex: 1, backgroundColor: "#000", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#292929" },
+  feedArea: { flex: 1, backgroundColor: "#000", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.primary },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#000", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#000" },
