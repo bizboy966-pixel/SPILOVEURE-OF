@@ -302,15 +302,14 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           // Retry with minimal constraints if ideal facingMode/audio fails.
           stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
-        zoomRangeRef.current = getCameraZoomRange(stream);
-        const appliedZoom = await resetCameraZoom(stream);
-        zoomLevelRef.current = appliedZoom;
-        setZoomLevel(Math.round(appliedZoom * 10) / 10);
         if (!active || gen !== openGeneration.current) {
           stream.getTracks().forEach(track => track.stop());
           return;
         }
         streamRef.current = stream;
+        zoomRangeRef.current = getCameraZoomRange(stream);
+        zoomLevelRef.current = 1;
+        setZoomLevel(1);
 
         const host = videoHostRef.current as unknown as HTMLElement | null;
         if (host && typeof document !== "undefined") {
@@ -325,9 +324,18 @@ export default function ChatCameraModal({ visible, onClose, onCapture }: Props) 
           host.innerHTML = "";
           host.appendChild(video);
           videoElRef.current = video;
-          applyVideoTransform(facing, appliedZoom);
-          await video.play().catch(() => undefined);
+          applyVideoTransform(facing, 1);
+          void video.play().catch(() => undefined);
         }
+        // Show the live preview first; applying the hardware's 1× zoom can be
+        // slow on some Android cameras and must not hold the camera UI open.
+        void resetCameraZoom(stream).then(appliedZoom => {
+          if (!active || gen !== openGeneration.current || streamRef.current !== stream) return;
+          zoomRangeRef.current = getCameraZoomRange(stream);
+          zoomLevelRef.current = appliedZoom;
+          setZoomLevel(Math.round(appliedZoom * 10) / 10);
+          applyVideoTransform(facing, appliedZoom);
+        });
       } catch (err: any) {
         if (!active || gen !== openGeneration.current) return;
         const name = String(err?.name || "");

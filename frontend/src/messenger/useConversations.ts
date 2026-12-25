@@ -4,7 +4,7 @@ import { api, reportChatUnauthorized } from "@/src/api";
 import { messengerApi, messengerErrorMessage } from "./api";
 import type { Conversation, ReadReceipts } from "./types";
 import {
-  addPendingRead, getCachedConversations, getCachedMessages, getMemoryCachedMessages,
+  addPendingRead, getCachedConversations, getCachedMessages, getMemoryCachedConversations, getMemoryCachedMessages,
   getPendingReads, removePendingRead, saveCachedConversations, saveCachedMessages,
 } from "./offlineCache";
 import { sortConversations } from "./conversationOrder";
@@ -17,9 +17,10 @@ const PRELOAD_START_DELAY_MS = 350;
 
 type TypingPresence = { userId?: string; username?: string };
 export function useConversations(currentUserId?: string) {
-  const [items, setItems] = useState<Conversation[]>([]);
-  const [itemsUserId, setItemsUserId] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  const initialCached = currentUserId ? getMemoryCachedConversations(currentUserId) : null;
+  const [items, setItems] = useState<Conversation[]>(() => initialCached || []);
+  const [itemsUserId, setItemsUserId] = useState<string | undefined>(() => initialCached ? currentUserId : undefined);
+  const [loading, setLoading] = useState(() => !initialCached);
   const [error, setError] = useState("");
   const [archived, setArchived] = useState(false);
   const [version, setVersion] = useState(0);
@@ -27,7 +28,7 @@ export function useConversations(currentUserId?: string) {
   const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceipts>>({});
   const [typingByConversation, setTypingByConversation] = useState<Record<string, TypingPresence>>({});
   const itemsRef = useRef<Conversation[]>([]);
-  const itemsUserIdRef = useRef<string>();
+  const itemsUserIdRef = useRef<string | undefined>(undefined);
   const refreshRequest = useRef(0);
   const typingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const currentUserIdRef = useRef(currentUserId);
@@ -192,11 +193,20 @@ export function useConversations(currentUserId?: string) {
       pendingReadOwner.current = userId;
     }
     setError("");
-    setLoading(true);
-    itemsRef.current = [];
-    itemsUserIdRef.current = undefined;
-    setItemsUserId(undefined);
-    setItems([]);
+    const memoryCached = userId ? getMemoryCachedConversations(userId, archived) : null;
+    if (memoryCached && userId) {
+      itemsRef.current = memoryCached;
+      itemsUserIdRef.current = userId;
+      setItemsUserId(userId);
+      setItems(memoryCached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      itemsRef.current = [];
+      itemsUserIdRef.current = undefined;
+      setItemsUserId(undefined);
+      setItems([]);
+    }
     if (!userId) {
       setItems([]);
       setItemsUserId(undefined);

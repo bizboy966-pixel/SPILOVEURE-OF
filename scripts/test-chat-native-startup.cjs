@@ -88,6 +88,7 @@ function harness(platform) {
       addPendingRead: async () => {},
       getCachedConversations: async () => null,
       getPendingReads: async () => [],
+      getMemoryCachedConversations: () => null,
       removePendingRead: async () => {},
       saveCachedConversations: async () => {},
     },

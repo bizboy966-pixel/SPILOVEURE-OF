@@ -7,6 +7,7 @@ const LAST_ACCOUNT_KEY = "spv_messenger_offline_last_account";
 const MESSAGE_CACHE_LIMIT = 50;
 const MESSAGE_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const memoryMessages = new Map<string, Message[]>();
+const memoryConversations = new Map<string, Conversation[]>();
 
 function memoryKey(userId: string, conversationId: string): string {
   return `${userId}::${conversationId}`;
@@ -62,6 +63,7 @@ export type QueuedMessage = {
 
 const accountPrefix = (userId: string) => `spv_messenger_offline_${CACHE_VERSION}:${encodeURIComponent(userId)}`;
 const listKey = (userId: string, archived = false) => `${accountPrefix(userId)}:conversations:${archived ? "archived" : "active"}`;
+const memoryListKey = (userId: string, archived = false) => `${userId}::${archived ? "archived" : "active"}`;
 const indexKey = (userId: string) => `${accountPrefix(userId)}:index`;
 const queueKey = (userId: string) => `${accountPrefix(userId)}:queue`;
 const readsKey = (userId: string) => `${accountPrefix(userId)}:reads`;
@@ -140,7 +142,21 @@ export async function getCachedConversations(userId: string, archived = false): 
   const value = await readJson<Conversation[] | null>(listKey(userId, archived), null);
   if (!Array.isArray(value)) return null;
   const now = Date.now();
-  return value.map(row => {
+  const rows = value.map(row => {
+    const expiresAt = (row.last_message as Message & { expires_at?: string | null } | undefined)?.expires_at;
+    if (expiresAt && Date.parse(expiresAt) <= now) return { ...row, last_message: undefined, unread: 0 };
+    return row;
+  });
+  memoryConversations.set(memoryListKey(userId, archived), rows);
+  return rows;
+}
+
+export function getMemoryCachedConversations(userId: string, archived = false): Conversation[] | null {
+  if (!userId) return null;
+  const rows = memoryConversations.get(memoryListKey(userId, archived));
+  if (!rows) return null;
+  const now = Date.now();
+  return rows.map(row => {
     const expiresAt = (row.last_message as Message & { expires_at?: string | null } | undefined)?.expires_at;
     if (expiresAt && Date.parse(expiresAt) <= now) return { ...row, last_message: undefined, unread: 0 };
     return row;
@@ -150,8 +166,12 @@ export async function getCachedConversations(userId: string, archived = false): 
 export async function saveCachedConversations(userId: string, rows: Conversation[], archived = false): Promise<void> {
   if (!(await cacheAllowed(userId))) return;
   const key = listKey(userId, archived);
+  memoryConversations.set(memoryListKey(userId, archived), rows);
   await writeJson(key, cacheableConversations(rows));
-  if (!(await cacheAllowed(userId))) await storage.removeItem(key);
+  if (!(await cacheAllowed(userId))) {
+    memoryConversations.delete(memoryListKey(userId, archived));
+    await storage.removeItem(key);
+  }
 }
 
 export async function getCachedMessages(userId: string, conversationId: string): Promise<Message[] | null> {
@@ -295,6 +315,9 @@ export async function removeCachedConversationMessages(userId: string, conversat
 export async function clearChatOfflineCache(userId: string): Promise<void> {
   for (const key of [...memoryMessages.keys()]) {
     if (key.startsWith(`${userId}::`)) memoryMessages.delete(key);
+  }
+  for (const key of [...memoryConversations.keys()]) {
+    if (key.startsWith(`${userId}::`)) memoryConversations.delete(key);
   }
   void clearPersistentMediaCache(userId);
   await storage.setItem(revokedKey(userId), "true");
