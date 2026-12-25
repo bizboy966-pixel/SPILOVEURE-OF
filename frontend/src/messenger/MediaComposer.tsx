@@ -41,7 +41,7 @@ import MediaEditorControls, { type Tool } from "./MediaEditorControls";
 import StickerPickerPanel from "./StickerPickerPanel";
 import { mediaComposerStyles as styles } from "./mediaComposerStyles";
 import { protectedFileUrl } from "./api";
-import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
+import { CHAT_FILE_LIMIT, normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import type { Attachment } from "./types";
 import { makeEditedVideo, videoNeedsProcessing } from "./videoEditing";
 import { useBackLayer } from "./useBackNavigation";
@@ -51,6 +51,11 @@ type Props = {
   visible: boolean;
   initialCaption?: string;
   allowViewOnce?: boolean;
+  allowAdditionalFiles?: boolean;
+  showCaption?: boolean;
+  videoOutputLimitBytes?: number | null;
+  confirmLabel?: string;
+  confirmAccessibilityLabel?: string;
   onClose: () => void;
   onConfirm: (files: File[], caption: string, viewOnce?: boolean) => Promise<void>;
 };
@@ -131,7 +136,20 @@ const captionHeightFor = (value: string) => {
   return Math.max(44, Math.min(92, 24 + estimatedLines * 20));
 };
 
-export default function MediaComposer({ files, stickerFiles = [], visible, initialCaption = "", allowViewOnce = true, onClose, onConfirm }: Props) {
+export default function MediaComposer({
+  files,
+  stickerFiles = [],
+  visible,
+  initialCaption = "",
+  allowViewOnce = true,
+  allowAdditionalFiles = true,
+  showCaption = true,
+  videoOutputLimitBytes = CHAT_FILE_LIMIT,
+  confirmLabel,
+  confirmAccessibilityLabel,
+  onClose,
+  onConfirm,
+}: Props) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [composerFiles, setComposerFiles] = useState<File[]>(files);
   const [index, setIndex] = useState(0);
@@ -787,7 +805,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
   };
 
   const addFiles = () => {
-    if (Platform.OS !== "web" || typeof document === "undefined" || sending || downloading) return;
+    if (!allowAdditionalFiles || Platform.OS !== "web" || typeof document === "undefined" || sending || downloading) return;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*,video/*,application/pdf,audio/*";
@@ -900,7 +918,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
           );
         }
         if (file.type.startsWith("video/") && videoNeedsProcessing(edit, hdQuality)) {
-          return makeEditedVideo(file, edit, hdQuality);
+          return makeEditedVideo(file, edit, hdQuality, videoOutputLimitBytes);
         }
         return file;
       }));
@@ -1677,11 +1695,14 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
               {videoPreviewError}
             </Text>}
             {error ? <Text style={styles.error} accessibilityRole="alert" testID="messenger-media-error">{error}</Text> : null}
-            <View style={styles.footer}>
-              <View style={styles.footerInputBar}>
-                <TouchableOpacity
+            <View style={[
+              styles.footer,
+              !allowAdditionalFiles && !showCaption && !canUseViewOnce && styles.footerStandalone,
+            ]}>
+              {(allowAdditionalFiles || showCaption || canUseViewOnce) && <View style={styles.footerInputBar}>
+                {allowAdditionalFiles && <TouchableOpacity
                   onPress={addFiles}
-                  disabled={sending}
+                  disabled={sending || downloading}
                   style={styles.footerAdd}
                   accessibilityRole="button"
                   accessibilityLabel="Ajouter un autre média"
@@ -1689,8 +1710,8 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                 >
                   <Ionicons name="image-outline" size={22} color="#dce6f5" />
                   <Ionicons name="add-circle" size={12} color="#4d96ff" style={styles.addBadge} />
-                </TouchableOpacity>
-                <TextInput
+                </TouchableOpacity>}
+                {showCaption && <TextInput
                   value={caption}
                   onChangeText={value => {
                     setCaption(value);
@@ -1703,7 +1724,7 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                   maxLength={1000}
                   style={[styles.caption, { height: captionHeight }]}
                   testID="messenger-media-caption"
-                />
+                />}
                 {canUseViewOnce && <TouchableOpacity
                   onPress={() => setViewOnce(value => !value)}
                   disabled={sending || downloading}
@@ -1718,18 +1739,20 @@ export default function MediaComposer({ files, stickerFiles = [], visible, initi
                     <Text style={styles.viewOnceBadgeText}>1</Text>
                   </View>
                 </TouchableOpacity>}
-              </View>
+              </View>}
               <TouchableOpacity
                 onPress={confirm}
                 disabled={sending || downloading || !composerFiles.length}
-                style={[styles.sendButton, sending && styles.sendButtonDisabled]}
+                style={[styles.sendButton, confirmLabel && styles.sendButtonWide, sending && styles.sendButtonDisabled]}
                 accessibilityRole="button"
-                accessibilityLabel="Envoyer les médias"
+                accessibilityLabel={confirmAccessibilityLabel || confirmLabel || "Envoyer les médias"}
                 testID="messenger-media-confirm"
               >
                 {sending
                   ? <ActivityIndicator color="#fff" size="small" />
-                  : <Ionicons name="send" size={20} color="#fff" />}
+                  : confirmLabel
+                    ? <><Ionicons name="checkmark" size={19} color="#fff" /><Text style={styles.sendButtonLabel}>{confirmLabel}</Text></>
+                    : <Ionicons name="send" size={20} color="#fff" />}
               </TouchableOpacity>
             </View>
           </View>}

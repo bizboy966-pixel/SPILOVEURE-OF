@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { theme } from "../../src/theme";
-import { api } from "../../src/api";
+import { api, resolveMediaUrl } from "../../src/api";
 import { useI18n } from "@/src/i18n";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
-import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import { UPLOAD_EXTENSIONS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import MediaComposer from "@/src/messenger/MediaComposer";
+import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 
 type Pricing = {
   price_per_day: number;
@@ -16,6 +18,40 @@ type Pricing = {
 };
 
 type Step = 1 | 2 | 3 | 4;
+type AdMediaKind = "cover" | "video";
+
+type UploadSession = {
+  id: string;
+  chunk_size: number;
+  chunk_count: number;
+  uploaded_chunks: number[];
+  completed: boolean;
+};
+
+type UploadedMedia = {
+  url: string;
+  filename: string;
+  size: number;
+  content_type: string;
+};
+
+async function uploadFingerprint(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) return "";
+  try {
+    const sampleSize = Math.min(file.size, 64 * 1024);
+    const first = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
+    const last = file.size > sampleSize
+      ? new Uint8Array(await file.slice(file.size - sampleSize).arrayBuffer())
+      : first;
+    const sample = new Uint8Array(first.length + last.length);
+    sample.set(first);
+    sample.set(last, first.length);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", sample);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
 
 // Countries — align with the rest of the app (add more if needed).
 const COUNTRIES = [
@@ -54,6 +90,9 @@ function AdCreateScreenInner() {
   const [videoUpload, setVideoUpload] = useState<{ file: File; status: string; progress: number | null; error?: string | null; canRetry?: boolean } | null>(null);
   const coverInput = useRef<HTMLInputElement | null>(null);
   const videoInput = useRef<HTMLInputElement | null>(null);
+  const [editingMedia, setEditingMedia] = useState<{ file: File; kind: AdMediaKind } | null>(null);
+  const mediaEditorFiles = useMemo(() => editingMedia ? [editingMedia.file] : [], [editingMedia]);
+  const mediaLightbox = useMediaLightbox();
 
   // Step 2
   const [countries, setCountries] = useState<string[]>([]);
@@ -89,25 +128,59 @@ function AdCreateScreenInner() {
     const setUpload = kind === "cover" ? setCoverUpload : setVideoUpload;
     const accepted = kind === "cover" ? UPLOAD_EXTENSIONS.user.image : UPLOAD_EXTENSIONS.user.video;
     setUpload({ file: f, status: "Préparation du transfert…", progress: null });
-    const validationError = validateUploadFile(f, accepted, UPLOAD_LIMITS.direct);
+    const validationError = validateUploadFile(f, accepted);
     if (validationError) {
       setUpload({ file: f, status: "Import refusé", progress: null, error: validationError, canRetry: false });
       return;
     }
     setUploading(true);
     try {
-      const r = await api.upload<{ url: string }>(
-        "/user/uploads",
-        f,
-        "file",
-        {},
-        (loaded, total) => setUpload({
-          file: f,
-          status: "Envoi en cours",
-          progress: total > 0 ? Math.min(99, Math.floor((loaded / total) * 100)) : null,
-        }),
-      );
-      if (kind === "cover") setCoverUrl(r.url); else setVideoUrl(r.url);
+      const session = await api.post<UploadSession>("/user/uploads/sessions", {
+        filename: f.name,
+        size: f.size,
+        last_modified: Math.max(0, Math.floor(f.lastModified || 0)),
+        fingerprint: await uploadFingerprint(f),
+        kind: kind === "cover" ? "image" : "video",
+      });
+      const completed = new Set(session.uploaded_chunks || []);
+      let completedBytes = [...completed].reduce((total, index) =>
+        total + Math.min(session.chunk_size, f.size - index * session.chunk_size), 0);
+      const updateProgress = (activeChunkBytes = 0) => {
+        const progress = Math.min(99, Math.floor(((completedBytes + activeChunkBytes) / f.size) * 100));
+        setUpload({ file: f, status: `Envoi ${progress} %`, progress });
+      };
+      updateProgress();
+
+      if (!session.completed) {
+        for (let index = 0; index < session.chunk_count; index += 1) {
+          if (completed.has(index)) continue;
+          const start = index * session.chunk_size;
+          const chunk = f.slice(start, Math.min(f.size, start + session.chunk_size));
+          let lastError: any;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              await api.uploadChunk(
+                `/user/uploads/sessions/${session.id}/chunks/${index}`,
+                chunk,
+                loaded => updateProgress(loaded),
+              );
+              lastError = null;
+              break;
+            } catch (error: any) {
+              lastError = error;
+              if (error?.status && error.status < 500) break;
+              if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+            }
+          }
+          if (lastError) throw lastError;
+          completedBytes += chunk.size;
+          updateProgress();
+        }
+      }
+
+      setUpload({ file: f, status: "Finalisation sur le serveur…", progress: 99 });
+      const result = await api.post<UploadedMedia>(`/user/uploads/sessions/${session.id}/complete`);
+      if (kind === "cover") setCoverUrl(result.url); else setVideoUrl(result.url);
       setUpload({ file: f, status: "Importé sur le serveur", progress: 100 });
     } catch (error: any) {
       setUpload({
@@ -118,6 +191,13 @@ function AdCreateScreenInner() {
         canRetry: ![400, 413, 415, 422].includes(error?.status),
       });
     } finally { setUploading(false); }
+  };
+
+  const confirmMediaEdit = async (files: File[]) => {
+    const current = editingMedia;
+    const editedFile = files[0];
+    setEditingMedia(null);
+    if (current && editedFile) void uploadFile(editedFile, current.kind);
   };
 
   const submitStep1 = async () => {
@@ -259,9 +339,33 @@ function AdCreateScreenInner() {
           <>
             <Text style={styles.section}>{t("ads.info")}</Text>
 
-            <Text style={styles.label}>{mediaType === "poster" ? "🖼 Affiche publicitaire" : "🖼 Image de couverture"}</Text>
+            <View style={styles.labelRow}>
+              <Ionicons name="image-outline" size={16} color={theme.colors.primary} />
+              <Text style={styles.mediaLabel}>{mediaType === "poster" ? "Affiche publicitaire" : "Image de couverture"}</Text>
+            </View>
             {coverUrl ? (
-              <Image source={{ uri: `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}${coverUrl}` }} style={styles.preview} />
+              <TouchableOpacity
+                style={styles.imagePreviewFrame}
+                onPress={() => mediaLightbox.openAt(
+                  [{ kind: "image", url: coverUrl }],
+                  0,
+                  { title: mediaType === "poster" ? "Affiche publicitaire" : "Image de couverture", description },
+                )}
+                activeOpacity={0.9}
+                testID="adcreate-cover-preview"
+                accessibilityRole="button"
+                accessibilityLabel="Afficher l’image en plein écran"
+              >
+                <Image
+                  source={{ uri: resolveMediaUrl(coverUrl) }}
+                  style={styles.previewImage}
+                  resizeMode="contain"
+                />
+                <View style={styles.previewAction} pointerEvents="none">
+                  <Ionicons name="expand-outline" size={14} color="#fff" />
+                  <Text style={styles.previewActionText}>Plein écran</Text>
+                </View>
+              </TouchableOpacity>
             ) : null}
             <TouchableOpacity
               style={[styles.uploadBtn, uploadingCover && { opacity: 0.5 }]}
@@ -269,10 +373,10 @@ function AdCreateScreenInner() {
               disabled={uploadingCover}
               testID="adcreate-cover-btn"
             >
-              <Ionicons name={coverUrl ? "checkmark-circle" : "image"} size={18} color="#fff" />
+              <Ionicons name={coverUrl ? "checkmark-circle" : "image-outline"} size={18} color="#fff" />
               <Text style={styles.uploadT}>{uploadingCover ? "Envoi…" : coverUrl ? "Remplacer" : (mediaType === "poster" ? "Importer l'affiche" : "Importer une image")}</Text>
             </TouchableOpacity>
-            <Text style={styles.uploadInfo}>JPG, PNG, WebP ou GIF · maximum 100 Mo.</Text>
+            <Text style={styles.uploadInfo}>JPG, PNG, WebP ou GIF · sans plafond de taille, selon l’espace disponible sur le serveur.</Text>
             {coverUpload ? (
               <FileUploadStatus
                 file={coverUpload.file}
@@ -285,13 +389,45 @@ function AdCreateScreenInner() {
             ) : null}
             {/* @ts-ignore RN Web */}
             <input ref={coverInput} type="file" accept={UPLOAD_EXTENSIONS.user.image.join(",")} style={{ display: "none" }}
-              onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadFile(f, "cover"); }} />
+              onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setEditingMedia({ file: f, kind: "cover" }); }} />
 
             {mediaType === "video" && (
               <>
-                <Text style={styles.label}>🎥 Vidéo publicitaire</Text>
+                <View style={styles.labelRow}>
+                  <Ionicons name="videocam-outline" size={16} color={theme.colors.primary} />
+                  <Text style={styles.mediaLabel}>Vidéo publicitaire</Text>
+                </View>
                 {videoUrl ? (
-                  <Text style={styles.uploadInfo}>✅ Vidéo importée : {videoUrl.split("/").pop()}</Text>
+                  <View style={styles.videoPreviewFrame}>
+                    {Platform.OS === "web" ? (
+                      // @ts-ignore raw web video for inline playback
+                      <video
+                        src={resolveMediaUrl(videoUrl)}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        style={{ width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#071326" }}
+                        aria-label="Aperçu de la vidéo publicitaire"
+                      />
+                    ) : (
+                      <View style={styles.videoPreviewFallback}>
+                        <Ionicons name="videocam-outline" size={36} color="#fff" />
+                      </View>
+                    )}
+                    <TouchableOpacity
+                      style={styles.fullscreenButton}
+                      onPress={() => mediaLightbox.openAt(
+                        [{ kind: "video", url: videoUrl }],
+                        0,
+                        { title: "Vidéo publicitaire", description },
+                      )}
+                      testID="adcreate-video-fullscreen"
+                      accessibilityRole="button"
+                      accessibilityLabel="Lire la vidéo en plein écran"
+                    >
+                      <Ionicons name="expand-outline" size={18} color="#fff" />
+                    </TouchableOpacity>
+                  </View>
                 ) : null}
                 <TouchableOpacity
                   style={[styles.uploadBtn, uploadingVideo && { opacity: 0.5 }]}
@@ -299,10 +435,10 @@ function AdCreateScreenInner() {
                   disabled={uploadingVideo}
                   testID="adcreate-video-btn"
                 >
-                  <Ionicons name={videoUrl ? "checkmark-circle" : "videocam"} size={18} color="#fff" />
+                  <Ionicons name={videoUrl ? "checkmark-circle" : "videocam-outline"} size={18} color="#fff" />
                   <Text style={styles.uploadT}>{uploadingVideo ? t("ads.uploading") : videoUrl ? t("ads.replace") : t("ads.import_video")}</Text>
                 </TouchableOpacity>
-                <Text style={styles.uploadInfo}>MP4, MOV, WebM ou M4V · maximum 100 Mo.</Text>
+                <Text style={styles.uploadInfo}>MP4, MOV, WebM ou M4V · sans plafond de taille, selon l’espace disponible sur le serveur.</Text>
                 {videoUpload ? (
                   <FileUploadStatus
                     file={videoUpload.file}
@@ -315,10 +451,13 @@ function AdCreateScreenInner() {
                 ) : null}
                 {/* @ts-ignore RN Web */}
                 <input ref={videoInput} type="file" accept={UPLOAD_EXTENSIONS.user.video.join(",")} style={{ display: "none" }}
-                  onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadFile(f, "video"); }} />
+                  onChange={(e: any) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setEditingMedia({ file: f, kind: "video" }); }} />
               </>
             )}
-            <Text style={styles.label}>📝 Description</Text>
+            <View style={styles.labelRow}>
+              <Ionicons name="document-text-outline" size={16} color={theme.colors.primary} />
+              <Text style={styles.mediaLabel}>Description</Text>
+            </View>
             <TextInput
               style={styles.textarea}
               placeholder={t("ads.description_placeholder")}
@@ -530,6 +669,28 @@ function AdCreateScreenInner() {
           </View>
         )}
       </ScrollView>
+      <MediaComposer
+        files={mediaEditorFiles}
+        visible={!!editingMedia}
+        allowViewOnce={false}
+        allowAdditionalFiles={false}
+        showCaption={false}
+        videoOutputLimitBytes={null}
+        confirmLabel="Appliquer"
+        confirmAccessibilityLabel="Appliquer les modifications"
+        onClose={() => setEditingMedia(null)}
+        onConfirm={confirmMediaEdit}
+      />
+      <MediaLightbox
+        open={mediaLightbox.open}
+        slides={mediaLightbox.slides}
+        index={mediaLightbox.index}
+        onClose={mediaLightbox.close}
+        onIndexChange={mediaLightbox.setIndex}
+        title={mediaLightbox.title}
+        description={mediaLightbox.description}
+        testID="adcreate-media-lightbox"
+      />
     </SafeAreaView>
   );
 }
@@ -556,22 +717,47 @@ const styles = StyleSheet.create({
   stepDotActive: { backgroundColor: theme.colors.primary },
   stepText: { fontSize: 12, fontWeight: "900", color: theme.colors.textSecondary },
   section: { fontSize: 15, fontWeight: "900", color: theme.colors.textPrimary },
+  labelRow: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 4 },
+  mediaLabel: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
   label: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 4 },
   input: {
     borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10,
     paddingHorizontal: 10, paddingVertical: 8, backgroundColor: theme.colors.surface, fontSize: 13,
   },
   textarea: {
-    borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10,
-    padding: 10, backgroundColor: theme.colors.surface, minHeight: 96, textAlignVertical: "top",
+    borderWidth: 1, borderColor: theme.colors.border, borderRadius: 14,
+    padding: 12, backgroundColor: theme.colors.surface, minHeight: 112, textAlignVertical: "top",
   },
-  preview: { width: "100%", height: 180, borderRadius: 12, backgroundColor: "#000" },
+  imagePreviewFrame: {
+    width: "100%", height: 250, borderRadius: 18, overflow: "hidden",
+    backgroundColor: "#071326", borderWidth: 1, borderColor: theme.colors.border,
+    position: "relative",
+  },
+  previewImage: { width: "100%", height: "100%" },
+  previewAction: {
+    position: "absolute", right: 10, bottom: 10, flexDirection: "row",
+    alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7,
+    borderRadius: 16, backgroundColor: "rgba(7,19,38,0.78)",
+  },
+  previewActionText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  videoPreviewFrame: {
+    width: "100%", height: 228, borderRadius: 18, overflow: "hidden",
+    backgroundColor: "#071326", borderWidth: 1, borderColor: theme.colors.border,
+    position: "relative",
+  },
+  videoPreviewFallback: { flex: 1, alignItems: "center", justifyContent: "center" },
+  fullscreenButton: {
+    position: "absolute", right: 10, bottom: 10, width: 40, height: 40,
+    borderRadius: 20, alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(7,19,38,0.78)",
+  },
   uploadBtn: {
     flexDirection: "row", alignItems: "center", gap: 6,
-    backgroundColor: theme.colors.primary, borderRadius: 12, padding: 10, justifyContent: "center",
+    backgroundColor: theme.colors.primary, borderRadius: 14, minHeight: 48,
+    paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center",
   },
   uploadT: { color: "#fff", fontWeight: "800", fontSize: 13 },
-  uploadInfo: { fontSize: 12, color: theme.colors.success, fontWeight: "700" },
+  uploadInfo: { fontSize: 11, lineHeight: 16, color: theme.colors.textSecondary, fontWeight: "600" },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   chip: {
     borderWidth: 1, borderColor: theme.colors.border,
