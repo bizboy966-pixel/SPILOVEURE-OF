@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, FlatList, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -114,7 +114,7 @@ export default function MessengerScreen() {
   const previousChatUserId = useRef<string | null>(null);
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
-  const conversationListScrollRef = useRef<ScrollView | null>(null);
+  const conversationListScrollRef = useRef<FlatList<Conversation> | null>(null);
   const conversationListScrollPositions = useRef(new Map<string, number>());
   const conversationListUserScrolledKey = useRef<string | null>(null);
   const pendingConversationListScrollSave = useRef<{ key: string; scrollState: ConversationListScrollState } | null>(null);
@@ -326,7 +326,7 @@ export default function MessengerScreen() {
     if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
     const offset = conversationListScrollPositions.current.get(conversationListScrollKey)
       ?? conversationListScrollRestore.offset;
-    conversationListScrollRef.current?.scrollTo({ y: offset, animated: false });
+    conversationListScrollRef.current?.scrollToOffset({ offset, animated: false });
   }, [conversationListScrollKey, conversationListScrollRestore]);
   useEffect(() => {
     if (conversationListScrollRestore?.key !== conversationListScrollKey) return;
@@ -335,8 +335,11 @@ export default function MessengerScreen() {
   }, [conversationListScrollKey, conversationListScrollRestore, restoreConversationListScroll]);
   useEffect(() => {
     if (Platform.OS !== "web" || tab !== "Échanges" || !conversationListScrollKey) return;
-    const node = conversationListScrollRef.current as unknown as HTMLElement | null;
-    if (!node) return;
+    const listRef = conversationListScrollRef.current as any;
+    const node = listRef?.getScrollableNode?.()
+      || listRef?._listRef?.getScrollableNode?.()
+      || listRef?._listRef?._scrollRef?.getScrollableNode?.();
+    if (!node?.addEventListener) return;
     const markUserWheel = () => { conversationListUserScrolledKey.current = conversationListScrollKey; };
     node.addEventListener("wheel", markUserWheel, { passive: true });
     return () => node.removeEventListener("wheel", markUserWheel);
@@ -1149,7 +1152,25 @@ export default function MessengerScreen() {
       <TouchableOpacity onPress={() => chooseFilter("Messages privés")} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Voir les messages privés</Text></TouchableOpacity>
     </View> : loading ? <View style={styles.loading}><View style={styles.skeleton} /><View style={styles.skeleton} /><View style={styles.skeleton} /></View>
       : error && !items.length ? <TouchableOpacity onPress={refresh} style={styles.emptyState}><Ionicons name="cloud-offline-outline" size={30} color={blue} /><Text style={styles.emptyTitle}>{error}</Text><Text style={styles.emptyLink}>Réessayer</Text></TouchableOpacity>
-          : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <ScrollView ref={conversationListScrollRef} onScroll={saveConversationListScroll} onScrollBeginDrag={markConversationListUserScroll} onTouchMove={markConversationListUserScroll} scrollEventThrottle={120} onContentSizeChange={restoreConversationListScroll} contentContainerStyle={{ paddingBottom: 220 + bottomInset }} testID="messenger-conversation-list">{visible.map(item => renderConversation(item))}</ScrollView>
+          : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <FlatList
+            ref={conversationListScrollRef}
+            data={visible}
+            renderItem={({ item }) => renderConversation(item)}
+            keyExtractor={item => item.id}
+            initialNumToRender={12}
+            maxToRenderPerBatch={10}
+            updateCellsBatchingPeriod={50}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === "android"}
+            onScroll={saveConversationListScroll}
+            onScrollBeginDrag={markConversationListUserScroll}
+            onTouchMove={markConversationListUserScroll}
+            scrollEventThrottle={120}
+            onContentSizeChange={restoreConversationListScroll}
+            contentContainerStyle={{ paddingBottom: 220 + bottomInset }}
+            style={{ flex: 1 }}
+            testID="messenger-conversation-list"
+          />
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity
       style={[styles.fab, { bottom: 160 + bottomInset }]}

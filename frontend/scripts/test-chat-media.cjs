@@ -314,8 +314,8 @@ test("media editor exposes full-screen tools, add/remove controls, and a bottom 
   const statusAdd = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusAddSheet.tsx"), "utf8");
   const statusStories = fs.readFileSync(path.join(__dirname, "../src/messenger/StatusStories.tsx"), "utf8");
   const thread = fs.readFileSync(path.join(__dirname, "../src/messenger/ConversationThread.tsx"), "utf8");
-  assert.match(statusAdd, /sheet:\s*\{[^}]*backgroundColor:\s*"#fff"/);
-  assert.match(statusAdd, /actionCircle:\s*\{[^}]*backgroundColor:\s*"#eaf2ff"/);
+  assert.match(statusAdd, /sheet:\s*\{[^}]*backgroundColor:\s*chatVisual\.surface/);
+  assert.match(statusAdd, /actionCircle:\s*\{[^}]*backgroundColor:\s*chatVisual\.surfaceBlue/);
   assert.match(statusAdd, /emptyGalleryTile:\s*\{[^}]*backgroundColor:\s*"#f7faff"/);
   for (const id of [
     "status-add-sheet", "status-add-text", "status-add-music", "status-add-layout",
@@ -368,8 +368,8 @@ test("status creation includes styled text, clipped audio, and multi-photo layou
     "status-composition-publish",
   ]) assert.ok(compositionEditor.includes(id), `Expected composition control ${id}`);
   assert.match(musicEditor, /trimAudioSegment|durationSeconds/);
-  assert.match(musicEditor, /sheet: \{[^}]*backgroundColor: "#fff"/);
-  assert.match(compositionEditor, /sheet: \{[^}]*backgroundColor: "#fff"/);
+  assert.match(musicEditor, /sheet: \{[^}]*backgroundColor: chatVisual\.surface/);
+  assert.match(compositionEditor, /sheet: \{[^}]*backgroundColor: chatVisual\.surface/);
   assert.match(compositionEditor, /previewWrap: \{[^}]*backgroundColor: "#f5f8fc"/);
   assert.match(statusMediaTools.createStatusComposition.toString(), /context\.fillStyle = "#ffffff"/);
   assert.match(compositionEditor, /files\.slice\(0,\s*6\)/);

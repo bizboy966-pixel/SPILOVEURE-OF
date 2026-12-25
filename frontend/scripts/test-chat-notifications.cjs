@@ -298,6 +298,7 @@ test("status reply input yields space to the like, microphone and send buttons",
   vm.runInNewContext(compiled, {
     exports: exported,
     StyleSheet: { create: value => value, absoluteFillObject: {} },
+    chatVisual: { surface: "#ffffff", border: "#e3e9f0" },
     blue: "#1769e8", ink: "#102042", muted: "#7d879a",
   });
   const styles = exported.styles;
