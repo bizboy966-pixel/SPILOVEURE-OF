@@ -155,6 +155,19 @@ self.addEventListener("message", (event) => {
 
 if (!self.__SPV_NOTIFICATION_CLICK_BOUND__) {
   self.__SPV_NOTIFICATION_CLICK_BOUND__ = true;
+  self.addEventListener("notificationclose", (event) => {
+    const data = event.notification.data || {};
+    if (data.kind !== "chat" || !data.conversation_id || !data.message_id) return;
+    event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+      for (const win of wins) {
+        win.postMessage({
+          type: "SPV_CHAT_NOTIFICATION_DISMISSED",
+          conversation_id: data.conversation_id,
+          message_id: data.message_id,
+        });
+      }
+    }));
+  });
   self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const data = event.notification.data || {};

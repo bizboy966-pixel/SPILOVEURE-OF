@@ -74,6 +74,7 @@ export default function ChatPushBootstrap() {
     const seen = new Set<string>();
     const notices = new Set<Notification>();
     const reminders = new Map<string, { messageId: string; lastSentAt: number }>();
+    const dismissedNotifications = new Set<string>();
     const conversationIndex = new Map<string, Conversation>();
     let preferences: RuntimeSettings = {};
     const cacheKey = `spiloveure:notification-settings:${user.id}`;
@@ -211,7 +212,8 @@ export default function ChatPushBootstrap() {
             reminders.set(chat.id, reminder);
             if (document.visibilityState === "visible") {
               if (getActiveNotificationConversation() !== chat.id) {
-                if (preferences.on_screen_notifications !== false) {
+                if (preferences.on_screen_notifications !== false
+                  && !dismissedNotifications.has(`${chat.id}:${messageId}`)) {
                   setQueue(old => old.length < 8 ? [...old, {
                     enabled: true, conversation_id: chat.id, message_id: messageId,
                     title: "SPILOVEURE Chat", body: "Vous avez des messages non lus.",
@@ -314,6 +316,15 @@ export default function ChatPushBootstrap() {
         router.push(`/messenger?conversation=${encodeURIComponent(String(data.conversationId))}` as any);
       }
     };
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type !== "SPV_CHAT_NOTIFICATION_DISMISSED"
+        || !data.conversation_id || !data.message_id) return;
+      dismissedNotifications.add(`${data.conversation_id}:${data.message_id}`);
+      setQueue(old => old.filter(notice =>
+        notice.conversation_id !== data.conversation_id || notice.message_id !== data.message_id,
+      ));
+    };
     const clearNotices = () => {
       setQueue([]); setReplying(false); setText(""); setError("");
       notices.forEach(notice => notice.close()); notices.clear();
@@ -329,6 +340,9 @@ export default function ChatPushBootstrap() {
     window.addEventListener("spv-chat-push", onPush);
     window.addEventListener("spv-native-notification-open", onNativeOpen);
     window.addEventListener("spv-notification-settings-changed", clearNotices);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onServiceWorkerMessage);
+    }
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pointerdown", unlockNotificationAudio);
     window.addEventListener("keydown", unlockNotificationAudio);
@@ -356,6 +370,9 @@ export default function ChatPushBootstrap() {
       window.removeEventListener("spv-chat-push", onPush);
       window.removeEventListener("spv-native-notification-open", onNativeOpen);
       window.removeEventListener("spv-notification-settings-changed", clearNotices);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onServiceWorkerMessage);
+      }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pointerdown", unlockNotificationAudio);
       window.removeEventListener("keydown", unlockNotificationAudio);
@@ -403,7 +420,7 @@ export default function ChatPushBootstrap() {
             {!!current.conversation_title && <Text numberOfLines={1} style={styles.group}>{current.conversation_title}</Text>}
             <Text numberOfLines={replying ? 1 : 3} style={styles.body}>{current.body}</Text></View>
         </TouchableOpacity>
-        <TouchableOpacity onPress={dismiss} accessibilityLabel="Fermer la notification" style={styles.close}><Ionicons name="close" size={20} color="#687991" /></TouchableOpacity>
+        <TouchableOpacity onPress={dismiss} accessibilityLabel="Fermer la notification" style={styles.close} testID="chat-notification-close"><Ionicons name="close" size={20} color="#687991" /></TouchableOpacity>
       </View>
       {!replying ? <View style={styles.actions}>
         <TouchableOpacity testID="chat-notification-reply" onPress={() => { setReplying(true); requestAnimationFrame(() => replyInput.current?.focus()); }} style={styles.action}><Ionicons name="return-up-back" size={16} color="#1769e8" /><Text style={styles.actionText}>{t("chat.reply")}</Text></TouchableOpacity>

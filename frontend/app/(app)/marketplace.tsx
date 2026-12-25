@@ -813,7 +813,7 @@ function MarketplaceScreenInner() {
                     loop
                     playsInline
                     preload={isActiveListing || itemPosition === activeListingIndex + 1 ? "auto" : "metadata"}
-                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#050914" }}
+                    style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", backgroundColor: "#000" }}
                     data-testid={`mk-video-${item.id}`}
                   />
                 ) : entry.kind === "image" ? (
@@ -821,6 +821,7 @@ function MarketplaceScreenInner() {
                     <Image
                       source={{ uri: resolveMediaUrl(entry.url) }}
                       contentFit="contain"
+                      contentPosition="center"
                       cachePolicy="memory-disk"
                       transition={120}
                       recyclingKey={`${item.id}-${mediaIndex}`}
@@ -889,7 +890,7 @@ function MarketplaceScreenInner() {
             )}
             {media.length > 1 && (
               <View style={styles.mediaCount}>
-                <Text style={styles.mediaCountText}>{index + 1} / {media.length}</Text>
+                <Text style={styles.mediaCountText}>{index + 1}/{media.length}</Text>
               </View>
             )}
           </View>
@@ -936,19 +937,21 @@ function MarketplaceScreenInner() {
               </>
             )}
           </View>
+          {!!item.description && (
+            <Text
+              style={styles.description}
+              numberOfLines={detailsExpanded ? 5 : 2}
+              testID={`mk-desc-${item.id}`}
+            >
+              {item.description}
+            </Text>
+          )}
           {detailsExpanded && (
-            <>
-              {!!item.description && (
-                <Text style={styles.description} numberOfLines={5} testID={`mk-desc-${item.id}`}>
-                  {item.description}
-                </Text>
-              )}
-              <View style={styles.productMeta}>
-                <Text style={styles.metaText}>📍 {item.city}</Text>
-                {average && <Text style={styles.metaText}>⭐ {average}</Text>}
-                {media.length > 1 && <Text style={styles.metaText}>• {media.length} médias</Text>}
-              </View>
-            </>
+            <View style={styles.productMeta}>
+              <Text style={styles.metaText}>📍 {item.city}</Text>
+              {average && <Text style={styles.metaText}>⭐ {average}</Text>}
+              {media.length > 1 && <Text style={styles.metaText}>• {media.length} médias</Text>}
+            </View>
           )}
         </View>
 
@@ -1024,7 +1027,7 @@ function MarketplaceScreenInner() {
         overflow: "hidden",
       } as any : null,
     ]}>
-    <ScreenContainer style={{ flex: 1, backgroundColor: "#050914" }}>
+    <ScreenContainer style={{ flex: 1, backgroundColor: "#000" }}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} testID="mk-back" accessibilityLabel="Retour">
           <Ionicons name="arrow-back" size={22} color="#fff" />
@@ -1086,7 +1089,7 @@ function MarketplaceScreenInner() {
             ref={listRef}
             data={filteredItems}
             style={Platform.OS === "web" ? ({ height: "100%", scrollSnapType: "y mandatory", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch" } as any) : undefined}
-            contentContainerStyle={{ flexGrow: 1, backgroundColor: "#050914" }}
+            contentContainerStyle={{ flexGrow: 1, backgroundColor: "#000" }}
             keyExtractor={row => row.id}
             renderItem={renderItem}
             scrollEnabled={filteredItems.length > 0}
@@ -1379,14 +1382,14 @@ const styles = StyleSheet.create({
   notice: { zIndex: 3, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#10845f", paddingHorizontal: 14, paddingVertical: 9 },
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
-  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#050914" },
-  feedArea: { flex: 1, backgroundColor: "#050914" },
+  viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#000" },
+  feedArea: { flex: 1, backgroundColor: "#000" },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
-  feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#050914", position: "relative" },
-  mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#050914" },
-  mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#050914" },
+  feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#000", position: "relative" },
+  mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#000" },
+  mediaSlide: { height: "100%", position: "relative", overflow: "hidden", backgroundColor: "#000", alignItems: "center", justifyContent: "center" },
   doubleTapHeart: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", zIndex: 2 },
-  noMedia: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center", backgroundColor: "#111c32" },
+  noMedia: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center", backgroundColor: "#111" },
   noMediaText: { color: "rgba(255,255,255,0.75)", marginTop: 8, fontWeight: "700" },
   topOverlay: { position: "absolute", top: 12, left: 12, right: 12, zIndex: 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   audioButton: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, backgroundColor: "rgba(0,0,0,0.45)" },
