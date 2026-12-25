@@ -13,7 +13,11 @@ import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
 import { clearChatLogoutMarker, wasChatExplicitlyLoggedOut } from "../chat/chatLaunchState";
-import { floatingBottomNavVisualBottomInset, floatingBottomNavStyles } from "./floatingBottomNavStyles";
+import {
+  floatingBottomNavBottomInset,
+  floatingBottomNavVisualBottomInset,
+  floatingBottomNavStyles,
+} from "./floatingBottomNavStyles";
 import { useBottomNavMeasurement } from "./BottomNavClearance";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,12 +27,12 @@ type ChatEntryResult =
   | { status: "unavailable" };
 
 /**
- * Floating bottom navigation (v14 — mockup-driven refresh).
+ * Shared bottom navigation (v14 — mockup-driven refresh).
  * 5 items with the centre "Tâches" pill elevated above the bar:
  *   [ Accueil ] [ IA SPV ] ( Tâches ) [ Chat ] [ Profil ]
  *
- * The wrapper floats with rounded pill shape + shadow to match the
- * user's mockup. All secondary destinations (Marketplace, Emploi,
+ * The default wrapper floats with rounded pill shape + shadow to match the
+ * user's mockup. A docked variant supports immersive feeds. All secondary destinations (Marketplace, Emploi,
  * Ads, Services, Coupons, Support, etc.) are reachable from the
  * "Nos services" section on the dashboard, from the ⋮ menu, or from
  * their dedicated screens — keeping the bottom nav clean.
@@ -72,10 +76,16 @@ function isActive(pathname: string, matchers: string[] | undefined): boolean {
 export const BottomNav: React.FC<{
   onHeightChange?: (height: number) => void;
   bottomInsetOverride?: number;
-}> = ({ onHeightChange, bottomInsetOverride }) => {
+  variant?: "floating" | "docked";
+}> = ({ onHeightChange, bottomInsetOverride, variant = "floating" }) => {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
-  const bottomInset = bottomInsetOverride ?? floatingBottomNavVisualBottomInset(insets.bottom);
+  const docked = variant === "docked";
+  const bottomInset = bottomInsetOverride ?? (
+    docked
+      ? floatingBottomNavBottomInset(insets.bottom)
+      : floatingBottomNavVisualBottomInset(insets.bottom)
+  );
   const { register } = useBottomNavMeasurement();
   const navMeasurementKey = useRef({}).current;
   const router = useRouter();
@@ -391,27 +401,36 @@ export const BottomNav: React.FC<{
   return (
     <>
       {!navTransition.active && <Animated.View
-        style={[styles.floater, { bottom: bottomInset, transform: [{ translateY: navY }] }]}
+        style={[
+          styles.floater,
+          docked && styles.dockedFloater,
+          {
+            bottom: bottomInset,
+            transform: [{ translateY: navY }],
+          },
+          docked && { bottom: 0, paddingBottom: bottomInset },
+        ]}
         pointerEvents="box-none"
         onLayout={event => {
           const height = Math.round(event.nativeEvent.layout.height) + bottomInset;
-          register(navMeasurementKey, height);
-          onHeightChange?.(height);
+          const measuredHeight = docked ? height - bottomInset : height;
+          register(navMeasurementKey, measuredHeight);
+          onHeightChange?.(measuredHeight);
         }}
       >
-        <View style={styles.bar} testID="bottom-nav">
+        <View style={[styles.bar, docked && styles.dockedBar]} testID="bottom-nav">
           {LEFT.map((it) => renderItem(it, "L"))}
 
           {/* Centre — elevated Tâches pill */}
-          <View style={styles.centreSlot}>
+          <View style={[styles.centreSlot, docked && styles.dockedCentreSlot]}>
             <TouchableOpacity
-              style={[styles.centreBtn, tasksActive && styles.centreBtnActive]}
+              style={[styles.centreBtn, tasksActive && styles.centreBtnActive, docked && styles.dockedCentreBtn]}
               onPress={() => router.push("/(app)/tasks" as any)}
               onLongPress={() => showModal()}
               testID="bottom-nav-tasks"
               activeOpacity={0.88}
             >
-              <Ionicons name="clipboard" size={26} color="#fff" />
+              <Ionicons name="clipboard" size={docked ? 21 : 26} color="#fff" />
               {unreadTasks > 0 ? (
                 <View style={styles.centreDot} testID="bottom-nav-tasks-badge">
                   <Text style={styles.centreDotTxt}>{unreadTasks > 9 ? "9+" : unreadTasks}</Text>
@@ -478,7 +497,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10,
     zIndex: 100,
   },
+  dockedFloater: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    backgroundColor: "#000",
+  },
   bar: floatingBottomNavStyles.bar,
+  dockedBar: {
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+    backgroundColor: "#000",
+    borderRadius: 0,
+    borderWidth: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#292929",
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
   item: floatingBottomNavStyles.item,
   label: {
     fontSize: 10,
@@ -519,6 +556,17 @@ const styles = StyleSheet.create({
   centreBtn: floatingBottomNavStyles.centerButton,
   centreBtnActive: { backgroundColor: theme.colors.primaryDark },
   centreLabel: floatingBottomNavStyles.centerLabel,
+  dockedCentreSlot: { marginTop: -8 },
+  dockedCentreBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 22,
+    borderWidth: 3,
+    borderColor: "#000",
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
   centreDot: {
     position: "absolute", top: -4, right: -4,
     minWidth: 20, height: 20, borderRadius: 12,
