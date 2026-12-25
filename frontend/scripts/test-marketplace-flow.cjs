@@ -114,6 +114,7 @@ test("Marketplace keeps its blue header and floating bottom navigation", () => {
   assert.match(marketplace, /header: \{[^}]*backgroundColor: theme\.colors\.primary/);
   assert.doesNotMatch(marketplace, /<BottomNav[^>]*variant=/);
   assert.match(marketplace, /feedArea: \{[^}]*borderBottomWidth: StyleSheet\.hairlineWidth/);
+  assert.match(marketplace, /feedArea: \{[^}]*borderBottomColor: theme\.colors\.primary/);
   assert.match(marketplace, /styles\.feedArea, \{ marginBottom: bottomNavHeight \}/);
   assert.match(marketplace, /contentFit="contain"\s+contentPosition="center"/);
   assert.match(marketplace, /objectFit: "contain", objectPosition: "center"/);
