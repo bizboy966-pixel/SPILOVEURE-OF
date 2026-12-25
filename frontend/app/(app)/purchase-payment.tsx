@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet,
+  ActivityIndicator, Linking, Modal, Platform, SafeAreaView, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -52,8 +52,12 @@ export default function PurchasePaymentScreen() {
   const [catalogError, setCatalogError] = useState("");
   const [countryCode, setCountryCode] = useState("");
   const [operatorCode, setOperatorCode] = useState("");
+  const [picker, setPicker] = useState<"country" | "operator" | null>(null);
+  const [countryQuery, setCountryQuery] = useState("");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
+  const [otpRequested, setOtpRequested] = useState(false);
+  const [otpUssd, setOtpUssd] = useState("");
   const [ussdAccepted, setUssdAccepted] = useState(false);
   const [providerMessage, setProviderMessage] = useState("");
   const [session, setSession] = useState<any>(
@@ -90,9 +94,45 @@ export default function PurchasePaymentScreen() {
     [country, operatorCode],
   );
   const isCrypto = cryptoGateway(operator?.gateway);
-  const ussdCode = (operator?.otp_ussd_template || "").replace(
-    "{amount}", String(operator?.amount || Number(params.amount) || 0),
+  const isBurkinaOrangeMoney = country?.code === "BF" && /orange/i.test(operator?.label || "");
+  const amountToPay = Number(params.amount) || 0;
+  const ussdCode = otpUssd || (operator?.otp_ussd_template || "").replace(
+    "{amount}", String(amountToPay),
   );
+  const filteredCountries = useMemo(() => {
+    const query = countryQuery.trim().toLocaleLowerCase();
+    if (!query) return catalog?.countries || [];
+    return (catalog?.countries || []).filter((item) =>
+      `${item.name} ${item.code}`.toLocaleLowerCase().includes(query),
+    );
+  }, [catalog, countryQuery]);
+
+  function openCountryPicker() {
+    setCountryQuery("");
+    setPicker("country");
+  }
+
+  function selectCountry(selected: Country) {
+    setCountryCode(selected.code);
+    setOperatorCode(selected.operators?.[0]?.code || "");
+    setPhone("");
+    setOtp("");
+    setOtpRequested(false);
+    setOtpUssd("");
+    setUssdAccepted(false);
+    setProviderMessage("");
+    setPicker(null);
+  }
+
+  function selectOperator(selected: Operator) {
+    setOperatorCode(selected.code);
+    setOtp("");
+    setOtpRequested(false);
+    setOtpUssd("");
+    setUssdAccepted(false);
+    setProviderMessage("");
+    setPicker(null);
+  }
 
   async function startPayment() {
     if (!operator || !country) {
@@ -101,6 +141,14 @@ export default function PurchasePaymentScreen() {
     }
     if (!isCrypto && !phone.trim()) {
       showMessage(t("purchase.phone_required_title"), t("purchase.phone_required"));
+      return;
+    }
+    if (!isCrypto && (operator.requires_otp || otpRequested) && !otp.trim()) {
+      showMessage(t("purchase.sms_code"), "Saisissez le code OTP obtenu en suivant les instructions affichées.");
+      return;
+    }
+    if (!isCrypto && ussdCode && !ussdAccepted) {
+      showMessage("Confirmation Mobile Money", "Composez le code USSD et autorisez le paiement avant de continuer.");
       return;
     }
     setBusy(true);
@@ -133,10 +181,13 @@ export default function PurchasePaymentScreen() {
       const message = typeof detail === "string" ? detail
         : detail?.message || e?.message || t("purchase.start_failed");
       if (detail?.code === "OTP_REQUIRED" || detail?.code === "OTP_SENT") {
+        setOtpRequested(true);
+        if (detail?.ussd) setOtpUssd(String(detail.ussd));
         setProviderMessage(message);
         setStatus("form");
         showMessage(t("purchase.sms_code"), message);
       } else if (detail?.code === "USSD_AUTHORIZATION_REQUIRED") {
+        if (detail?.ussd) setOtpUssd(String(detail.ussd));
         setUssdAccepted(false);
         setProviderMessage(message);
         showMessage("Autorisation USSD", message);
@@ -209,9 +260,9 @@ export default function PurchasePaymentScreen() {
           <View style={styles.icon}><Ionicons name="card" size={24} color="#fff" /></View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>
-            Choisissez parmi les prestataires activés pour votre pays. Le paiement sera vérifié avant la confirmation.
+            Sélectionnez votre pays et votre mode de paiement. Le paiement sera vérifié avant confirmation.
           </Text>
-          {params.amount ? <Text style={styles.amount}>{Number(params.amount).toLocaleString("fr-FR")} FCFA</Text> : null}
+          {amountToPay ? <Text style={styles.amount}>{amountToPay.toLocaleString("fr-FR")} FCFA</Text> : null}
         </View>
 
         {status === "form" && (
@@ -224,54 +275,91 @@ export default function PurchasePaymentScreen() {
             {catalog && catalog.countries.length > 0 && (
               <>
                 <Text style={styles.label}>{t("purchase.country")}</Text>
-                <View style={styles.options}>
-                  {catalog.countries.map((c) => (
-                    <TouchableOpacity key={c.code}
-                      style={[styles.option, countryCode === c.code && styles.optionOn]}
-                      onPress={() => { setCountryCode(c.code); setOperatorCode(c.operators?.[0]?.code || ""); }}>
-                      <Text style={[styles.optionText, countryCode === c.code && styles.optionTextOn]}>{c.name}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <TouchableOpacity
+                  style={styles.selectField}
+                  onPress={openCountryPicker}
+                  testID="purchase-country-picker-open"
+                  accessibilityRole="button"
+                >
+                  <View style={styles.selectFieldText}>
+                    <Text style={styles.selectValue}>{country?.name || "Sélectionner un pays"}</Text>
+                    <Text style={styles.selectSub}>Pays disposant d’un moyen de paiement actif</Text>
+                  </View>
+                  <Ionicons name="chevron-down" size={20} color={theme.colors.textSecondary} />
+                </TouchableOpacity>
                 <Text style={styles.label}>{t("purchase.provider")}</Text>
-                <View style={styles.options}>
-                  {(country?.operators || []).map((o) => (
-                    <TouchableOpacity key={`${o.gateway}-${o.code}`}
-                      style={[styles.option, operatorCode === o.code && styles.optionOn]}
-                      onPress={() => { setOperatorCode(o.code); setOtp(""); setUssdAccepted(false); }}>
-                      <Text style={[styles.optionText, operatorCode === o.code && styles.optionTextOn]}>
-                        {o.label}{o.gateway === "biztranspay_crypto" ? " · Biz-transPay" :
-                          o.gateway === "izichange" ? " · IziChange" : ` · ${o.gateway}`}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <TouchableOpacity
+                  style={styles.selectField}
+                  onPress={() => setPicker("operator")}
+                  disabled={!country?.operators?.length}
+                  testID="purchase-operator-picker-open"
+                  accessibilityRole="button"
+                >
+                  <View style={styles.selectFieldText}>
+                    <Text style={styles.selectValue}>{operator?.label || "Sélectionner un opérateur"}</Text>
+                    <Text style={styles.selectSub}>
+                      {operator ? (isCrypto ? "Paiement en crypto" : "Paiement Mobile Money") : "Choisissez un mode disponible"}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-down" size={20} color={theme.colors.textSecondary} />
+                </TouchableOpacity>
                 {operator && !isCrypto && (
                   <>
+                    {(operator.requires_otp || otpRequested || operator.steps?.length || ussdCode) ? (
+                      <View style={styles.instructionsCard} testID="purchase-otp-instructions">
+                        <View style={styles.instructionsHeading}>
+                          <Ionicons name="shield-checkmark-outline" size={18} color={theme.colors.primary} />
+                          <Text style={styles.instructionsTitle}>Instructions Mobile Money</Text>
+                        </View>
+                        {operator.requires_otp ? (
+                          <Text style={styles.instructionsText}>
+                            {isBurkinaOrangeMoney
+                              ? "Orange Money au Burkina Faso : suivez ces étapes pour générer votre code OTP, puis saisissez-le ci-dessous."
+                              : "Suivez les étapes du menu Mobile Money pour générer le code OTP, puis saisissez-le ci-dessous."}
+                          </Text>
+                        ) : null}
+                        {Array.isArray(operator.steps) && operator.steps.map((item, index) => (
+                          <View key={`${index}-${item}`} style={styles.instructionStep}>
+                            <Text style={styles.instructionNumber}>{index + 1}</Text>
+                            <Text style={styles.instructionsText}>{item}</Text>
+                          </View>
+                        ))}
+                        {ussdCode ? (
+                          <View style={styles.ussdCodeBox}>
+                            <Text style={styles.ussdLabel}>Code USSD à composer</Text>
+                            <Text selectable style={styles.ussdCode}>{ussdCode}</Text>
+                          </View>
+                        ) : null}
+                        {ussdCode ? (
+                          <TouchableOpacity style={styles.checkRow} onPress={() => setUssdAccepted((v) => !v)}>
+                            <Ionicons name={ussdAccepted ? "checkbox" : "square-outline"} size={22} color={theme.colors.primary} />
+                            <Text style={styles.hint}>{t("purchase.ussd_authorized", { code: ussdCode })}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    ) : null}
                     <Text style={styles.label}>{t("purchase.mobile_number")}</Text>
                     <TextInput style={styles.input} value={phone} onChangeText={setPhone}
-                      keyboardType="phone-pad" placeholder={t("purchase.phone_number")} />
-                    {operator.requires_otp && (
+                      keyboardType="phone-pad" placeholder={t("purchase.phone_number")} testID="purchase-phone" />
+                    {(operator.requires_otp || otpRequested) && (
                       <>
                         <Text style={styles.label}>{t("purchase.sms_code")}</Text>
                         <TextInput style={styles.input} value={otp} onChangeText={setOtp}
-                          keyboardType="number-pad" placeholder="Code OTP" />
+                          keyboardType="number-pad" placeholder="Code OTP" testID="purchase-otp" />
                       </>
                     )}
-                    {ussdCode ? (
-                      <TouchableOpacity style={styles.checkRow} onPress={() => setUssdAccepted((v) => !v)}>
-                        <Ionicons name={ussdAccepted ? "checkbox" : "square-outline"} size={22} color={theme.colors.primary} />
-                        <Text style={styles.hint}>{t("purchase.ussd_authorized", { code: ussdCode })}</Text>
-                      </TouchableOpacity>
-                    ) : null}
                   </>
                 )}
                 {operator && isCrypto && (
                   <Text style={styles.hint}>{t("purchase.usdt_note")}</Text>
                 )}
                 {providerMessage ? <Text style={styles.hint}>{providerMessage}</Text> : null}
-                <TouchableOpacity style={[styles.primary, busy && { opacity: 0.6 }]}
-                  disabled={busy || !operator} onPress={startPayment}>
+                <TouchableOpacity
+                  style={[styles.primary, (busy || !operator || (!isCrypto && !phone.trim()) || (!isCrypto && !!(operator?.requires_otp || otpRequested) && !otp.trim()) || (!isCrypto && !!ussdCode && !ussdAccepted)) && { opacity: 0.55 }]}
+                  disabled={busy || !operator || (!isCrypto && !phone.trim()) || (!isCrypto && !!(operator?.requires_otp || otpRequested) && !otp.trim()) || (!isCrypto && !!ussdCode && !ussdAccepted)}
+                  onPress={startPayment}
+                  testID="purchase-start-payment"
+                >
                   {busy ? <ActivityIndicator color="#fff" /> :
                     <><Text style={styles.primaryText}>Continuer le paiement</Text><Ionicons name="arrow-forward" size={18} color="#fff" /></>}
                 </TouchableOpacity>
@@ -352,6 +440,111 @@ export default function PurchasePaymentScreen() {
           </View>
         )}
       </ScrollView>
+      <Modal
+        visible={picker === "country"}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPicker(null)}
+      >
+        <View style={styles.pickerOverlay}>
+          <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setPicker(null)} accessibilityLabel="Fermer" />
+          <View style={styles.pickerSheet} testID="purchase-country-picker">
+            <View style={styles.pickerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pickerTitle}>Choisir un pays</Text>
+                <Text style={styles.pickerSubtitle}>Pays avec un moyen de paiement disponible</Text>
+              </View>
+              <TouchableOpacity style={styles.pickerClose} onPress={() => setPicker(null)} accessibilityLabel="Fermer la liste des pays">
+                <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={18} color={theme.colors.textSecondary} />
+              <TextInput
+                value={countryQuery}
+                onChangeText={setCountryQuery}
+                placeholder="Rechercher un pays"
+                style={styles.searchInput}
+                autoCapitalize="none"
+                testID="purchase-country-search"
+              />
+            </View>
+            <ScrollView style={styles.pickerList} keyboardShouldPersistTaps="handled">
+              {filteredCountries.map((item) => {
+                const selected = item.code === countryCode;
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    style={styles.pickerRow}
+                    onPress={() => selectCountry(item)}
+                    testID={`purchase-country-${item.code}`}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pickerRowTitle}>{item.name}</Text>
+                      <Text style={styles.pickerRowSub}>{item.operators.length} moyen{item.operators.length > 1 ? "s" : ""} disponible{item.operators.length > 1 ? "s" : ""}</Text>
+                    </View>
+                    <Ionicons
+                      name={selected ? "radio-button-on" : "radio-button-off"}
+                      size={22}
+                      color={selected ? theme.colors.primary : theme.colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+              {filteredCountries.length === 0 ? <Text style={styles.pickerEmpty}>Aucun pays correspondant.</Text> : null}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={picker === "operator"}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPicker(null)}
+      >
+        <View style={styles.pickerOverlay}>
+          <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setPicker(null)} accessibilityLabel="Fermer" />
+          <View style={styles.pickerSheet} testID="purchase-operator-picker">
+            <View style={styles.pickerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pickerTitle}>Mode de paiement</Text>
+                <Text style={styles.pickerSubtitle}>{country?.name || ""}</Text>
+              </View>
+              <TouchableOpacity style={styles.pickerClose} onPress={() => setPicker(null)} accessibilityLabel="Fermer la liste des modes de paiement">
+                <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.pickerList} keyboardShouldPersistTaps="handled">
+              {(country?.operators || []).map((item) => {
+                const selected = item.code === operatorCode;
+                const crypto = cryptoGateway(item.gateway);
+                return (
+                  <TouchableOpacity
+                    key={`${item.gateway}-${item.code}`}
+                    style={styles.pickerRow}
+                    onPress={() => selectOperator(item)}
+                    testID={`purchase-operator-${item.code}`}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pickerRowTitle}>{item.label}</Text>
+                      <Text style={styles.pickerRowSub}>{crypto ? "Paiement en crypto" : "Paiement Mobile Money"}</Text>
+                    </View>
+                    <Ionicons
+                      name={selected ? "radio-button-on" : "radio-button-off"}
+                      size={22}
+                      color={selected ? theme.colors.primary : theme.colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -368,14 +561,26 @@ const styles = StyleSheet.create({
   amount: { color: "#0F2E5D", fontSize: 22, fontWeight: "900" },
   card: { backgroundColor: "#fff", borderRadius: 18, padding: 18, gap: 12, elevation: 2, shadowColor: "#0F172A", shadowOpacity: 0.06, shadowRadius: 12 },
   label: { color: "#1E293B", fontWeight: "800", marginTop: 4 },
-  options: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  option: { borderWidth: 1, borderColor: "#D7DFE9", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: "#fff" },
-  optionOn: { backgroundColor: "#1D4ED8", borderColor: "#1D4ED8" },
-  optionText: { color: "#334155", fontWeight: "700", fontSize: 12 },
-  optionTextOn: { color: "#fff" },
+  selectField: {
+    minHeight: 58, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 13,
+    paddingHorizontal: 13, paddingVertical: 10, backgroundColor: theme.colors.surface,
+    flexDirection: "row", alignItems: "center", gap: 12,
+  },
+  selectFieldText: { flex: 1 },
+  selectValue: { color: theme.colors.textPrimary, fontWeight: "800", fontSize: 14 },
+  selectSub: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 3 },
   input: { borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 12, padding: 13, backgroundColor: "#fff", color: "#0F172A" },
   hint: { color: "#64748B", fontSize: 13, lineHeight: 19, textAlign: "center" },
   checkRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  instructionsCard: { backgroundColor: theme.colors.primaryBg, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 14, padding: 13, gap: 10 },
+  instructionsHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  instructionsTitle: { color: theme.colors.textPrimary, fontWeight: "900", fontSize: 14 },
+  instructionsText: { color: theme.colors.textPrimary, fontSize: 12, lineHeight: 18, flex: 1 },
+  instructionStep: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  instructionNumber: { width: 21, height: 21, borderRadius: 11, color: "#fff", backgroundColor: theme.colors.primary, textAlign: "center", overflow: "hidden", fontSize: 11, lineHeight: 21, fontWeight: "900" },
+  ussdCodeBox: { padding: 10, backgroundColor: theme.colors.surface, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border },
+  ussdLabel: { color: theme.colors.textSecondary, fontSize: 11, fontWeight: "700", marginBottom: 4 },
+  ussdCode: { color: theme.colors.textPrimary, fontFamily: Platform.select({ web: "monospace", default: undefined }), fontSize: 18, fontWeight: "900", textAlign: "center" },
   primary: { backgroundColor: "#1D4ED8", borderRadius: 13, padding: 14, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8, marginTop: 4 },
   primaryText: { color: "#fff", fontWeight: "900" },
   secondary: { backgroundColor: "#EEF2F7", borderRadius: 13, padding: 13, alignItems: "center" },
@@ -383,4 +588,35 @@ const styles = StyleSheet.create({
   waitTitle: { color: "#132A52", fontWeight: "900", fontSize: 18, textAlign: "center" },
   address: { color: "#0F172A", backgroundColor: "#F1F5F9", borderRadius: 10, padding: 12, textAlign: "center", fontSize: 12 },
   error: { color: "#B91C1C", textAlign: "center", fontWeight: "700" },
+  pickerOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(5,15,35,0.48)" },
+  pickerSheet: {
+    maxHeight: "82%", minHeight: 280, backgroundColor: theme.colors.background,
+    borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: Platform.OS === "web" ? 12 : 28,
+    overflow: "hidden",
+  },
+  pickerHeader: {
+    flexDirection: "row", alignItems: "center", gap: 12,
+    paddingHorizontal: 18, paddingTop: 16, paddingBottom: 13,
+    borderBottomWidth: 1, borderBottomColor: theme.colors.border,
+  },
+  pickerTitle: { color: theme.colors.textPrimary, fontSize: 17, fontWeight: "900" },
+  pickerSubtitle: { color: theme.colors.textSecondary, fontSize: 12, marginTop: 4 },
+  pickerClose: {
+    width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.surface,
+    borderWidth: 1, borderColor: theme.colors.border, alignItems: "center", justifyContent: "center",
+  },
+  searchBox: {
+    flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44,
+    marginHorizontal: 16, marginVertical: 12, paddingHorizontal: 12,
+    borderWidth: 1, borderColor: theme.colors.border, borderRadius: 11, backgroundColor: theme.colors.surface,
+  },
+  searchInput: { flex: 1, color: theme.colors.textPrimary, fontSize: 14, paddingVertical: 8 },
+  pickerList: { flexShrink: 1, paddingHorizontal: 16 },
+  pickerRow: {
+    minHeight: 58, flexDirection: "row", alignItems: "center", gap: 12,
+    paddingHorizontal: 5, borderBottomWidth: 1, borderBottomColor: theme.colors.border,
+  },
+  pickerRowTitle: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: "800" },
+  pickerRowSub: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 3 },
+  pickerEmpty: { color: theme.colors.textSecondary, fontSize: 13, padding: 20, textAlign: "center" },
 });

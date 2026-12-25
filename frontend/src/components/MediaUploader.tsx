@@ -15,7 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { theme } from "@/src/theme";
 import { api, resolveMediaUrl } from "@/src/api";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
-import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import { UPLOAD_EXTENSIONS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 type Kind = "image" | "video" | "pdf" | "audio" | "apk";
 
@@ -147,10 +147,7 @@ export function MediaUploader({
     setSelectedFile(file);
     setErr(null);
     setCanRetry(false);
-    const maxBytes = kind === "pdf" || kind === "audio" || kind === "apk"
-      ? UPLOAD_LIMITS.direct
-      : undefined;
-    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.admin[kind], maxBytes);
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.admin[kind]);
     if (validationError) {
       setStatus("Import refusé");
       setErr(validationError);
@@ -299,10 +296,10 @@ export function MediaUploader({
       ) : err ? <Text style={styles.err}>{err}</Text> : status ? <Text style={styles.progressTxt}>{status}</Text> : null}
       <Text style={styles.hint}>
         {kind === "video"
-          ? "MP4, MOV, WebM ou M4V. Transfert par blocs reprenable; limite selon le serveur."
+          ? "MP4, MOV, WebM ou M4V. Transfert par blocs reprenable; aucun plafond fixe, selon l’espace disponible du serveur."
           : kind === "image"
-            ? "JPG, PNG, WebP, GIF ou SVG. Transfert par blocs reprenable; limite selon le serveur."
-            : `${UPLOAD_EXTENSIONS.admin[kind].join(", ")} · maximum ${UPLOAD_LIMITS.direct / (1024 * 1024)} Mo.`}
+            ? "JPG, PNG, WebP, GIF ou SVG. Transfert par blocs reprenable; aucun plafond fixe, selon l’espace disponible du serveur."
+            : `${UPLOAD_EXTENSIONS.admin[kind].join(", ")} · sans plafond fixe, selon l’espace disponible du serveur.`}
       </Text>
 
       {url || assetId ? (

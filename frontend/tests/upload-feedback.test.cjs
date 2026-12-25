@@ -48,7 +48,7 @@ class MockXhr {
 const transport = loadTs("src/multipartUpload.ts", { XMLHttpRequest: MockXhr });
 const mockFile = (name, size = 1024, type = "") => ({ name, size, type });
 
-test("file policy matches all server-backed import types and limits", () => {
+test("file policy validates formats without imposing a fixed size ceiling", () => {
   const adsBackend = readRoot("backend/ads.py");
   const contentBackend = readRoot("backend/digital_content.py");
   const marketplaceBackend = readRoot("backend/marketplace.py");
@@ -66,19 +66,27 @@ test("file policy matches all server-backed import types and limits", () => {
     policy.validateUploadFile(mockFile("capture.svg"), policy.UPLOAD_EXTENSIONS.user.image),
     "Format non accepté. Formats autorisés : .jpg, .jpeg, .png, .webp, .gif.",
   );
-  assert.match(
-    policy.validateUploadFile(mockFile("capture.png", 100 * 1024 * 1024 + 1), policy.UPLOAD_EXTENSIONS.user.image, policy.UPLOAD_LIMITS.direct),
-    /maximum 100 Mo/,
+  assert.equal(
+    policy.validateUploadFile(mockFile("capture.png", 3 * 1024 * 1024 * 1024), policy.UPLOAD_EXTENSIONS.user.image),
+    null,
   );
   assert.equal(policy.validateUploadFile(mockFile("empty.mp4", 0), policy.UPLOAD_EXTENSIONS.user.video), "Ce fichier est vide. Choisissez un autre fichier.");
-  assert.equal(policy.UPLOAD_LIMITS.marketplaceVideo, 2 * 1024 * 1024 * 1024);
   assert.equal(policy.fileTypeLabel(mockFile("photo.jpg", 2048, "image/jpeg")), "image/jpeg · 2 Ko");
-  assert.match(adsBackend, /MAX_UPLOAD_MB\s*=\s*100/);
-  assert.match(contentBackend, /MAX_UPLOAD_BYTES\s*=\s*100\s*\*\s*1024\s*\*\s*1024/);
-  assert.match(marketplaceBackend, /MAX_MARKETPLACE_VIDEO_BYTES\s*=\s*2\s*\*\s*1024\s*\*\s*1024\s*\*\s*1024/);
+  assert.doesNotMatch(adsBackend, /MAX_UPLOAD_MB|MAX_UPLOAD_BYTES/);
+  assert.doesNotMatch(contentBackend, /MAX_UPLOAD_BYTES|Fichier trop volumineux/);
+  assert.doesNotMatch(marketplaceBackend, /MAX_MARKETPLACE_VIDEO_BYTES|2 Go/);
+  assert.match(adsBackend, /write_upload_stream/);
+  assert.match(contentBackend, /write_upload_stream/);
   assert.match(adsBackend, /"\.jpg", "\.jpeg", "\.png", "\.webp", "\.gif"/);
   assert.match(contentBackend, /ALLOWED_DOC_EXT\s*=\s*\{"\.pdf"\}/);
   assert.match(contentBackend, /ALLOWED_APP_EXT\s*=\s*\{"\.apk"\}/);
+});
+
+test("capacity errors explain that the server storage is full", () => {
+  assert.match(
+    policy.uploadErrorMessage({ status: 507 }, "fallback"),
+    /stockage du serveur est plein/,
+  );
 });
 
 test("multipart uploads report real transfer progress and parse successful server replies", async () => {

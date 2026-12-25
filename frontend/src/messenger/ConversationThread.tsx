@@ -1565,7 +1565,6 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
       const mime = blob.type || "audio/webm";
       const extension = mime.includes("ogg") ? ".ogg" : mime.includes("mp4") ? ".m4a" : mime.includes("mpeg") ? ".mp3" : ".webm";
       const file = new File([blob], `message-vocal-${Date.now()}${extension}`, { type: mime });
-      if (file.size > 20 * 1024 * 1024) throw new Error("Le message vocal dépasse 20 Mo.");
       const localUrl = URL.createObjectURL(blob);
       localVoiceUrls.current.add(localUrl);
       const localAttachment: Attachment = {

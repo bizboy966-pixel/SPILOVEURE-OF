@@ -133,7 +133,7 @@ async def test_admin_upload_fails_if_no_durable_storage_succeeds(tmp_path, monke
     def fail_write(*_args, **_kwargs):
         raise OSError("volume unavailable")
 
-    monkeypatch.setattr(digital_content, "write_upload", fail_write)
+    monkeypatch.setattr(digital_content, "write_upload_stream", fail_write)
     media_rows = FakeMediaUploads()
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(db=SimpleNamespace(media_uploads=media_rows)))
@@ -159,7 +159,7 @@ async def test_marketplace_media_upload_uses_volume_when_object_mirror_fails(tmp
     monkeypatch.setattr(ads, "UPLOADS_DIR", tmp_path)
     monkeypatch.setattr(ads, "_obj_enabled", lambda: True)
     monkeypatch.setattr(
-        ads, "_obj_put",
+        ads, "_obj_put_stream",
         lambda *_args: (_ for _ in ()).throw(OSError("object mirror unavailable")),
     )
     payload = b"marketplace-video"
@@ -182,7 +182,7 @@ async def test_marketplace_media_upload_fails_if_both_stores_fail(tmp_path, monk
     monkeypatch.setattr(ads, "UPLOADS_DIR", tmp_path)
     monkeypatch.setattr(ads, "_obj_enabled", lambda: False)
     monkeypatch.setattr(
-        ads, "write_upload",
+        ads, "write_upload_stream",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("volume unavailable")),
     )
     upload = UploadFile(
@@ -228,7 +228,7 @@ async def test_activation_video_upload_fails_if_all_durable_stores_fail(tmp_path
     monkeypatch.setattr(activation_videos, "UPLOADS_DIR", tmp_path)
     monkeypatch.setattr(activation_videos, "_obj_enabled", lambda: False)
     monkeypatch.setattr(
-        activation_videos, "write_upload",
+        activation_videos, "write_upload_stream",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("volume unavailable")),
     )
     upload = UploadFile(

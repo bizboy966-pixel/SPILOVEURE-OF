@@ -8,6 +8,7 @@ Rules (2026-07-24):
 """
 from __future__ import annotations
 import asyncio
+import errno
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import get_current_user, require_active_user, require_admin
 from feature_flags import is_enabled as feature_enabled
 from identity_policy import email_verified
-from upload_paths import UPLOADS_DIR
+from upload_paths import STORAGE_FULL_MESSAGE, UPLOADS_DIR
 from upload_sessions import (
     CHUNK_SIZE_BYTES,
     UploadCapacityError,
@@ -35,7 +36,6 @@ public = APIRouter(prefix="/api", tags=["marketplace"])
 admin = APIRouter(prefix="/api/admin", tags=["marketplace_admin"], dependencies=[Depends(require_admin)])
 
 DEFAULT_DURATION_DAYS = 14
-MAX_MARKETPLACE_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
 log = logging.getLogger("marketplace")
 
 
@@ -221,8 +221,6 @@ async def begin_marketplace_video_upload(
     user=Depends(require_active_user),
 ):
     """Prepare a resumable Marketplace video upload on the persistent VPS volume."""
-    if data.size > MAX_MARKETPLACE_VIDEO_BYTES:
-        raise HTTPException(413, "La vidéo dépasse la taille maximale de 2 Go.")
     declared_type = data.mime_type.lower()
     if declared_type and not declared_type.startswith("video/") and declared_type != "application/octet-stream":
         raise HTTPException(415, "Sélectionnez un fichier vidéo au format accepté.")
@@ -239,14 +237,15 @@ async def begin_marketplace_video_upload(
             last_modified=data.last_modified,
             fingerprint=data.fingerprint,
             kind="video",
-            max_size_bytes=MAX_MARKETPLACE_VIDEO_BYTES,
         )
     except UploadCapacityError as error:
         raise HTTPException(507, str(error)) from None
     except ValueError as error:
         raise HTTPException(415, str(error)) from None
-    except OSError:
+    except OSError as error:
         log.exception("could not prepare Marketplace video upload")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Le stockage vidéo est inaccessible. Réessayez plus tard.") from None
 
 
@@ -299,7 +298,7 @@ async def upload_marketplace_video_chunk(
         raise HTTPException(400, str(error)) from None
     except OSError:
         log.exception("could not write Marketplace video chunk")
-        raise HTTPException(507, "Le stockage manque d’espace ou ne peut pas écrire ce bloc.") from None
+        raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
 
 
 @public.post("/marketplace/uploads/sessions/{session_id}/complete")
@@ -325,7 +324,7 @@ async def complete_marketplace_video_upload(
         raise HTTPException(status, str(error)) from None
     except OSError:
         log.exception("could not finalize Marketplace video upload")
-        raise HTTPException(507, "La vidéo n’a pas pu être finalisée sur le stockage. Réessayez.") from None
+        raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
     return result
 
 

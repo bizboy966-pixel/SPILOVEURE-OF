@@ -11,6 +11,8 @@ Delete does not compact positions (kept simple; future re-ordering endpoint
 can renumber if needed).
 """
 from __future__ import annotations
+import asyncio
+import errno
 import logging
 import os
 import uuid
@@ -22,17 +24,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin  # type: ignore
-from object_storage import is_enabled as _obj_enabled, put_upload as _obj_put
-from upload_paths import UPLOADS_DIR, write_upload
+from object_storage import is_enabled as _obj_enabled, put_upload_stream as _obj_put_stream
+from upload_paths import STORAGE_FULL_MESSAGE, UPLOADS_DIR, write_upload_stream
 
 log = logging.getLogger("activation_videos")
 
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".webm", ".m4v"}
-# 300 MB per video — enough for a 5-min guide at reasonable quality without
-# blowing up the storage bill. Overridable via .env.
-MAX_VIDEO_MB = int(os.environ.get("ACTIVATION_VIDEO_MAX_MB") or 300)
-MAX_VIDEO_BYTES = MAX_VIDEO_MB * 1024 * 1024
-
 public = APIRouter(prefix="/api", tags=["activation-videos"])
 admin = APIRouter(
     prefix="/api/admin",
@@ -92,7 +89,7 @@ async def upload_activation_video(
     Multipart form:
       - title       (required)
       - description (optional)
-      - file        (mp4/mov/webm/m4v, ≤300 MB)
+      - file        (mp4/mov/webm/m4v; size limited only by available storage)
     """
     title_clean = (title or "").strip()
     if not title_clean:
@@ -107,36 +104,45 @@ async def upload_activation_video(
         )
 
     out_name = f"activation-video-{uuid.uuid4().hex}{ext}"
-    total = 0
-    buf = bytearray()
-    while True:
-        chunk = await file.read(1024 * 1024)  # 1 MB chunks
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_VIDEO_BYTES:
-            raise HTTPException(
-                413,
-                f"Vidéo trop volumineuse (max {MAX_VIDEO_MB} MB).",
-            )
-        buf.extend(chunk)
-
     content_type = file.content_type or "video/mp4"
+    total = int(file.size or 0)
+    await file.seek(0)
+    if total <= 0:
+        file.file.seek(0, os.SEEK_END)
+        total = file.file.tell()
+    await file.seek(0)
+    if total <= 0:
+        raise HTTPException(400, "Le fichier est vide.")
+
     # Persist on the configured Docker volume and optionally mirror remotely.
     local_storage_ok = False
+    local_storage_error = None
+    object_storage_error = None
     try:
-        write_upload(out_name, bytes(buf), UPLOADS_DIR)
+        _, total = await asyncio.to_thread(
+            write_upload_stream, out_name, file.file, UPLOADS_DIR, expected_size=total,
+        )
         local_storage_ok = True
     except Exception as error:
+        local_storage_error = error
         log.warning("configured activation-video storage write failed for %s: %s", out_name, error)
     object_storage_ok = False
     if _obj_enabled():
         try:
-            _obj_put(out_name, bytes(buf), content_type)
+            await file.seek(0)
+            await asyncio.to_thread(_obj_put_stream, out_name, file.file, content_type)
             object_storage_ok = True
         except Exception as e:
+            object_storage_error = e
             log.warning("activation video object_storage put failed: %s", e)
     if not local_storage_ok and not object_storage_ok:
+        response = getattr(object_storage_error, "response", None)
+        local_full = isinstance(local_storage_error, OSError) and local_storage_error.errno in {
+            errno.ENOSPC, getattr(errno, "EDQUOT", -1),
+        }
+        remote_full = response is not None and response.status_code in {413, 507}
+        if local_full or remote_full:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(
             503,
             "La vidéo n’a pas pu être enregistrée dans un stockage durable. Réessayez plus tard.",

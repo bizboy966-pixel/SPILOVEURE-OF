@@ -12,9 +12,10 @@ import time
 import uuid
 from pathlib import Path
 
+from upload_paths import STORAGE_FULL_MESSAGE
+
 CHUNK_SIZE_BYTES = 8 * 1024 * 1024
 SESSION_TTL_SECONDS = 24 * 60 * 60
-DEFAULT_MIN_FREE_BYTES = 128 * 1024 * 1024
 SESSION_DIR_NAME = ".upload-sessions"
 PROTECTED_VIDEO_DIR_NAME = ".protected-training"
 
@@ -26,7 +27,7 @@ _session_locks: dict[str, threading.Lock] = {}
 
 
 class UploadCapacityError(Exception):
-    """The requested file would consume the reserved free space."""
+    """The requested file does not fit in the currently available storage."""
 
 
 def _session_lock(session_id: str) -> threading.Lock:
@@ -126,8 +127,6 @@ def begin_upload(
     fingerprint: str = "",
     kind: str,
     protected_video: bool = False,
-    max_size_bytes: int | None = None,
-    enforce_configured_max: bool = True,
 ) -> dict:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -148,19 +147,6 @@ def begin_upload(
         raise ValueError("Taille ou date du fichier invalide.") from None
     if size < 1:
         raise ValueError("Le fichier est vide.")
-
-    max_bytes = (
-        max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
-        if enforce_configured_max else 0
-    )
-    if max_size_bytes is not None:
-        max_bytes = min(max_bytes, max_size_bytes) if max_bytes else max_size_bytes
-    if max_bytes and size > max_bytes:
-        limit_mib = max_bytes / (1024 * 1024)
-        limit_label = f"{limit_mib:g} Mo" if max_bytes >= 1024 * 1024 else f"{max_bytes} octets"
-        raise UploadCapacityError(
-            f"Le fichier dépasse la limite configurée de {limit_label}."
-        )
 
     sessions_root = root / SESSION_DIR_NAME
     sessions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -191,14 +177,8 @@ def begin_upload(
         free_bytes = shutil.disk_usage(root).free
     except OSError as error:
         raise UploadCapacityError("L’espace de stockage du serveur est inaccessible.") from error
-    reserve_bytes = max(
-        0,
-        int(os.environ.get("UPLOADS_MIN_FREE_BYTES", str(DEFAULT_MIN_FREE_BYTES)) or 0),
-    )
-    if size + _reserved_bytes(root, now) + reserve_bytes > free_bytes:
-        raise UploadCapacityError(
-            "L’espace libre du serveur ne permet pas de recevoir ce fichier sans risque."
-        )
+    if size + _reserved_bytes(root, now) > free_bytes:
+        raise UploadCapacityError(STORAGE_FULL_MESSAGE)
 
     session_id = uuid.uuid4().hex
     directory = sessions_root / session_id

@@ -58,6 +58,7 @@ type Ad = {
   username: string;
   cover_image_url: string;
   video_url: string;
+  title?: string;
   description: string;
   media_type?: "video" | "poster";
   views_count: number;
@@ -221,6 +222,7 @@ function AdsScreenInner() {
           </View>
           <Text style={styles.username}>@{item.username}</Text>
         </View>
+        {item.title ? <Text style={styles.adTitle} testID={`ad-title-${item.id}`}>{item.title}</Text> : null}
         {isPoster ? (
           <TouchableOpacity
             activeOpacity={0.95}
@@ -229,7 +231,7 @@ function AdsScreenInner() {
               lightbox.openAt(
                 [{ kind: "image", url: item.cover_image_url }],
                 0,
-                { title: `@${item.username}`, description: item.description },
+                { title: item.title || `@${item.username}`, description: item.description },
               );
             }}
             testID={`ad-open-cover-${item.id}`}
@@ -534,6 +536,7 @@ const styles = StyleSheet.create({
   },
   username: { fontWeight: "800", color: theme.colors.textPrimary, fontSize: 13 },
   cover: { width: "100%", height: 320, backgroundColor: "#000" },
+  adTitle: { paddingHorizontal: 10, paddingTop: 10, color: theme.colors.textPrimary, fontSize: 16, lineHeight: 21, fontWeight: "900" },
   desc: { padding: 10, color: theme.colors.textPrimary, fontSize: 13, lineHeight: 18 },
   descToggle: { paddingHorizontal: 10, marginTop: -4, marginBottom: 4, fontSize: 12, fontWeight: "800", color: theme.colors.primary },
   zoomHint: {

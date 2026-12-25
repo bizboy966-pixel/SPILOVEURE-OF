@@ -7,13 +7,12 @@ import { api, resolveMediaUrl } from "../../src/api";
 import { useI18n } from "@/src/i18n";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
-import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import { UPLOAD_EXTENSIONS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 
 const CATEGORIES = ["Électronique", "Vêtements", "Maison", "Beauté", "Sport", "Automobile", "Immobilier", "Alimentation", "Livres", "Services", "Autre"];
 
 const MAX_IMAGES = 10;
 const MAX_VIDEOS = 5;
-const MAX_MARKETPLACE_VIDEO_BYTES = UPLOAD_LIMITS.marketplaceVideo;
 type UploadFeedback = {
   kind: "img" | "vid" | "aud";
   file: File;
@@ -58,7 +57,7 @@ function MarketplaceCreateInner() {
       const file = selected[index];
       setRetryImageFiles(selected.slice(index));
       setUploadFeedback({ kind: "img", file, status: "Préparation de l’image…", progress: null });
-      const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image, UPLOAD_LIMITS.direct);
+      const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image);
       if (validationError) {
         setUploadFeedback({
           kind: "img", file, status: "Import refusé", progress: null,
@@ -129,7 +128,7 @@ function MarketplaceCreateInner() {
         retryFrom = selected.slice(fileIndex);
         setRetryVideoFiles(retryFrom);
         setUploadFeedback({ kind: "vid", file, status: "Préparation du transfert par blocs…", progress: 0 });
-        const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.video, MAX_MARKETPLACE_VIDEO_BYTES);
+        const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.video);
         if (validationError) {
           setUploadFeedback({ kind: "vid", file, status: "Import refusé", progress: null, error: validationError, canRetry: false });
           setUploading(null);
@@ -218,7 +217,7 @@ function MarketplaceCreateInner() {
     setRetryAudioFile(file);
     setUploading("aud");
     setUploadFeedback({ kind: "aud", file, status: "Préparation de l’audio…", progress: 0 });
-    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.audio, UPLOAD_LIMITS.direct);
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.audio);
     if (validationError) {
       setUploadFeedback({ kind: "aud", file, status: "Import refusé", progress: null, error: validationError, canRetry: false });
       setUploading(null);
@@ -287,7 +286,7 @@ function MarketplaceCreateInner() {
         {/* ─── PHOTOS ────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.photos", { count: images.length, max: MAX_IMAGES })}</Text>
         <Text style={styles.hint}>{t("marketplace.photos_hint")}</Text>
-        <Text style={styles.hint}>JPG, PNG, WebP ou GIF · maximum 100 Mo par image.</Text>
+        <Text style={styles.hint}>JPG, PNG, WebP ou GIF · sans plafond fixe, selon l’espace disponible sur le serveur.</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {images.map((url, i) => (
             <View key={i} style={styles.imgBox} testID={`mkc-img-${i}`}>
@@ -325,7 +324,7 @@ function MarketplaceCreateInner() {
         {/* ─── VIDÉOS ─────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.videos", { count: videos.length, max: MAX_VIDEOS })}</Text>
         <Text style={styles.hint}>{t("marketplace.videos_hint")}</Text>
-        <Text style={styles.hint}>MP4, MOV, WebM ou M4V · maximum 2 Go par vidéo. Transfert par blocs reprenable.</Text>
+        <Text style={styles.hint}>MP4, MOV, WebM ou M4V · sans plafond fixe, selon l’espace disponible sur le serveur. Transfert par blocs reprenable.</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {videos.map((url, i) => (
             <View key={i} style={styles.videoBox} testID={`mkc-vid-${i}`}>
@@ -361,7 +360,7 @@ function MarketplaceCreateInner() {
         {/* ─── MUSIQUE ────────────────────────────────────────── */}
         <Text style={styles.section}>{t("marketplace.music")}</Text>
         <Text style={styles.hint}>{t("marketplace.music_hint")}</Text>
-        <Text style={styles.hint}>MP3, M4A, AAC, OGG ou WAV · maximum 100 Mo.</Text>
+        <Text style={styles.hint}>MP3, M4A, AAC, OGG ou WAV · sans plafond fixe, selon l’espace disponible sur le serveur.</Text>
         {audio ? (
           <View style={styles.audioBox} testID="mkc-audio">
             <Ionicons name="musical-notes" size={22} color="#7B61FF" />

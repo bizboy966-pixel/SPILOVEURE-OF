@@ -380,7 +380,7 @@ export default function DataStorageSettingsPanel({
                 title="Fichiers du compte"
                 value={serverStorage ? formatBytes(serverStorage.used_bytes) : "Non mesuré"}
                 detail={serverStorage
-                  ? `${serverStorage.file_count.toLocaleString("fr-FR")} fichier${serverStorage.file_count === 1 ? "" : "s"} · quota quotidien ${formatBytes(serverStorage.daily_upload_limit_bytes)}`
+                  ? `${serverStorage.file_count.toLocaleString("fr-FR")} fichier${serverStorage.file_count === 1 ? "" : "s"} conservé${serverStorage.file_count === 1 ? "" : "s"}`
                   : "L’utilisation du stockage distant n’est pas disponible."}
               />
             </SectionCard>

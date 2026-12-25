@@ -14,7 +14,7 @@ import { useFeatures } from "@/src/features";
 import { BottomNav } from "@/src/components/BottomNav";
 import { ChallengeCard, CurrentChallenge } from "@/src/components/tasks/ChallengeCard";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
-import { UPLOAD_EXTENSIONS, UPLOAD_LIMITS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
+import { UPLOAD_EXTENSIONS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
 import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
 
 /**
@@ -84,7 +84,7 @@ export default function TasksMoreScreen() {
     setProofFile(file);
     setProofErr(null);
     setProofCanRetry(false);
-    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image, UPLOAD_LIMITS.direct);
+    const validationError = validateUploadFile(file, UPLOAD_EXTENSIONS.user.image);
     if (validationError) {
       setProofStatus("Import refusé");
       setProofProgress(null);
@@ -266,7 +266,7 @@ export default function TasksMoreScreen() {
               {uploading ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="cloud-upload-outline" size={16} color="#fff" />}
               <Text style={styles.uploadTxt}>{uploading ? translate("tasks_more.uploading") : proofUrl ? translate("tasks_more.replace") : translate("tasks_more.upload")}</Text>
             </TouchableOpacity>
-            <Text style={styles.modalStep}>JPG, PNG, WebP ou GIF · maximum 100 Mo.</Text>
+            <Text style={styles.modalStep}>JPG, PNG, WebP ou GIF · sans plafond fixe, selon l’espace disponible sur le serveur.</Text>
             {proofUrl && previewUri ? (
               <View style={styles.previewBox}>
                 <Image source={{ uri: previewUri }} style={styles.previewImg} resizeMode="cover" />

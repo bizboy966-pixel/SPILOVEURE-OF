@@ -41,7 +41,7 @@ import MediaEditorControls, { type Tool } from "./MediaEditorControls";
 import StickerPickerPanel from "./StickerPickerPanel";
 import { mediaComposerStyles as styles } from "./mediaComposerStyles";
 import { protectedFileUrl } from "./api";
-import { CHAT_FILE_LIMIT, normalizeMediaFile, validateChatFiles } from "./mediaFiles";
+import { normalizeMediaFile, validateChatFiles } from "./mediaFiles";
 import type { Attachment } from "./types";
 import { makeEditedVideo, videoNeedsProcessing } from "./videoEditing";
 import { useBackLayer } from "./useBackNavigation";
@@ -144,7 +144,7 @@ export default function MediaComposer({
   allowViewOnce = true,
   allowAdditionalFiles = true,
   showCaption = true,
-  videoOutputLimitBytes = CHAT_FILE_LIMIT,
+  videoOutputLimitBytes = null,
   confirmLabel,
   confirmAccessibilityLabel,
   onClose,

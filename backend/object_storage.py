@@ -74,6 +74,27 @@ def put_upload(filename: str, data: bytes, content_type: str) -> dict:
     return r.json()
 
 
+def put_upload_stream(filename: str, source, content_type: str) -> dict:
+    """Stream a file into optional object storage without loading it into RAM."""
+    key = _ensure_key()
+    path = object_path(filename)
+    for attempt in range(2):
+        source.seek(0)
+        r = requests.put(
+            f"{STORAGE_URL}/objects/{path}",
+            headers={"X-Storage-Key": key, "Content-Type": content_type},
+            data=source,
+            timeout=(30, None),
+        )
+        if r.status_code == 403 and attempt == 0:
+            key = _refresh_key()
+            continue
+        r.raise_for_status()
+        return r.json()
+    r.raise_for_status()
+    return r.json()
+
+
 def get_upload(filename: str) -> Tuple[bytes, str]:
     """Download a file from object storage. Returns (bytes, content_type).
 

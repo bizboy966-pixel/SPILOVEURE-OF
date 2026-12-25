@@ -29,10 +29,11 @@ from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import get_current_user, require_active_user, require_admin
-from object_storage import is_enabled as _obj_enabled, put_upload as _obj_put
+from object_storage import is_enabled as _obj_enabled, put_upload_stream as _obj_put_stream
 from feature_flags import is_enabled as feature_enabled
 from finance_tracking import credit_profit_balance
-from upload_paths import UPLOADS_DIR, write_upload
+from levels import COUNTRIES
+from upload_paths import STORAGE_FULL_MESSAGE, UPLOADS_DIR, write_upload_stream
 from upload_sessions import (
     CHUNK_SIZE_BYTES,
     UploadCapacityError,
@@ -48,8 +49,6 @@ log = logging.getLogger("ads")
 ALLOWED_VIDEO = {".mp4", ".mov", ".webm", ".m4v"}
 ALLOWED_AUDIO = {".mp3", ".m4a", ".aac", ".ogg", ".wav"}
 ALLOWED_UPLOAD = ALLOWED_IMAGE | ALLOWED_VIDEO | ALLOWED_AUDIO
-MAX_UPLOAD_MB = 100
-MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -59,6 +58,7 @@ admin = APIRouter(prefix="/api/admin", tags=["ads_admin"], dependencies=[Depends
 
 # ---------- Models ----------
 class AdCreate(BaseModel):
+    title: str = Field(default="", max_length=120)
     cover_image_url: str = Field(..., min_length=1)
     video_url: Optional[str] = None
     description: str = Field(..., min_length=1, max_length=2000)
@@ -81,7 +81,7 @@ class AdAudience(BaseModel):
 
 
 class AdDuration(BaseModel):
-    duration_days: int = Field(..., ge=1, le=365)
+    duration_days: int = Field(..., ge=2, le=365)
 
 
 class AdPricingUpdate(BaseModel):
@@ -137,6 +137,21 @@ async def _get_ad(db, ad_id: str, user_id: Optional[str] = None) -> dict:
     return ad
 
 
+def _can_user_view_ad(ad: dict, user: dict) -> bool:
+    if user.get("role") == "admin" or ad.get("user_id") == user.get("id"):
+        return True
+    target_countries = {str(code).strip().upper() for code in (ad.get("target_countries") or [])}
+    if not target_countries:
+        return True
+    user_country = str(user.get("country") or "").strip().upper()
+    return bool(user_country and user_country in target_countries)
+
+
+def _require_ad_audience(ad: dict, user: dict) -> None:
+    if not _can_user_view_ad(ad, user):
+        raise HTTPException(404, "Publicité introuvable.")
+
+
 # ---------- USER endpoints ----------
 @public.post("/user/uploads")
 async def user_upload_file(
@@ -154,33 +169,42 @@ async def user_upload_file(
         raise HTTPException(415, f"Format non autorisé. Autorisés : {sorted(ALLOWED_UPLOAD)}")
 
     out_name = f"{uuid.uuid4().hex}{ext}"
-    total = 0
-    buf = bytearray()
-    while True:
-        chunk = await file.read(1024 * 1024)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, f"Fichier trop volumineux (max {MAX_UPLOAD_MB} MB)")
-        buf.extend(chunk)
-
     content_type = file.content_type or "application/octet-stream"
-    # Persist on the configured Docker volume and optionally mirror remotely.
+    # Stream to durable storage; file size is limited only by real free space.
     local_storage_ok = False
+    local_storage_error = None
+    object_storage_error = None
+    total = int(file.size or 0)
     try:
-        write_upload(out_name, bytes(buf), UPLOADS_DIR)
+        await file.seek(0)
+        if total <= 0:
+            file.file.seek(0, os.SEEK_END)
+            total = file.file.tell()
+        await file.seek(0)
+        _, total = await asyncio.to_thread(
+            write_upload_stream, out_name, file.file, UPLOADS_DIR, expected_size=total,
+        )
         local_storage_ok = True
     except Exception as error:
+        local_storage_error = error
         log.warning("configured upload storage write failed for %s: %s", out_name, error)
     object_storage_ok = False
     if _obj_enabled():
         try:
-            _obj_put(out_name, bytes(buf), content_type)
+            await file.seek(0)
+            await asyncio.to_thread(_obj_put_stream, out_name, file.file, content_type)
             object_storage_ok = True
         except Exception as error:
+            object_storage_error = error
             log.warning("ad media object-storage mirror failed for %s: %s", out_name, error)
     if not local_storage_ok and not object_storage_ok:
+        response = getattr(object_storage_error, "response", None)
+        remote_full = response is not None and response.status_code in {413, 507}
+        local_full = isinstance(local_storage_error, OSError) and local_storage_error.errno in {
+            errno.ENOSPC, getattr(errno, "EDQUOT", -1),
+        }
+        if local_full or remote_full:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(
             503,
             "Le fichier n’a pas pu être enregistré dans un stockage durable. Réessayez plus tard.",
@@ -221,7 +245,6 @@ async def begin_ad_media_upload(
             fingerprint=data.fingerprint,
             kind=data.kind,
             protected_video=False,
-            enforce_configured_max=False,
         )
     except UploadCapacityError as error:
         raise HTTPException(507, str(error)) from None
@@ -230,7 +253,7 @@ async def begin_ad_media_upload(
     except OSError as error:
         log.exception("could not create ad media upload session")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(507, "L’espace disque disponible ne permet pas de préparer ce fichier.") from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Impossible de préparer le stockage du fichier.") from None
 
 
@@ -285,10 +308,7 @@ async def upload_ad_media_chunk(
     except OSError as error:
         log.exception("could not write ad media upload chunk")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(
-                507,
-                "L’espace libre du serveur est insuffisant pour poursuivre. Libérez de l’espace, puis réessayez.",
-            ) from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Échec de l’écriture du bloc sur le serveur.") from None
 
 
@@ -315,10 +335,7 @@ async def complete_ad_media_upload(
     except OSError as error:
         log.exception("could not finalize ad media upload")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(
-                507,
-                "L’espace disque disponible ne permet pas de finaliser le fichier.",
-            ) from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Le fichier n’a pas pu être finalisé sur le serveur.") from None
     return {
         "url": result["url"],
@@ -349,6 +366,7 @@ async def create_draft(data: AdCreate, request: Request, user=Depends(require_ac
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
         "username": user.get("username"),
+        "title": data.title.strip()[:120] or data.description.strip()[:120],
         "cover_image_url": data.cover_image_url,
         "video_url": data.video_url,
         "description": data.description,
@@ -380,6 +398,10 @@ async def set_audience(ad_id: str, data: AdAudience, request: Request, user=Depe
     """Step 2 → attach targeting."""
     if data.target_age_max < data.target_age_min:
         raise HTTPException(400, "L'âge maximum doit être supérieur au minimum.")
+    allowed_countries = {str(country.get("code") or "").upper() for country in COUNTRIES}
+    target_countries = list(dict.fromkeys(str(code).strip().upper() for code in data.target_countries))
+    if any(code not in allowed_countries for code in target_countries):
+        raise HTTPException(400, "Un ou plusieurs pays sélectionnés ne sont pas disponibles.")
     db = request.app.state.db
     ad = await _get_ad(db, ad_id, user["id"])
     if ad["status"] not in ("draft",):
@@ -387,7 +409,7 @@ async def set_audience(ad_id: str, data: AdAudience, request: Request, user=Depe
     await db.ads.update_one(
         {"id": ad_id},
         {"$set": {
-            "target_countries": [c.upper() for c in data.target_countries],
+            "target_countries": target_countries,
             "target_age_min": data.target_age_min,
             "target_age_max": data.target_age_max,
             "target_gender": data.target_gender,
@@ -399,7 +421,7 @@ async def set_audience(ad_id: str, data: AdAudience, request: Request, user=Depe
 
 @public.put("/ads/{ad_id}/duration")
 async def set_duration(ad_id: str, data: AdDuration, request: Request, user=Depends(get_current_user)):
-    """Step 3 → pick a duration from admin-configured list; server computes price."""
+    """Step 3 → accept any whole-day duration in range and compute price per day."""
     db = request.app.state.db
     ad = await _get_ad(db, ad_id, user["id"])
     if ad["status"] not in ("draft",):
@@ -408,9 +430,6 @@ async def set_duration(ad_id: str, data: AdDuration, request: Request, user=Depe
     pricing = await _get_pricing(db)
     if not pricing["configured"]:
         raise HTTPException(503, "La tarification des publicités n'est pas encore configurée par l'administrateur.")
-    if data.duration_days not in pricing["available_durations"]:
-        raise HTTPException(400, f"Durée invalide. Durées disponibles : {pricing['available_durations']}.")
-
     price = float(pricing["price_per_day"]) * int(data.duration_days)
     await db.ads.update_one(
         {"id": ad_id},
@@ -641,6 +660,9 @@ async def ads_unread_count(request: Request, user=Depends(get_current_user)):
     }
     if seen:
         q["published_at"] = {"$gt": seen}
+    if user.get("role") != "admin":
+        country_code = str(user.get("country") or "").strip().upper()
+        q["target_countries"] = country_code if country_code else {"$in": []}
     unread = await db.ads.count_documents(q)
     return {"unread": int(unread)}
 
@@ -670,6 +692,7 @@ async def get_ad_by_id(ad_id: str, request: Request, user=Depends(get_current_us
         now = datetime.now(timezone.utc)
         if a.get("status") != "published" or (a.get("expires_at") and a["expires_at"] < now):
             raise HTTPException(404, "Publicité introuvable.")
+        _require_ad_audience(a, user)
     return _serialize(a)
 
 
@@ -688,7 +711,8 @@ async def public_feed(request: Request, user=Depends(get_current_user)):
         "status": "published",
         "$or": [{"expires_at": None}, {"expires_at": {"$gt": now}}],
     }).sort("published_at", -1):
-        items.append(_serialize(a))
+        if _can_user_view_ad(a, user):
+            items.append(_serialize(a))
     return {"items": items}
 
 
@@ -698,6 +722,10 @@ async def register_view(ad_id: str, request: Request, user=Depends(get_current_u
     array. Views are NO LONGER rewarded (2026-08 refonte: only Like +
     Comment are rewarded)."""
     db = request.app.state.db
+    ad = await db.ads.find_one({"id": ad_id, "status": "published"})
+    if not ad:
+        raise HTTPException(404, "Publicité introuvable ou non publiée.")
+    _require_ad_audience(ad, user)
     r = await db.ads.update_one(
         {"id": ad_id, "status": "published", "viewers": {"$ne": user["id"]}},
         {"$addToSet": {"viewers": user["id"]}, "$inc": {"views_count": 1}},
@@ -711,6 +739,7 @@ async def toggle_like(ad_id: str, request: Request, user=Depends(get_current_use
     ad = await db.ads.find_one({"id": ad_id, "status": "published"})
     if not ad:
         raise HTTPException(404, "Publicité introuvable ou non publiée.")
+    _require_ad_audience(ad, user)
     if user["id"] in (ad.get("likes") or []):
         # Unlike — do NOT reverse the reward (idempotency table already
         # blocks a second credit, so removing the like doesn't re-open it).
@@ -766,6 +795,7 @@ async def add_comment(ad_id: str, data: AdComment, request: Request, user=Depend
     ad = await db.ads.find_one({"id": ad_id, "status": "published"})
     if not ad:
         raise HTTPException(404, "Publicité introuvable ou non publiée.")
+    _require_ad_audience(ad, user)
     is_spam, reason = _is_spam_comment(
         data.text,
         [c for c in (ad.get("comments") or []) if not c.get("is_reply")],
@@ -813,6 +843,7 @@ async def add_comment_reply(ad_id: str, data: AdCommentReply, request: Request,
     ad = await db.ads.find_one({"id": ad_id, "status": "published"})
     if not ad:
         raise HTTPException(404, "Publicité introuvable ou non publiée.")
+    _require_ad_audience(ad, user)
     if ad.get("user_id") != user["id"]:
         raise HTTPException(403, "Seul le créateur de la publicité peut répondre.")
 
@@ -882,6 +913,10 @@ async def share_ad(ad_id: str, request: Request, user=Depends(get_current_user))
     """Increment share counter. Shares are NO LONGER rewarded (2026-08
     refonte: only Like + Comment are rewarded)."""
     db = request.app.state.db
+    ad = await db.ads.find_one({"id": ad_id, "status": "published"})
+    if not ad:
+        raise HTTPException(404, "Publicité introuvable ou non publiée.")
+    _require_ad_audience(ad, user)
     r = await db.ads.update_one(
         {"id": ad_id, "status": "published"},
         {"$inc": {"shares_count": 1}},

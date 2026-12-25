@@ -3084,7 +3084,7 @@ export default function AdminHome() {
                 Ces vidéos apparaissent sur la page de paiement des nouveaux
                 utilisateurs. Elles sont affichées dans l'ordre d'import (la
                 première ajoutée apparaît en tête). Formats acceptés :
-                MP4, MOV, WEBM, M4V — taille max 300 MB.
+                MP4, MOV, WEBM, M4V — aucun plafond fixe, selon l’espace disponible sur le serveur.
               </Text>
 
               <View style={{ height: 10 }} />

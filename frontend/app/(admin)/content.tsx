@@ -286,7 +286,7 @@ function FormationsCrud() {
               : current)}
             testID="formation-video-upload"
           />
-          <Text style={styles.helper}>Les vidéos importées sont transférées par blocs et peuvent reprendre après une coupure. La taille maximale dépend de l’espace libre du serveur.</Text>
+          <Text style={styles.helper}>Les vidéos sont transférées par blocs et peuvent reprendre après une coupure. Aucun plafond fixe : l’import dépend uniquement de l’espace disponible sur le serveur.</Text>
           <Field label="PDF (URL)" value={editing.pdf_url} onChangeText={(v) => setEditing({ ...editing, pdf_url: v })} placeholder="https://..." keyboardType="url" />
           <MediaUploader kind="pdf" url={editing.pdf_url} onChange={(u) => setEditing({ ...editing, pdf_url: u })} testID="formation-pdf-upload" />
           <Field label="Audio (URL)" value={editing.audio_url} onChangeText={(v) => setEditing({ ...editing, audio_url: v })} placeholder="https://..." keyboardType="url" />

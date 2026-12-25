@@ -47,12 +47,53 @@ test("campaign media imports have no fixed 100 MiB cap and reuse chat editing to
   assert.match(screen, /<MediaLightbox/);
   assert.match(screen, /mediaLightbox\.openAt/);
   assert.doesNotMatch(screen, /🖼|🎥|📝/);
-  assert.match(backend, /enforce_configured_max=False/);
+  assert.doesNotMatch(backend, /MAX_UPLOAD_BYTES|enforce_configured_max/);
   assert.match(backend, /UploadCapacityError/);
-  assert.match(sessions, /enforce_configured_max: bool = True/);
+  assert.doesNotMatch(sessions, /MAX_CONTENT_UPLOAD_BYTES/);
+  assert.match(sessions, /STORAGE_FULL_MESSAGE/);
   assert.match(composer, /allowAdditionalFiles\?: boolean/);
   assert.match(composer, /showCaption\?: boolean/);
   assert.match(videoEditing, /maxOutputBytes: number \| null/);
   assert.match(translations, /"ads\.form_title_poster": "Nouvelle affiche publicitaire"/);
   assert.match(translations, /"ads\.form_title_video": "Nouvelle vidéo publicitaire"/);
+});
+
+test("campaign wizard captures an ad name, all countries and custom durations", () => {
+  const screen = read("frontend/app/(app)/ad-create.tsx");
+  const feed = read("frontend/app/(app)/ads.tsx");
+  const backend = read("backend/ads.py");
+  const translations = read("frontend/src/i18n/translations.ts");
+
+  assert.match(screen, /testID="adcreate-title"/);
+  assert.match(screen, /title: title\.trim\(\)/);
+  assert.equal((screen.match(/testID="adcreate-description"/g) || []).length, 1);
+  assert.match(screen, /api\.get<\{ countries: PlatformCountry\[\] \}>\("\/config"/);
+  assert.match(screen, /adcreate-country-save/);
+  assert.match(screen, /adcreate-country-option-/);
+  assert.match(screen, /gender-male/);
+  assert.match(screen, /gender-female/);
+  assert.match(screen, /gender-male-female/);
+  assert.match(screen, /20, 25, 30, 35/);
+  assert.match(screen, /adcreate-duration-custom-input/);
+  assert.ok(screen.includes('value.replace(/\\D/g, "")'));
+  assert.match(screen, /days >= 2/);
+  assert.match(backend, /duration_days: int = Field\(\.\.\., ge=2, le=365\)/);
+  assert.match(backend, /_require_ad_audience\(a, user\)/);
+  assert.match(feed, /styles\.adTitle/);
+  assert.match(translations, /"ads\.gender_male": "Masculin"/);
+});
+
+test("purchase payment uses country and operator pickers with OTP instructions", () => {
+  const payment = read("frontend/app/(app)/purchase-payment.tsx");
+  const translations = read("frontend/src/i18n/translations.ts");
+
+  assert.match(payment, /purchase-country-picker-open/);
+  assert.match(payment, /purchase-operator-picker-open/);
+  assert.match(payment, /purchase-country-search/);
+  assert.match(payment, /Orange Money au Burkina Faso/);
+  assert.match(payment, /Code USSD à composer/);
+  assert.match(payment, /purchase-phone/);
+  assert.match(payment, /purchase-otp/);
+  assert.doesNotMatch(payment, /· Biz-transPay|· IziChange|` · \$\{o\.gateway\}`/);
+  assert.match(translations, /"purchase\.provider": "Opérateur ou moyen de paiement"/);
 });

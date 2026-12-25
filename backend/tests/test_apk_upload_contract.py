@@ -52,13 +52,10 @@ async def test_admin_upload_keeps_apk_bytes_and_normalizes_metadata(tmp_path, mo
 
     import object_storage
     monkeypatch.setattr(object_storage, "is_enabled", lambda: True)
-    monkeypatch.setattr(
-        object_storage,
-        "put_upload",
-        lambda name, data, content_type: stored.update({
-            "name": name, "data": data, "content_type": content_type,
-        }),
-    )
+    def capture_upload(name, source, content_type):
+        source.seek(0)
+        stored.update({"name": name, "data": source.read(), "content_type": content_type})
+    monkeypatch.setattr(object_storage, "put_upload_stream", capture_upload)
 
     file = UploadFile(
         filename="build.apk",

@@ -136,10 +136,9 @@ test("voice durations stay in seconds and format with a clear mm:ss label", () =
   assert.equal(exports.elapsedVoiceSeconds(1000, 4321), 3.321);
 });
 
-test("empty and oversized files are rejected before any upload", () => {
+test("empty files are rejected while large files have no fixed size cap", () => {
   assert.throws(() => files.validateChatFiles([{ name: "empty.mp4", size: 0 }]), /est vide/);
-  assert.throws(() => files.validateChatFiles([{ name: "large.mp4", size: files.CHAT_FILE_LIMIT + 1 }]), /20 Mo/);
-  assert.doesNotThrow(() => files.validateChatFiles([{ name: "boundary.mp4", size: files.CHAT_FILE_LIMIT }]));
+  assert.doesNotThrow(() => files.validateChatFiles([{ name: "large.mp4", size: 20 * 1024 * 1024 + 1 }]));
 });
 
 test("Chat account access offers password recovery, except during initial password setup", () => {
@@ -485,7 +484,9 @@ test("video export keeps untouched clips instant and re-encodes cropped clips", 
 
   const composer = fs.readFileSync(path.join(__dirname, "../src/messenger/MediaComposer.tsx"), "utf8");
   assert.match(composer, /accessibilityLabel=\{isVideo \? "Recadrer la vidéo"/);
-  assert.match(composer, /makeEditedVideo\(file, edit, hdQuality\)/);
+  assert.match(composer, /videoOutputLimitBytes = null/);
+  assert.match(composer, /makeEditedVideo\(file, edit, hdQuality, videoOutputLimitBytes\)/);
+  assert.match(videoEditingSource, /maxOutputBytes: number \| null = null/);
   assert.match(videoEditingSource, /captureStream\(30\)/);
   assert.match(videoEditingSource, /createMediaElementSource\(video\)/);
 });

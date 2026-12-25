@@ -18,6 +18,7 @@ import re
 import os
 import hmac
 import hashlib
+import errno
 import shutil
 import subprocess
 import tempfile
@@ -31,7 +32,7 @@ from pydantic import BaseModel, Field
 
 from auth import require_admin  # type: ignore
 from apk_validation import InvalidApk, validate_apk, upload_content_type
-from upload_paths import configured_uploads_dir, write_upload
+from upload_paths import STORAGE_FULL_MESSAGE, configured_uploads_dir, write_upload_stream
 
 log = logging.getLogger("app_versions")
 
@@ -230,34 +231,37 @@ async def publish_official_apk(
     filename = (file.filename or "").strip()
     if not filename.lower().endswith(".apk"):
         raise HTTPException(415, "Le fichier transmis doit être une APK.")
-    max_bytes = 100 * 1024 * 1024
-    data = bytearray()
+    uploads_dir = configured_uploads_dir()
+    temp_path = None
+    hasher = hashlib.sha256()
+    total = 0
     try:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            data.extend(chunk)
-            if len(data) > max_bytes:
-                raise HTTPException(413, "Fichier APK trop volumineux (maximum 100 Mo).")
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(prefix=".official-apk-", suffix=".part", dir=uploads_dir)
+        with os.fdopen(fd, "wb") as temp_file:
+            await file.seek(0)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                temp_file.write(chunk)
+                hasher.update(chunk)
+                total += len(chunk)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        if total <= 0:
+            raise HTTPException(400, "Le fichier APK est vide.")
+        with open(temp_path, "rb") as staged_apk:
+            validate_apk(staged_apk)
+        inspected = await asyncio.to_thread(inspect_official_apk, temp_path)
     except HTTPException:
         raise
-    except Exception:
-        raise HTTPException(400, "Impossible de lire le fichier APK transmis.") from None
-    if not data:
-        raise HTTPException(400, "Le fichier APK est vide.")
-
-    try:
-        validate_apk(bytes(data))
     except InvalidApk as exc:
         raise HTTPException(415, str(exc)) from None
-
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as temp_file:
-            temp_file.write(data)
-            temp_path = temp_file.name
-        inspected = await asyncio.to_thread(inspect_official_apk, temp_path)
+    except OSError as exc:
+        if exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
+        raise HTTPException(503, "Le stockage persistant ne peut pas préparer l’APK.") from None
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from None
     except ValueError as exc:
@@ -268,6 +272,7 @@ async def publish_official_apk(
                 os.unlink(temp_path)
             except OSError:
                 pass
+    apk_hash = hasher.hexdigest()
 
     db = request.app.state.db
     current = await _get_settings(db)
@@ -285,7 +290,7 @@ async def publish_official_apk(
     current_version = (current.get("apk_version") or "").strip()
     if current_version and _cmp(version, current_version) <= 0:
         # Allow a retry only when it is byte-for-byte the already-published release.
-        current_hash = hashlib.sha256(data).hexdigest()
+        current_hash = apk_hash
         if version == current_version and current.get("apk_sha256") == current_hash:
             return {
                 "ok": True, "published": False, "version": version,
@@ -300,18 +305,20 @@ async def publish_official_apk(
     if pinned_signer and not hmac.compare_digest(signer, pinned_signer):
         raise HTTPException(409, "La signature ne correspond pas à la clé officielle déjà utilisée.")
 
-    apk_hash = hashlib.sha256(data).hexdigest()
     safe_version = version.replace(".", "-")
     stored_name = f"spiloveure-official-{safe_version}.apk"
     url = f"/api/uploads/{stored_name}"
-    uploads_dir = configured_uploads_dir()
     try:
-        write_upload(
-            stored_name, bytes(data), uploads_dir,
-            allow_existing_identical=True,
+        await file.seek(0)
+        await asyncio.to_thread(
+            write_upload_stream, stored_name, file.file, uploads_dir, expected_size=total,
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("Official APK persistent local storage failed: %s", exc)
+        if isinstance(exc, OSError) and exc.errno in {
+            errno.ENOSPC, getattr(errno, "EDQUOT", -1),
+        }:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(
             503,
             "L’APK n’a pas pu être enregistrée dans le stockage persistant ; la version active n’a pas changé.",
@@ -323,10 +330,11 @@ async def publish_official_apk(
     try:
         import object_storage
         if object_storage.is_enabled():
-            await asyncio.to_thread(
-                object_storage.put_upload,
-                stored_name, bytes(data), upload_content_type(filename, file.content_type),
-            )
+            with open(uploads_dir / stored_name, "rb") as apk_stream:
+                await asyncio.to_thread(
+                    object_storage.put_upload_stream,
+                    stored_name, apk_stream, upload_content_type(filename, file.content_type),
+                )
         else:
             log.info("Official APK saved to persistent local storage; object storage is disabled.")
     except Exception as exc:  # noqa: BLE001
@@ -339,7 +347,7 @@ async def publish_official_apk(
             "filename": filename,
             "stored_as": stored_name,
             "url": url,
-            "size": len(data),
+            "size": total,
             "content_type": upload_content_type(filename, file.content_type),
             "apk_validated": True,
             "apk_package": inspected["package"],
@@ -353,7 +361,7 @@ async def publish_official_apk(
         })
         settings = await _save_settings(db, {
             "apk_url": url,
-            "apk_size_mb": round(len(data) / (1024 * 1024), 2),
+            "apk_size_mb": round(total / (1024 * 1024), 2),
             "apk_version": version,
             "apk_version_code": version_code,
             "apk_minimum_supported_version": version,
@@ -372,7 +380,7 @@ async def publish_official_apk(
             "action": "publish_official_android_apk",
             "meta": {
                 "version": version, "version_code": version_code,
-                "sha256": apk_hash, "size": len(data),
+                "sha256": apk_hash, "size": total,
             },
             "at": now,
         })

@@ -35,8 +35,10 @@
 - [Recadrage des vidéos du Chat](chat-video-editing.md) — réencoder les vidéos recadrées, mais conserver l’original intact en HD sans modification.
 - [Confidentialité et sécurité du Chat](privacy-security-policy.md) — pas de clés d’accès; double authentification désactivée par défaut; visibilité avec exceptions.
 - [Emplacement du cache média Chat](chat-media-storage-location.md) — le choix téléphone/SD s’applique aux nouveaux médias; ne pas déplacer l’ancien cache automatiquement.
+- [Capacité des imports serveur](upload-capacity-policy.md) — aucun plafond fixe de taille; refuser seulement quand l’espace de stockage disponible manque.
 - [Identité SPILOVEURE distincte](spiloveure-brand-separation.md) — ne pas présenter les fonctions génériques de SPILOVEURE comme Telegram.
 - [Présentation des campagnes](advertising-landing-scope.md) — distinguer la promotion d’entreprises, de formations et de plateformes du Marketplace de produits physiques.
+- [Ciblage des campagnes](campaign-audience-policy.md) — une publicité n’est visible que dans les pays sélectionnés à sa création.
 - [Préférence de langue locale](language-preference.md) — une langue déjà choisie sur l’appareil ne doit pas être écrasée par l’ancienne préférence du compte.
 - [Installation de la PWA](pwa-installation-policy.md) — mémoriser l’installation PWA pour éviter les propositions répétées, sans toucher à l’APK Capacitor.
 - [URL du cache média](media-cache-url-lifetime.md) — ne pas révoquer une URL Blob partagée par le cache; révoquer uniquement les URL créées et détenues par le composant.

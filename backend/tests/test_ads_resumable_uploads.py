@@ -110,13 +110,13 @@ def test_campaign_chunks_resume_security_and_finalization(tmp_path, monkeypatch)
     assert client.post(f"/api/user/uploads/sessions/{session_id}/complete").json() == result
 
 
-def test_legacy_direct_upload_keeps_its_existing_limit_for_other_user_flows(tmp_path, monkeypatch):
+def test_legacy_direct_upload_is_not_limited_by_a_fixed_file_size(tmp_path, monkeypatch):
     client, _ = _client(tmp_path, monkeypatch)
-    monkeypatch.setattr(ads, "MAX_UPLOAD_BYTES", 4)
-
     response = client.post(
         "/api/user/uploads",
         files={"file": ("image.jpg", b"12345", "image/jpeg")},
     )
 
-    assert response.status_code == 413
+    assert response.status_code == 200, response.text
+    assert response.json()["size"] == 5
+    assert (tmp_path / response.json()["filename"]).read_bytes() == b"12345"

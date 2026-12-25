@@ -1,5 +1,4 @@
 /** Mobile file pickers may omit MIME types or return application/octet-stream. */
-export const CHAT_FILE_LIMIT = 20 * 1024 * 1024;
 
 const mediaTypes: Record<string, string> = {
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
@@ -25,6 +24,5 @@ export function normalizeMediaFile(file: File): File {
 export function validateChatFiles(files: File[]): void {
   for (const file of files) {
     if (!file.size) throw new Error(`${file.name} est vide. Sélectionnez un autre fichier.`);
-    if (file.size > CHAT_FILE_LIMIT) throw new Error(`${file.name} dépasse la limite de 20 Mo par fichier.`);
   }
 }

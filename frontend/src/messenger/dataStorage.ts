@@ -40,8 +40,6 @@ export type DataUsageStats = {
 export type ServerStorageUsage = {
   file_count: number;
   used_bytes: number;
-  daily_upload_limit_bytes: number;
-  max_file_bytes: number;
 };
 export type NetworkStatus = {
   kind: NetworkKind;
