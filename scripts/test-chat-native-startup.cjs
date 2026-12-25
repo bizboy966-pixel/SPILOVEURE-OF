@@ -9,7 +9,10 @@ const ts = require("typescript");
 function harness(platform) {
   const effects = [];
   const listeners = new Map();
-  const calls = { added: [], removed: [], appState: [], appStateRemoved: 0, conversations: 0 };
+  const calls = {
+    added: [], removed: [], appState: [], appStateRemoved: 0,
+    conversations: 0, realtimeRefreshCancelled: 0,
+  };
   const noop = () => {};
   const react = {
     createElement: () => null,
@@ -69,6 +72,12 @@ function harness(platform) {
     "@/src/utils/storage": { storage: { getItem: async (_key, fallback) => fallback, setItem: async () => true } },
     "./api": { messengerApi },
     "./conversationPagination": conversationPagination,
+    "./realtimeRefresh": {
+      createRealtimeRefreshScheduler: () => ({
+        schedule: noop,
+        cancel: () => { calls.realtimeRefreshCancelled++; },
+      }),
+    },
     "./useConversations": {
       useConversations: () => ({
         items: [], loading: false, refresh: noop, setArchived: noop,
@@ -189,6 +198,7 @@ for (const platform of ["android", "ios", "web"]) {
     if (platform === "web") h.listeners.get("focus")();
     unmount();
     assert.equal(h.calls.appStateRemoved, 1);
+    assert.equal(h.calls.realtimeRefreshCancelled, 1);
     assert.deepEqual(h.calls.removed, h.calls.added);
   });
 }
