@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, AppState, BackHandler, FlatList, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, FlatList, Image, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -17,7 +17,6 @@ import PublicChannelsModal from "./PublicChannelsModal";
 import ProfilePhotoViewer from "./ProfilePhotoViewer";
 import ChatCameraModal from "./ChatCameraModal";
 import HomeCameraCaptureModal from "./HomeCameraCaptureModal";
-import MediaPermissionModal, { hasMediaPermission } from "./MediaPermissionModal";
 import { ContactsPanel, FeedPanel, ProfilePanel } from "./CommunityPanels";
 import { useNavigationTransition } from "./NavigationTransition";
 import { useBackLayer } from "./useBackNavigation";
@@ -114,6 +113,16 @@ export default function MessengerScreen() {
   const previousChatUserId = useRef<string | null>(null);
   const navTransition = useNavigationTransition();
   const { items, setItems, loading, error, refresh, archived, setArchived, version, feedVersion, typingByConversation, readReceipts, markConversationReadLocal } = useConversations(user?.id);
+  const [refreshingConversations, setRefreshingConversations] = useState(false);
+  const refreshConversationList = useCallback(async () => {
+    if (refreshingConversations) return;
+    setRefreshingConversations(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshingConversations(false);
+    }
+  }, [refresh, refreshingConversations]);
   const conversationListScrollRef = useRef<FlatList<Conversation> | null>(null);
   const conversationListScrollPositions = useRef(new Map<string, number>());
   const conversationListUserScrolledKey = useRef<string | null>(null);
@@ -519,7 +528,6 @@ export default function MessengerScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [publicChannelsOpen, setPublicChannelsOpen] = useState(false);
   const [homeCameraOpen, setHomeCameraOpen] = useState(false);
-  const [homeCameraPermissionOpen, setHomeCameraPermissionOpen] = useState(false);
   const [homeCapturedFile, setHomeCapturedFile] = useState<File | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   useBackLayer(detailsOpen, () => setDetailsOpen(false));
@@ -1155,6 +1163,15 @@ export default function MessengerScreen() {
           : <>{error && <TouchableOpacity onPress={refresh} style={styles.errorBanner}><Text style={styles.errorText}>{error} · Réessayer</Text></TouchableOpacity>}{visible.length ? <FlatList
             ref={conversationListScrollRef}
             data={visible}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshingConversations}
+                onRefresh={() => void refreshConversationList()}
+                tintColor={blue}
+                colors={[blue]}
+                testID="messenger-conversations-refresh"
+              />
+            }
             renderItem={({ item }) => renderConversation(item)}
             keyExtractor={item => item.id}
             initialNumToRender={12}
@@ -1174,10 +1191,7 @@ export default function MessengerScreen() {
          : <View style={styles.emptyState}><View style={styles.emptyCircle}><Ionicons name="chatbubbles-outline" size={30} color={blue} /></View><Text style={styles.emptyTitle}>{query ? "Aucun échange trouvé" : archived ? "Aucune conversation archivée" : "Aucune conversation pour le moment"}</Text><Text style={styles.emptyCopy}>{query ? "Essayez un autre nom." : "Commencez une conversation avec un membre SPILOVEURE."}</Text><TouchableOpacity onPress={() => openCreate()} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Nouveau message</Text></TouchableOpacity></View>}</>}
     <TouchableOpacity
       style={[styles.fab, { bottom: 160 + bottomInset }]}
-      onPress={() => {
-        if (hasMediaPermission("camera")) setHomeCameraOpen(true);
-        else setHomeCameraPermissionOpen(true);
-      }}
+      onPress={() => setHomeCameraOpen(true)}
       accessibilityRole="button"
       accessibilityLabel="Ouvrir la caméra"
       testID="messenger-home-camera-fab"
@@ -1322,15 +1336,6 @@ export default function MessengerScreen() {
       onCapture={file => {
         setHomeCameraOpen(false);
         setHomeCapturedFile(file);
-      }}
-    />
-    <MediaPermissionModal
-      visible={homeCameraPermissionOpen}
-      kind="camera"
-      onDeny={() => setHomeCameraPermissionOpen(false)}
-      onAllow={() => {
-        setHomeCameraPermissionOpen(false);
-        setHomeCameraOpen(true);
       }}
     />
     <HomeCameraCaptureModal
