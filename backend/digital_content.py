@@ -27,7 +27,7 @@ from formation_video import (
     read_video_ticket,
     serve_video_range,
 )
-from upload_paths import UPLOADS_DIR, write_upload
+from upload_paths import STORAGE_FULL_MESSAGE, UPLOADS_DIR, write_upload_stream
 from upload_sessions import (
     CHUNK_SIZE_BYTES,
     PROTECTED_VIDEO_DIR_NAME,
@@ -50,9 +50,6 @@ ALLOWED_UPLOAD_EXT = (
     ALLOWED_IMAGE_EXT | ALLOWED_VIDEO_EXT | ALLOWED_AUDIO_EXT
     | ALLOWED_DOC_EXT | ALLOWED_APP_EXT
 )
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
-
-
 public_router = APIRouter(prefix="/api", tags=["digital_content"])
 admin_router = APIRouter(prefix="/api/admin", tags=["digital_content_admin"])
 
@@ -80,54 +77,57 @@ async def admin_upload_file(
             ),
         )
 
-    # Read all bytes into memory (bounded by MAX_UPLOAD_BYTES) to persist on
-    # the configured Docker volume and optionally mirror to object storage.
     out_name = f"{uuid.uuid4().hex}{ext}"
-    total = 0
-    buf = bytearray()
-    try:
-        while True:
-            chunk = await file.read(1024 * 1024)  # 1 MB chunks
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)",
-                )
-            buf.extend(chunk)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(500, f"Échec d'upload: {e}")
-
     is_apk = ext == ".apk"
+    total = int(file.size or 0)
+    await file.seek(0)
+    if total <= 0:
+        file.file.seek(0, os.SEEK_END)
+        total = file.file.tell()
+    await file.seek(0)
+    if total <= 0:
+        raise HTTPException(400, "Le fichier est vide.")
     if is_apk:
         try:
-            validate_apk(bytes(buf))
+            validate_apk(file.file)
         except InvalidApk as e:
             raise HTTPException(status_code=415, detail=str(e)) from None
     content_type = upload_content_type(raw_name, file.content_type)
 
-    # Hostinger's UPLOADS_DIR points at the persistent Docker volume. A
-    # successful optional object-storage mirror is also durable.
+    # Stream to durable storage; real free space is the only size boundary.
     local_storage_ok = False
+    local_storage_error = None
+    object_storage_error = None
     try:
-        write_upload(out_name, bytes(buf), UPLOADS_DIR)
+        await file.seek(0)
+        _, total = await asyncio.to_thread(
+            write_upload_stream, out_name, file.file, UPLOADS_DIR, expected_size=total,
+        )
         local_storage_ok = True
     except Exception as e:
+        local_storage_error = e
         log.warning("configured upload storage write failed for %s: %s", out_name, e)
 
     object_storage_ok = False
     try:
         import object_storage as _os_mod
         if _os_mod.is_enabled():
-            _os_mod.put_upload(out_name, bytes(buf), content_type)
+            await file.seek(0)
+            await asyncio.to_thread(
+                _os_mod.put_upload_stream, out_name, file.file, content_type,
+            )
             object_storage_ok = True
     except Exception as e:
+        object_storage_error = e
         log.warning(f"object storage upload failed for {out_name}: {e}")
     if not local_storage_ok and not object_storage_ok:
+        response = getattr(object_storage_error, "response", None)
+        local_full = isinstance(local_storage_error, OSError) and local_storage_error.errno in {
+            errno.ENOSPC, getattr(errno, "EDQUOT", -1),
+        }
+        remote_full = response is not None and response.status_code in {413, 507}
+        if local_full or remote_full:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(
             503,
             "Le fichier n’a pas pu être enregistré dans un stockage durable. Réessayez plus tard.",
@@ -188,10 +188,7 @@ async def admin_begin_upload_session(
     except OSError as error:
         log.exception("could not create admin media upload session")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(
-                507,
-                "L’espace disque disponible ne permet pas de préparer la vidéo.",
-            ) from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Impossible de préparer le stockage du fichier.") from None
 
 
@@ -247,10 +244,7 @@ async def admin_upload_session_chunk(
     except OSError as error:
         log.exception("could not write admin media upload chunk")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(
-                507,
-                "L’espace disque disponible ne permet plus de recevoir la vidéo. Libérez de l’espace, puis sélectionnez le même fichier pour reprendre.",
-            ) from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Échec de l’écriture du bloc sur le serveur.") from None
 
 
@@ -277,10 +271,7 @@ async def admin_complete_upload_session(
     except OSError as error:
         log.exception("could not finalize admin media upload")
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
-            raise HTTPException(
-                507,
-                "L’espace disque disponible ne permet pas de finaliser la vidéo. Libérez de l’espace, puis réessayez.",
-            ) from None
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Le fichier n’a pas pu être finalisé sur le serveur.") from None
 
     record = {

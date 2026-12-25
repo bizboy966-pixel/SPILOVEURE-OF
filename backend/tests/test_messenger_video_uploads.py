@@ -99,9 +99,9 @@ def test_view_once_rejects_video_and_documents(chat, filename, mime):
     assert response.status_code == 400
 
 
-def test_video_size_limit_is_preserved(chat):
+def test_video_upload_has_no_fixed_twenty_mib_limit(chat):
     cid = conversation(chat)
     response = call(chat, "post", f"/conversations/{cid}/files",
                     files={"file": ("too-big.mp4", b"x" * (20 * 1024 * 1024 + 1), "video/mp4")})
-    assert response.status_code == 413
-    assert "20 Mo" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    assert response.json()["size"] == 20 * 1024 * 1024 + 1

@@ -1,5 +1,6 @@
 """Bounded, silent animated WebP conversion for the sticker editor."""
 import asyncio
+import errno
 import json
 import math
 import shutil
@@ -10,7 +11,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from starlette.datastructures import Headers
 
 from messenger_core import administrator, chat_user, member
-from messenger_files import MAX_BYTES, store
+from messenger_files import store
+from upload_paths import STORAGE_FULL_MESSAGE
 
 api = APIRouter()
 conversion_slots = asyncio.Semaphore(2)
@@ -27,6 +29,8 @@ async def run_media(*args):
         await process.communicate()
         raise
     if process.returncode:
+        if b"no space left on device" in stderr.lower() or b"disk quota exceeded" in stderr.lower():
+            raise HTTPException(507, STORAGE_FULL_MESSAGE)
         raise HTTPException(400, "Cette vidéo ne peut pas être convertie en sticker.")
     return stdout
 
@@ -49,15 +53,13 @@ async def video_sticker(
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise HTTPException(503, "La création de stickers vidéo nécessite FFmpeg et FFprobe sur le serveur.")
     async with conversion_slots:
-        with tempfile.TemporaryDirectory(prefix="spv-sticker-") as folder:
-            source, target = Path(folder) / "source", Path(folder) / "sticker.webp"
-            try:
+        try:
+            with tempfile.TemporaryDirectory(prefix="spv-sticker-") as folder:
+                source, target = Path(folder) / "source", Path(folder) / "sticker.webp"
                 size = 0
                 with source.open("wb") as output:
                     while chunk := await file.read(65536):
                         size += len(chunk)
-                        if size > MAX_BYTES:
-                            raise HTTPException(413, "La vidéo dépasse 20 Mo.")
                         output.write(chunk)
                 metadata = json.loads(await run_media(
                     "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
@@ -82,7 +84,11 @@ async def video_sticker(
                         UploadFile(file=rendered, filename="sticker-anime.webp", headers=Headers({"content-type": "image/webp"})),
                         cid, sticker=True,
                     )
-            except asyncio.TimeoutError:
-                raise HTTPException(422, "La conversion a pris trop de temps. Choisissez une vidéo plus courte.")
-            finally:
-                await file.close()
+        except asyncio.TimeoutError:
+            raise HTTPException(422, "La conversion a pris trop de temps. Choisissez une vidéo plus courte.")
+        except OSError as error:
+            if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+                raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
+            raise HTTPException(503, "Le stockage temporaire ne peut pas recevoir cette vidéo.") from None
+        finally:
+            await file.close()

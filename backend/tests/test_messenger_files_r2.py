@@ -72,13 +72,13 @@ def _request(db):
 async def test_upload_intent_records_pending_metadata_and_returns_direct_put(monkeypatch):
     db = FakeDB()
     user = {"id": "user-1"}
-    monkeypatch.setattr(messenger_files, "_daily_quota", _quota)
     monkeypatch.setattr(messenger_files, "identifier", lambda: "file-1")
     monkeypatch.setattr(messenger_files.r2, "create_upload_url", lambda *args: "https://r2.example/put")
+    size = 100 * 1024 * 1024 + 1
 
     ticket = await messenger_files._create_upload(
         _request(db), user, "conversation-1",
-        messenger_files.UploadIntent(name="photo.png", size=12, mime="image/png"),
+        messenger_files.UploadIntent(name="photo.png", size=size, mime="image/png"),
     )
 
     assert ticket == {
@@ -93,12 +93,8 @@ async def test_upload_intent_records_pending_metadata_and_returns_direct_put(mon
     assert row["storage_backend"] == "r2"
     assert row["storage_key"] == "messenger/file-1"
     assert row["scope"] == "conversation-1"
-    assert row["reserved_size"] == 12
+    assert row["reserved_size"] == size
     assert row.get("view_once") is not True
-
-
-async def _quota(_db, _owner_id):
-    return messenger_files.MAX_DAILY, 0
 
 
 @pytest.mark.asyncio

@@ -253,7 +253,6 @@ export default function ChatBubble() {
         const type = rec.mimeType || mime || "audio/webm";
         const blob = new Blob(recordedChunks.current, { type });
         if (blob.size < 1500) { setErr("Enregistrement trop court."); return; }
-        if (blob.size > 1.9 * 1024 * 1024) { setErr("Enregistrement trop long (max 2 Mo)."); return; }
         const dataUrl: string = await new Promise((res, rej) => {
           const r = new FileReader();
           r.onerror = rej; r.onload = () => res(String(r.result));

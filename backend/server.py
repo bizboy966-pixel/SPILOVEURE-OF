@@ -37,7 +37,6 @@ ALLOWED_AUDIO_EXT = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
 ALLOWED_DOC_EXT = {".pdf"}
 ALLOWED_APP_EXT = {".apk"}
 ALLOWED_UPLOAD_EXT = ALLOWED_IMAGE_EXT | ALLOWED_VIDEO_EXT | ALLOWED_AUDIO_EXT | ALLOWED_DOC_EXT | ALLOWED_APP_EXT
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 
 from auth import (  # noqa: E402
     hash_password, verify_password, create_access_token, create_pwd_confirm_token,
@@ -403,8 +402,7 @@ async def change_password(data: ChangePasswordIn, request: Request, user=Depends
 
 # ─── Photo de profil (v12) ──────────────────────────────────────────────
 # Stockage base64 dans le document utilisateur — simple, atomique, aucune
-# dépendance externe. Limite stricte de 300 KB par photo (redimensionnement
-# côté client à 512x512 JPEG q=0.85 → typiquement ~40-80 KB).
+# dépendance externe. Le client réduit la résolution avant l’envoi.
 
 class ProfilePhotoIn(BaseModel):
     data: str  # data:image/{jpeg,png,webp};base64,<...>
@@ -416,7 +414,7 @@ async def upload_profile_photo(payload: ProfilePhotoIn, request: Request,
     """Upload / remplace la photo de profil de l'utilisateur.
 
     Accepte un data-URI base64 (`data:image/jpeg;base64,...`). Valide le
-    mime-type, la taille (max 300 KB décodés) et écrase l'ancienne photo.
+    mime-type et l’encodage, puis écrase l'ancienne photo.
     """
     raw = (payload.data or "").strip()
     if not raw.startswith("data:image/"):
@@ -430,11 +428,9 @@ async def upload_profile_photo(payload: ProfilePhotoIn, request: Request,
         raise HTTPException(400, f"Type d'image non supporté : {mime}. Utilisez JPEG/PNG/WEBP.")
     import base64 as _b64
     try:
-        decoded_size = len(_b64.b64decode(b64, validate=True))
+        _b64.b64decode(b64, validate=True)
     except Exception:
         raise HTTPException(400, "Base64 invalide.")
-    if decoded_size > 300 * 1024:
-        raise HTTPException(400, f"Photo trop lourde ({decoded_size // 1024} KB). Max 300 KB — réduisez la résolution.")
     db = request.app.state.db
     await db.users.update_one(
         {"id": user["id"]},

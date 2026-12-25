@@ -127,7 +127,7 @@ def test_training_upload_accepts_over_two_gib_without_allocating_full_file(tmp_p
     assert part.stat().st_blocks * 512 < 1024 * 1024
 
 
-def test_training_upload_capacity_limit_and_disk_space_are_explicit(tmp_path, monkeypatch):
+def test_training_upload_has_no_configured_limit_and_reports_real_storage_capacity(tmp_path, monkeypatch):
     monkeypatch.setenv("UPLOADS_MIN_FREE_BYTES", "0")
     monkeypatch.setattr(
         upload_sessions.shutil,
@@ -142,20 +142,17 @@ def test_training_upload_capacity_limit_and_disk_space_are_explicit(tmp_path, mo
         "kind": "video",
         "protected_video": True,
     }
-    monkeypatch.delenv("MAX_CONTENT_UPLOAD_BYTES", raising=False)
-    upload_sessions.begin_upload(**args)
-    monkeypatch.setenv("MAX_CONTENT_UPLOAD_BYTES", "1024")
-    with pytest.raises(upload_sessions.UploadCapacityError, match="limite configurée"):
-        upload_sessions.begin_upload(**args)
+    started = upload_sessions.begin_upload(**args)
+    monkeypatch.setenv("MAX_CONTENT_UPLOAD_BYTES", "1")
+    assert upload_sessions.begin_upload(**args)["id"] == started["id"]
 
-    monkeypatch.delenv("MAX_CONTENT_UPLOAD_BYTES")
     monkeypatch.setattr(
         upload_sessions.shutil,
         "disk_usage",
         lambda _root: SimpleNamespace(free=1024),
     )
     args["filename"] = "another-training.mp4"
-    with pytest.raises(upload_sessions.UploadCapacityError, match="espace libre"):
+    with pytest.raises(upload_sessions.UploadCapacityError, match="stockage du serveur est plein"):
         upload_sessions.begin_upload(**args)
 
 
@@ -272,7 +269,7 @@ def test_training_chunk_disk_full_is_reported_as_capacity_error(tmp_path, monkey
         headers={"content-type": "application/octet-stream"},
     )
     assert response.status_code == 507
-    assert "espace disque" in response.json()["detail"]
+    assert "stockage du serveur est plein" in response.json()["detail"]
 
 
 def test_training_chunked_request_without_content_length_stays_within_chunk_limit(tmp_path, monkeypatch):
@@ -325,12 +322,12 @@ def marketplace_upload_client(tmp_path, monkeypatch):
     return TestClient(app), uploads_root, app
 
 
-def test_marketplace_video_allows_simulated_two_gib_and_rejects_over_limit(tmp_path, monkeypatch):
+def test_marketplace_video_has_no_fixed_size_limit_when_storage_has_room(tmp_path, monkeypatch):
     client, uploads_root, _ = marketplace_upload_client(tmp_path, monkeypatch)
     monkeypatch.setattr(
         upload_sessions.shutil,
         "disk_usage",
-        lambda _root: SimpleNamespace(free=4 * 1024 * 1024 * 1024),
+        lambda _root: SimpleNamespace(free=8 * 1024 * 1024 * 1024),
     )
     two_gib = 2 * 1024 * 1024 * 1024
     started = client.post(
@@ -346,11 +343,11 @@ def test_marketplace_video_allows_simulated_two_gib_and_rejects_over_limit(tmp_p
     assert started.json()["chunk_count"] == (two_gib + upload_sessions.CHUNK_SIZE_BYTES - 1) // upload_sessions.CHUNK_SIZE_BYTES
     assert (uploads_root / upload_sessions.SESSION_DIR_NAME / started.json()["id"] / "upload.part").stat().st_size == two_gib
 
-    too_large = client.post(
+    larger = client.post(
         "/api/marketplace/uploads/sessions",
         json={"filename": "too-large.mp4", "size": two_gib + 1},
     )
-    assert too_large.status_code == 413
+    assert larger.status_code == 200, larger.text
 
 
 def test_marketplace_video_resumes_checks_owner_and_finalizes_once(tmp_path, monkeypatch):

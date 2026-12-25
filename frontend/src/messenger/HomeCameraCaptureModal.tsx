@@ -84,10 +84,6 @@ export default function HomeCameraCaptureModal({ userId, file, onClose, onPublis
 
   const handleAddToStatus = async () => {
     if (!file || publishing) return;
-    if (file.size > 20 * 1024 * 1024) {
-      setError("Le fichier dépasse 20 Mo.");
-      return;
-    }
     setPublishing(true);
     setError("");
     setNotice("");

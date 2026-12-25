@@ -1,8 +1,3 @@
-export const UPLOAD_LIMITS = {
-  direct: 100 * 1024 * 1024,
-  marketplaceVideo: 2 * 1024 * 1024 * 1024,
-} as const;
-
 export const UPLOAD_EXTENSIONS = {
   admin: {
     image: [".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"],
@@ -39,19 +34,19 @@ export function fileTypeLabel(file: Pick<File, "name" | "type" | "size">): strin
 export function validateUploadFile(
   file: Pick<File, "name" | "size">,
   extensions: readonly string[],
-  maxBytes?: number,
 ): string | null {
   if (file.size <= 0) return "Ce fichier est vide. Choisissez un autre fichier.";
   if (!extensions.includes(fileExtension(file.name))) {
     return `Format non accepté. Formats autorisés : ${extensions.join(", ")}.`;
   }
-  if (maxBytes && file.size > maxBytes) {
-    return `Fichier trop volumineux (maximum ${formatFileSize(maxBytes)}). Choisissez un fichier plus petit.`;
-  }
   return null;
 }
 
 export function uploadErrorMessage(error: any, fallback: string): string {
+  const status = Number.isFinite(error?.status) ? Number(error.status) : undefined;
+  if (status === 413 || status === 507) {
+    return "Le stockage du serveur est plein ou ne dispose pas d’assez d’espace. Libérez de l’espace, puis réessayez.";
+  }
   const detail = typeof error?.detail === "string" ? error.detail : "";
   const message = typeof error?.message === "string" ? error.message : "";
   const reason = detail || message || fallback;

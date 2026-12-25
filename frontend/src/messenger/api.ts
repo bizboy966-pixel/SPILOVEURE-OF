@@ -253,6 +253,9 @@ export function messengerErrorMessage(error: any, fallback: string): string {
   const detail = typeof error?.detail === "string" ? error.detail.trim() : "";
   const message = typeof error?.message === "string" ? error.message.trim() : "";
   const status = Number.isFinite(error?.status) ? Number(error.status) : undefined;
+  if (status === 413 || status === 507) {
+    return "Le stockage du serveur est plein ou ne dispose pas d’assez d’espace. Libérez de l’espace, puis réessayez.";
+  }
   if (detail) return `${detail}${status ? ` (HTTP ${status})` : ""}`;
   if (message && !/^(failed to fetch|network request failed|load failed)$/i.test(message)) return message;
   if (typeof navigator !== "undefined" && navigator.onLine === false) {

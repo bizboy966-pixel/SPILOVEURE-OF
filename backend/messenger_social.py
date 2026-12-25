@@ -680,11 +680,9 @@ async def upload_chat_profile_photo(body: ChatProfilePhotoIn, request: Request, 
         if mime not in {"image/jpeg", "image/png", "image/webp"}:
             raise ValueError("unsupported image")
         import base64
-        decoded = base64.b64decode(encoded, validate=True)
+        base64.b64decode(encoded, validate=True)
     except Exception:
         raise HTTPException(400, "Image invalide. Utilisez JPEG, PNG ou WEBP.") from None
-    if len(decoded) > 300 * 1024:
-        raise HTTPException(400, "Photo trop lourde. La limite est de 300 Ko.")
     db, uid = request.app.state.db, user["id"]
     await db.users.update_one({"id": uid}, {"$set": {
         "profile_photo": raw, "profile_photo_updated_at": now(),

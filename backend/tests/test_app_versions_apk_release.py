@@ -39,8 +39,13 @@ class _Collection:
 class _Upload:
     def __init__(self, data=b"official-apk", filename="release.apk"):
         self.data = BytesIO(data)
+        self.file = self.data
+        self.size = len(data)
         self.filename = filename
         self.content_type = "application/vnd.android.package-archive"
+
+    async def seek(self, offset, whence=0):
+        return self.data.seek(offset, whence)
 
     async def read(self, size=-1):
         return self.data.read(size)
@@ -82,7 +87,7 @@ def _run_official_upload(monkeypatch, request, file=None, token="release-test-to
     monkeypatch.setattr(app_versions, "inspect_official_apk", lambda _path: _official_metadata())
     import object_storage
     monkeypatch.setattr(object_storage, "is_enabled", lambda: True)
-    monkeypatch.setattr(object_storage, "put_upload", lambda *_args: {"ok": True})
+    monkeypatch.setattr(object_storage, "put_upload_stream", lambda *_args: {"ok": True})
     return asyncio.run(app_versions.publish_official_apk(
         request,
         file or _Upload(),
@@ -151,7 +156,7 @@ def test_official_release_uses_persistent_local_storage_when_object_storage_is_u
     else:
         monkeypatch.setattr(object_storage, "is_enabled", lambda: True)
         monkeypatch.setattr(
-            object_storage, "put_upload",
+            object_storage, "put_upload_stream",
             lambda *_args: (_ for _ in ()).throw(RuntimeError("storage unavailable")),
         )
 
@@ -203,7 +208,7 @@ def test_official_release_rejects_wrong_identity_or_nonprogressing_build(monkeyp
     )
     import object_storage
     monkeypatch.setattr(object_storage, "is_enabled", lambda: True)
-    monkeypatch.setattr(object_storage, "put_upload", lambda *_args: pytest.fail("must not upload"))
+    monkeypatch.setattr(object_storage, "put_upload_stream", lambda *_args: pytest.fail("must not upload"))
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(app_versions.publish_official_apk(
@@ -253,7 +258,7 @@ def test_official_release_publishes_from_persistent_disk_when_object_storage_fai
     monkeypatch.setattr(app_versions, "inspect_official_apk", lambda _path: _official_metadata())
     import object_storage
     monkeypatch.setattr(object_storage, "is_enabled", lambda: True)
-    monkeypatch.setattr(object_storage, "put_upload", lambda *_args: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(object_storage, "put_upload_stream", lambda *_args: (_ for _ in ()).throw(OSError("offline")))
 
     apk_bytes = _signed_apk_fixture()
     result = asyncio.run(app_versions.publish_official_apk(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import math
 import os
 import tempfile
@@ -14,11 +15,9 @@ from pydantic import BaseModel, Field
 
 from messenger_core import administrator, chat_user, clean, identifier, member, now
 import messenger_r2 as r2
-from upload_paths import configured_uploads_dir
+from upload_paths import STORAGE_FULL_MESSAGE, configured_uploads_dir
 
 api = APIRouter()
-MAX_BYTES = 20 * 1024 * 1024
-MAX_DAILY = 100 * 1024 * 1024
 PENDING_UPLOAD_TTL = timedelta(minutes=15)
 UPLOAD_URL_TTL_SECONDS = 300
 ALLOWED = {
@@ -36,7 +35,7 @@ ALLOWED = {
 
 class UploadIntent(BaseModel):
     name: str = Field(min_length=1, max_length=180)
-    size: int = Field(gt=0, le=MAX_BYTES)
+    size: int = Field(gt=0)
     mime: str = Field(default="", max_length=120)
     duration_seconds: float | None = Field(default=None, gt=0, le=7200)
     view_once: bool = False
@@ -125,8 +124,8 @@ def _validated_metadata(name, size, client_mime, scope, duration_seconds, view_o
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED:
         raise HTTPException(400, "Format non autorisé. HTML, SVG et exécutables sont refusés.")
-    if size <= 0 or size > MAX_BYTES:
-        raise HTTPException(413, "Fichier trop volumineux (20 Mo maximum).")
+    if size <= 0:
+        raise HTTPException(400, "Le fichier est vide.")
     mime = ALLOWED[suffix]
     if suffix == ".webm" and (client_mime or "").split(";")[0] == "audio/webm":
         mime = "audio/webm"
@@ -143,13 +142,17 @@ def _validated_metadata(name, size, client_mime, scope, duration_seconds, view_o
     return filename, mime
 
 
-async def _daily_quota(db, owner_id):
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    previous = await db.spv_files.find({
-        "owner_id": owner_id, "created_at": {"$gte": cutoff},
-    }).to_list(1000)
-    used = sum(int(row.get("reserved_size", row.get("size", 0)) or 0) for row in previous)
-    return MAX_DAILY - used, len(previous)
+def is_storage_capacity_error(error):
+    response = getattr(error, "response", None)
+    status = getattr(response, "status_code", None)
+    code = getattr(error, "code", None)
+    if isinstance(response, dict):
+        status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode", status)
+        code = (response.get("Error") or {}).get("Code", code)
+    text = " ".join(str(part or "") for part in (code, error)).lower()
+    return status in {413, 507} or any(
+        marker in text for marker in ("quotaexceeded", "insufficientstorage", "nospace", "storagefull")
+    )
 
 
 def _attachment(row):
@@ -165,12 +168,6 @@ async def _create_upload(request, user, scope, body: UploadIntent):
     filename, mime = _validated_metadata(
         body.name, body.size, body.mime, scope, body.duration_seconds, body.view_once, body.sticker,
     )
-    remaining, daily_count = await _daily_quota(db, user["id"])
-    if daily_count >= 100 or remaining <= 0:
-        raise HTTPException(429, "Quota quotidien de fichiers atteint.")
-    if body.size > remaining:
-        raise HTTPException(429, "Le fichier dépasse le quota quotidien de stockage restant.")
-
     fid = identifier()
     try:
         upload_url = await asyncio.to_thread(
@@ -178,7 +175,9 @@ async def _create_upload(request, user, scope, body: UploadIntent):
         )
     except r2.R2NotConfigured:
         raise HTTPException(503, "Le stockage R2 du Chat n’est pas configuré sur le serveur.")
-    except Exception:
+    except Exception as error:
+        if is_storage_capacity_error(error):
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise HTTPException(503, "Impossible de préparer l’envoi vers le stockage du Chat.")
 
     row = {
@@ -299,18 +298,13 @@ async def storage_usage(request: Request, user=Depends(chat_user)):
     return {
         "file_count": len(rows),
         "used_bytes": sum(max(0, int(row.get("size") or 0)) for row in rows),
-        "daily_upload_limit_bytes": MAX_DAILY,
-        "max_file_bytes": MAX_BYTES,
     }
 
 
 async def store(request, user, file, scope, duration_seconds=None, view_once=False, sticker=False):
     db = request.app.state.db
-    remaining, daily_count = await _daily_quota(db, user["id"])
-    if remaining <= 0 or daily_count >= 100:
-        raise HTTPException(429, "Quota quotidien de fichiers atteint.")
     filename, mime = _validated_metadata(
-        file.filename or "fichier", MAX_BYTES, file.content_type, scope,
+        file.filename or "fichier", 1, file.content_type, scope,
         duration_seconds, view_once, sticker,
     )
     fid = identifier()
@@ -320,8 +314,6 @@ async def store(request, user, file, scope, duration_seconds=None, view_once=Fal
         with tempfile.TemporaryFile(mode="w+b") as output:
             while chunk := await file.read(64 * 1024):
                 size += len(chunk)
-                if size > min(MAX_BYTES, remaining):
-                    raise HTTPException(413, "Fichier trop volumineux (20 Mo maximum ou quota quotidien atteint).")
                 output.write(chunk)
             if size == 0:
                 raise HTTPException(400, "Le fichier est vide.")
@@ -345,12 +337,18 @@ async def store(request, user, file, scope, duration_seconds=None, view_once=Fal
         if view_once:
             row.update({"view_once": True, "view_once_opened_by": []})
         await db.spv_files.insert_one(row)
-    except BaseException:
+    except BaseException as error:
         if uploaded:
             try:
                 await asyncio.to_thread(r2.delete_upload, fid)
             except Exception:
                 pass
+        if isinstance(error, OSError) and error.errno in {
+            errno.ENOSPC, getattr(errno, "EDQUOT", -1),
+        }:
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
+        if is_storage_capacity_error(error):
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise
     finally:
         await file.close()

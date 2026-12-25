@@ -13,7 +13,7 @@ import { sumUnreadMessages, unreadBadgeLabel } from "../messenger/unreadBadge";
 import { useChat } from "../chat/ChatContext";
 import { useI18n } from "../i18n";
 import { clearChatLogoutMarker, wasChatExplicitlyLoggedOut } from "../chat/chatLaunchState";
-import { floatingBottomNavBottomInset, floatingBottomNavStyles } from "./floatingBottomNavStyles";
+import { floatingBottomNavVisualBottomInset, floatingBottomNavStyles } from "./floatingBottomNavStyles";
 import { useBottomNavMeasurement } from "./BottomNavClearance";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -75,7 +75,7 @@ export const BottomNav: React.FC<{
 }> = ({ onHeightChange, bottomInsetOverride }) => {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
-  const bottomInset = bottomInsetOverride ?? floatingBottomNavBottomInset(insets.bottom);
+  const bottomInset = bottomInsetOverride ?? floatingBottomNavVisualBottomInset(insets.bottom);
   const { register } = useBottomNavMeasurement();
   const navMeasurementKey = useRef({}).current;
   const router = useRouter();

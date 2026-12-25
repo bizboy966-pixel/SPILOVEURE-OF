@@ -1,5 +1,4 @@
 import { rotatedDimensions, type MediaEdit } from "./mediaEditing";
-import { CHAT_FILE_LIMIT } from "./mediaFiles";
 
 const cropChanged = (edit: MediaEdit) =>
   edit.rotation !== 0
@@ -42,7 +41,7 @@ export async function makeEditedVideo(
   file: File,
   edit: MediaEdit,
   hd: boolean,
-  maxOutputBytes: number | null = CHAT_FILE_LIMIT,
+  maxOutputBytes: number | null = null,
 ): Promise<File> {
   if (typeof document === "undefined" || typeof window === "undefined") return file;
   if (!videoNeedsProcessing(edit, hd)) return file;

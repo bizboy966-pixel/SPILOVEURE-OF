@@ -11,9 +11,10 @@ from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
 from messenger_core import administrator, chat_user, identifier, member, now
-from messenger_files import MAX_DAILY, MAX_BYTES, upload_root
+from messenger_files import is_storage_capacity_error, upload_root
 import messenger_r2 as r2
 from messenger_sticker_pack import PACK_NAMES, PACK_ROOT, pack_file
+from upload_paths import STORAGE_FULL_MESSAGE
 
 api = APIRouter()
 MAX_SAVED_STICKERS = 200
@@ -147,16 +148,8 @@ async def copy_sticker(fid: str, body: CopyStickerIn, request: Request, user=Dep
     if not source or not source.get("mime", "").startswith("image/") or source.get("view_once"):
         raise HTTPException(404, "Sticker enregistré introuvable.")
     size = int(source.get("size") or 0)
-    if size <= 0 or size > MAX_BYTES:
-        raise HTTPException(413, "La taille de ce sticker n’est pas autorisée.")
-
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    previous = await db.spv_files.find({
-        "owner_id": user["id"], "created_at": {"$gte": cutoff},
-    }).to_list(1000)
-    used = sum(int(row.get("size") or 0) for row in previous)
-    if len(previous) >= 100 or used + size > MAX_DAILY:
-        raise HTTPException(429, "Le quota quotidien de fichiers est atteint.")
+    if size <= 0:
+        raise HTTPException(400, "Le sticker enregistré est vide.")
 
     new_id = identifier()
     source_path = (PACK_ROOT / (fid.removeprefix("pack-") + ".png")) if builtin else upload_root() / source["id"]
@@ -198,10 +191,12 @@ async def copy_sticker(fid: str, body: CopyStickerIn, request: Request, user=Dep
         await db.spv_files.insert_one(copied)
     except r2.R2NotConfigured:
         raise HTTPException(503, "Le stockage R2 du Chat n’est pas configuré sur le serveur.")
-    except Exception:
+    except Exception as error:
         try:
             await asyncio.to_thread(r2.delete_upload, new_id)
         except Exception:
             pass
+        if is_storage_capacity_error(error):
+            raise HTTPException(507, STORAGE_FULL_MESSAGE) from None
         raise
     return attachment(copied)

@@ -2,7 +2,7 @@
 
 Features:
   ▸ One private conversation per user (created lazily on first message).
-  ▸ Text + image attachments (base64 data-URLs, max 800 KB per image, up to 4 per msg).
+  ▸ Text + image attachments (base64 data-URLs, up to 4 per message).
   ▸ Delivery ticks : sent → delivered → read (blue).
   ▸ Admin presence : heartbeat every 30s, "online" if last_seen < 90s.
   ▸ Push notifications to every admin on new user message; to the user on admin reply.
@@ -65,8 +65,6 @@ async def require_chat_enabled(request: Request):
 
 MAX_TEXT_LEN = 4000
 MAX_IMAGES = 4
-MAX_IMAGE_BYTES = 800 * 1024        # 800 KB per image after base64 decode
-MAX_AUDIO_BYTES = 2 * 1024 * 1024   # 2 MB per voice note after base64 decode
 RATE_LIMIT_WINDOW_SECS = 60
 RATE_LIMIT_MAX_MSGS = 15            # per user per window (both roles)
 ONLINE_WINDOW_SECS = 90
@@ -106,18 +104,16 @@ AUDIO_URL_RE = re.compile(
 
 
 def _validate_images(images: List[str]) -> List[str]:
-    """Return cleaned data-urls. Rejects invalid formats and oversized payloads."""
+    """Return cleaned data-urls after validating their format and encoding."""
     out: List[str] = []
     for idx, du in enumerate((images or [])[:MAX_IMAGES]):
         m = DATA_URL_RE.match(du.strip())
         if not m:
             raise HTTPException(400, f"Image {idx + 1} : format invalide (attendu data:image/*;base64,...).")
         try:
-            raw = base64.b64decode(m.group(2), validate=True)
+            base64.b64decode(m.group(2), validate=True)
         except Exception:
             raise HTTPException(400, f"Image {idx + 1} : encodage base64 invalide.")
-        if len(raw) > MAX_IMAGE_BYTES:
-            raise HTTPException(400, f"Image {idx + 1} : taille max 800 KB dépassée.")
         out.append(du)
     return out
 
@@ -129,11 +125,9 @@ def _validate_audio(audio: Optional[str]) -> Optional[str]:
     if not m:
         raise HTTPException(400, "Message vocal : format invalide (attendu data:audio/*;base64,...).")
     try:
-        raw = base64.b64decode(m.group(2), validate=True)
+        base64.b64decode(m.group(2), validate=True)
     except Exception:
         raise HTTPException(400, "Message vocal : encodage base64 invalide.")
-    if len(raw) > MAX_AUDIO_BYTES:
-        raise HTTPException(400, "Message vocal : taille max 2 MB dépassée.")
     return audio.strip()
 
 

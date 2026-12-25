@@ -4,6 +4,7 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import PurePosixPath
 import re
+from typing import BinaryIO
 from zipfile import BadZipFile, ZipFile
 
 APK_CONTENT_TYPE = "application/vnd.android.package-archive"
@@ -15,35 +16,53 @@ class InvalidApk(ValueError):
     """The upload is not structurally recognizable as an installable APK."""
 
 
-def _has_v2_or_v3_signature(data: bytes, archive: ZipFile) -> bool:
+def _has_v2_or_v3_signature(data: BinaryIO, archive: ZipFile) -> bool:
     # APK Signing Blocks are placed immediately before the ZIP central
     # directory. Checking both size fields and the footer avoids accepting
     # an unrelated occurrence of the magic string elsewhere in the file.
     central_directory = archive.start_dir
     footer_start = central_directory - 24
-    if footer_start < 0 or data[central_directory - 16:central_directory] != _APK_SIGNATURE_MAGIC:
+    if footer_start < 0:
         return False
+    position = data.tell()
+    try:
+        data.seek(central_directory - 16)
+        if data.read(16) != _APK_SIGNATURE_MAGIC:
+            return False
+        data.seek(footer_start)
+        block_size = int.from_bytes(data.read(8), "little")
+        block_start = central_directory - block_size - 8
+        if block_size < 24 or block_start < 0 or block_start + 8 > footer_start:
+            return False
+        data.seek(block_start)
+        leading_size = int.from_bytes(data.read(8), "little")
+    finally:
+        data.seek(position)
 
-    block_size = int.from_bytes(data[footer_start:central_directory - 16], "little")
-    block_start = central_directory - block_size - 8
     if block_size < 24 or block_start < 0 or block_start + 8 > footer_start:
         return False
-    leading_size = int.from_bytes(data[block_start:block_start + 8], "little")
     return leading_size == block_size
 
 
-def validate_apk(data: bytes) -> None:
-    """Raise a clear error unless bytes look like a signed Android package.
+def validate_apk(data: bytes | BinaryIO) -> None:
+    """Raise a clear error unless the stream looks like a signed Android package.
 
     This checks the APK ZIP structure, Android binary manifest, app code or
     native payload, and a v1/v2/v3 signing marker. It does not replace a full
     cryptographic `apksigner verify` run, which is not installed on the VPS.
     """
-    if not data:
+    source = BytesIO(data) if isinstance(data, bytes) else data
+    try:
+        source.seek(0, 2)
+        is_empty = source.tell() == 0
+        source.seek(0)
+    except (AttributeError, OSError):
+        raise InvalidApk("Le fichier APK ne peut pas être lu.") from None
+    if is_empty:
         raise InvalidApk("Le fichier APK est vide.")
 
     try:
-        archive = ZipFile(BytesIO(data))
+        archive = ZipFile(source)
     except (BadZipFile, OSError, ValueError):
         raise InvalidApk("Le fichier n’est pas une archive APK valide.") from None
 
@@ -72,7 +91,7 @@ def validate_apk(data: bytes) -> None:
             base = PurePosixPath(name).name
             if not re.fullmatch(r"classes(?:\d+)?\.dex", base):
                 continue
-            if info.file_size < 8 or info.file_size > 100 * 1024 * 1024:
+            if info.file_size < 8:
                 continue
             try:
                 with archive.open(info) as stream:
@@ -97,7 +116,7 @@ def validate_apk(data: bytes) -> None:
             and info.file_size > 0
             for name, info in files.items()
         )
-        if not has_v1_signature and not _has_v2_or_v3_signature(data, archive):
+        if not has_v1_signature and not _has_v2_or_v3_signature(source, archive):
             raise InvalidApk("L’APK n’est pas signé. Importez le fichier APK de production signé.")
 
 
