@@ -38,7 +38,12 @@ function drawCroppedFrame(
   context.restore();
 }
 
-export async function makeEditedVideo(file: File, edit: MediaEdit, hd: boolean): Promise<File> {
+export async function makeEditedVideo(
+  file: File,
+  edit: MediaEdit,
+  hd: boolean,
+  maxOutputBytes: number | null = CHAT_FILE_LIMIT,
+): Promise<File> {
   if (typeof document === "undefined" || typeof window === "undefined") return file;
   if (!videoNeedsProcessing(edit, hd)) return file;
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -121,8 +126,13 @@ export async function makeEditedVideo(file: File, edit: MediaEdit, hd: boolean):
     const mimeType = mimeCandidates.find(type => MediaRecorder.isTypeSupported(type));
     if (!mimeType) throw new Error("Aucun format vidéo réencodable n’est pris en charge par ce navigateur.");
     const audioBitrate = hd ? 128_000 : 96_000;
-    const uploadBudgetBitrate = CHAT_FILE_LIMIT * 8 * 0.82 / Math.max(1, video.duration);
-    const videoBitrate = Math.max(256_000, Math.min(hd ? 6_000_000 : 2_500_000, uploadBudgetBitrate - audioBitrate));
+    const outputBudgetBitrate = maxOutputBytes === null
+      ? Number.POSITIVE_INFINITY
+      : maxOutputBytes * 8 * 0.82 / Math.max(1, video.duration);
+    const videoBitrate = Math.max(
+      256_000,
+      Math.min(hd ? 6_000_000 : 2_500_000, outputBudgetBitrate - audioBitrate),
+    );
     recorder = new MediaRecorder(canvasStream, {
       mimeType,
       videoBitsPerSecond: videoBitrate,

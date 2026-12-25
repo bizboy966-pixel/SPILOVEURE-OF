@@ -127,6 +127,7 @@ def begin_upload(
     kind: str,
     protected_video: bool = False,
     max_size_bytes: int | None = None,
+    enforce_configured_max: bool = True,
 ) -> dict:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -148,7 +149,10 @@ def begin_upload(
     if size < 1:
         raise ValueError("Le fichier est vide.")
 
-    max_bytes = max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
+    max_bytes = (
+        max(0, int(os.environ.get("MAX_CONTENT_UPLOAD_BYTES", "0") or 0))
+        if enforce_configured_max else 0
+    )
     if max_size_bytes is not None:
         max_bytes = min(max_bytes, max_size_bytes) if max_bytes else max_size_bytes
     if max_bytes and size > max_bytes:
@@ -295,12 +299,12 @@ def complete_upload(
         part = directory / "upload.part"
         if not part.is_file() or part.stat().st_size != meta["size"]:
             raise ValueError("Le fichier reçu est incomplet.")
-        if require_video_signature:
+        if require_video_signature and meta.get("kind") == "video":
             with part.open("rb") as stream:
                 signature = stream.read(12)
             is_mp4_family = len(signature) >= 8 and signature[4:8] == b"ftyp"
             is_webm = signature.startswith(b"\x1a\x45\xdf\xa3")
-            if meta.get("kind") != "video" or not (is_mp4_family or is_webm):
+            if not (is_mp4_family or is_webm):
                 raise ValueError("Le contenu reçu n’est pas une vidéo MP4, MOV, M4V ou WebM valide.")
 
         stored_name = f"media-{meta['id']}{meta['extension']}"

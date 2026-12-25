@@ -14,13 +14,15 @@ Pricing is fully managed via `db.ads_pricing` (single doc). No hardcoded values.
 """
 from __future__ import annotations
 
+import asyncio
+import errno
 import os
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
@@ -31,6 +33,14 @@ from object_storage import is_enabled as _obj_enabled, put_upload as _obj_put
 from feature_flags import is_enabled as feature_enabled
 from finance_tracking import credit_profit_balance
 from upload_paths import UPLOADS_DIR, write_upload
+from upload_sessions import (
+    CHUNK_SIZE_BYTES,
+    UploadCapacityError,
+    begin_upload,
+    complete_upload,
+    verify_upload_owner,
+    write_upload_chunk,
+)
 
 
 ALLOWED_IMAGE = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -53,6 +63,14 @@ class AdCreate(BaseModel):
     video_url: Optional[str] = None
     description: str = Field(..., min_length=1, max_length=2000)
     media_type: str = Field(default="video", pattern="^(video|poster)$")
+
+
+class AdMediaUploadSessionIn(BaseModel):
+    filename: str
+    size: int = Field(gt=0)
+    last_modified: int = Field(default=0, ge=0)
+    fingerprint: str = Field(default="", max_length=64, pattern="^[a-f0-9]*$")
+    kind: Literal["image", "video"]
 
 
 class AdAudience(BaseModel):
@@ -172,6 +190,141 @@ async def user_upload_file(
         "filename": out_name,
         "size": total,
         "content_type": content_type,
+    }
+
+
+def _ad_upload_owner_id(user: dict) -> str:
+    owner_id = str(user.get("id") or user.get("_id") or "")
+    if not owner_id:
+        raise HTTPException(401, "Session utilisateur invalide.")
+    return owner_id
+
+
+@public.post("/user/uploads/sessions")
+async def begin_ad_media_upload(
+    data: AdMediaUploadSessionIn,
+    user=Depends(get_current_user),
+):
+    extension = Path(data.filename).suffix.lower()
+    allowed = ALLOWED_IMAGE if data.kind == "image" else ALLOWED_VIDEO
+    if extension not in allowed:
+        raise HTTPException(415, f"Format non autorisé pour {data.kind}.")
+
+    try:
+        return await asyncio.to_thread(
+            begin_upload,
+            root=UPLOADS_DIR,
+            owner_id=_ad_upload_owner_id(user),
+            filename=data.filename,
+            size=data.size,
+            last_modified=data.last_modified,
+            fingerprint=data.fingerprint,
+            kind=data.kind,
+            protected_video=False,
+            enforce_configured_max=False,
+        )
+    except UploadCapacityError as error:
+        raise HTTPException(507, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError as error:
+        log.exception("could not create ad media upload session")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(507, "L’espace disque disponible ne permet pas de préparer ce fichier.") from None
+        raise HTTPException(503, "Impossible de préparer le stockage du fichier.") from None
+
+
+@public.put("/user/uploads/sessions/{session_id}/chunks/{index}")
+async def upload_ad_media_chunk(
+    session_id: str,
+    index: int,
+    request: Request,
+    user=Depends(get_current_user),
+):
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > CHUNK_SIZE_BYTES:
+                raise HTTPException(413, "Bloc d’envoi trop volumineux.")
+        except ValueError:
+            raise HTTPException(400, "Taille de bloc invalide.") from None
+
+    owner_id = _ad_upload_owner_id(user)
+    try:
+        await asyncio.to_thread(
+            verify_upload_owner,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=owner_id,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+
+    chunk_data = bytearray()
+    async for body_part in request.stream():
+        if len(chunk_data) + len(body_part) > CHUNK_SIZE_BYTES:
+            raise HTTPException(413, "Bloc d’envoi trop volumineux.")
+        chunk_data.extend(body_part)
+    try:
+        return await asyncio.to_thread(
+            write_upload_chunk,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=owner_id,
+            index=index,
+            data=bytes(chunk_data),
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except OSError as error:
+        log.exception("could not write ad media upload chunk")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(
+                507,
+                "L’espace libre du serveur est insuffisant pour poursuivre. Libérez de l’espace, puis réessayez.",
+            ) from None
+        raise HTTPException(503, "Échec de l’écriture du bloc sur le serveur.") from None
+
+
+@public.post("/user/uploads/sessions/{session_id}/complete")
+async def complete_ad_media_upload(
+    session_id: str,
+    user=Depends(get_current_user),
+):
+    try:
+        result = await asyncio.to_thread(
+            complete_upload,
+            root=UPLOADS_DIR,
+            session_id=session_id,
+            owner_id=_ad_upload_owner_id(user),
+            require_video_signature=True,
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Session d’envoi introuvable ou expirée.") from None
+    except PermissionError:
+        raise HTTPException(403, "Cette session d’envoi ne vous appartient pas.") from None
+    except ValueError as error:
+        status = 415 if "vidéo" in str(error).lower() else 400
+        raise HTTPException(status, str(error)) from None
+    except OSError as error:
+        log.exception("could not finalize ad media upload")
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}:
+            raise HTTPException(
+                507,
+                "L’espace disque disponible ne permet pas de finaliser le fichier.",
+            ) from None
+        raise HTTPException(503, "Le fichier n’a pas pu être finalisé sur le serveur.") from None
+    return {
+        "url": result["url"],
+        "filename": result["stored_as"],
+        "size": result["size"],
+        "content_type": result["content_type"],
     }
 
 

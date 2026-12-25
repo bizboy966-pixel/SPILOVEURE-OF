@@ -741,8 +741,8 @@ export const fr: Record<string, string> = {
 
   "landing.footer.copy": "© 2026 SPILOVEURE. Tous droits réservés.",
   "landing.footer.tagline": "Ensemble vers la réussite.",
-  "ads.form_title_poster": "🖼 Nouvelle affiche publicitaire",
-  "ads.form_title_video": "🎥 Nouvelle vidéo publicitaire",
+  "ads.form_title_poster": "Nouvelle affiche publicitaire",
+  "ads.form_title_video": "Nouvelle vidéo publicitaire",
   "ads.select_country": "Sélectionnez au moins un pays.",
   "ads.invalid_age": "Tranche d'âge invalide.",
   "ads.copied": "Adresse copiée ✅",
@@ -1961,8 +1961,8 @@ export const en: Record<string, string> = {
 
   "landing.footer.copy": "© 2026 SPILOVEURE. All rights reserved.",
   "landing.footer.tagline": "Together toward success.",
-  "ads.form_title_poster": "🖼 New ad poster",
-  "ads.form_title_video": "🎥 New video ad",
+  "ads.form_title_poster": "New ad poster",
+  "ads.form_title_video": "New video ad",
   "ads.select_country": "Select at least one country.",
   "ads.invalid_age": "Invalid age range.",
   "ads.copied": "Address copied ✅",
