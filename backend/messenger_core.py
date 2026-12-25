@@ -1,6 +1,7 @@
 """Isolated community messenger. Never reads/writes legacy support collections."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import uuid
@@ -188,8 +189,12 @@ async def privacy_rule_allows(db, owner_id, viewer_id, key, settings_doc=None):
 
 async def people_views(db, users, viewer_id=None):
     ids = [user["id"] for user in users]
-    settings = {row["user_id"]: row async for row in db.spv_settings.find({"user_id": {"$in": ids}})}
-    presence = {row["user_id"]: row async for row in db.spv_presence.find({"user_id": {"$in": ids}})}
+    settings_rows, presence_rows = await asyncio.gather(
+        db.spv_settings.find({"user_id": {"$in": ids}}).to_list(None),
+        db.spv_presence.find({"user_id": {"$in": ids}}).to_list(None),
+    )
+    settings = {row["user_id"]: row for row in settings_rows}
+    presence = {row["user_id"]: row for row in presence_rows}
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=70)).isoformat()
     result = []
     for user in users:
@@ -218,26 +223,31 @@ async def people_views(db, users, viewer_id=None):
 
 
 async def conversation_view(db, conv, uid):
-    pref = await db.spv_preferences.find_one({"user_id": uid, "conversation_id": conv["id"]}) or {}
-    users = await db.users.find(
-        {"id": {"$in": conv["members"]}},
-        {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1, "last_login_at": 1, "updated_at": 1},
-    ).to_list(200)
-    profiles = await people_views(db, users, uid)
     expiry_filter = {"$or": [
         {"expires_at": {"$exists": False}}, {"expires_at": None},
         {"expires_at": {"$gt": datetime.now(timezone.utc)}},
     ]}
-    last = await db.spv_messages.find_one(
-        {"conversation_id": conv["id"], "deleted": False, "hidden_for": {"$nin": [uid]}, **expiry_filter},
-        sort=[("created_at", -1), ("id", -1)],
+    pref, users, last = await asyncio.gather(
+        db.spv_preferences.find_one({"user_id": uid, "conversation_id": conv["id"]}),
+        db.users.find(
+            {"id": {"$in": conv["members"]}},
+            {"id": 1, "username": 1, "chat_username": 1, "avatar_url": 1, "profile_photo": 1, "last_login_at": 1, "updated_at": 1},
+        ).to_list(200),
+        db.spv_messages.find_one(
+            {"conversation_id": conv["id"], "deleted": False, "hidden_for": {"$nin": [uid]}, **expiry_filter},
+            sort=[("created_at", -1), ("id", -1)],
+        ),
     )
-    unread = await db.spv_messages.count_documents({
-        "conversation_id": conv["id"], "sender_id": {"$ne": uid},
-        "created_at": {"$gt": pref.get("read_at", "")}, "deleted": False,
-        "hidden_for": {"$nin": [uid]},
-        **expiry_filter,
-    })
+    pref = pref or {}
+    unread, profiles = await asyncio.gather(
+        db.spv_messages.count_documents({
+            "conversation_id": conv["id"], "sender_id": {"$ne": uid},
+            "created_at": {"$gt": pref.get("read_at", "")}, "deleted": False,
+            "hidden_for": {"$nin": [uid]},
+            **expiry_filter,
+        }),
+        people_views(db, users, uid),
+    )
     is_saved = bool(conv.get("is_saved") or conv.get("kind") == "saved")
     title = "Messages enregistrés" if is_saved else conv["title"]
     if conv["kind"] == "private" and not is_saved:

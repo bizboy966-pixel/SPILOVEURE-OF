@@ -9,6 +9,7 @@ import {
 } from "./offlineCache";
 import { sortConversations } from "./conversationOrder";
 import { loadConversationPages, mergeConversationRows } from "./conversationPagination";
+import { createRealtimeRefreshScheduler } from "./realtimeRefresh";
 
 const PRELOAD_CONVERSATION_LIMIT = 8;
 const PRELOAD_CONCURRENCY = 1;
@@ -229,6 +230,10 @@ export function useConversations(currentUserId?: string) {
   useEffect(() => {
     if (!currentUserId || typeof WebSocket === "undefined") return;
     let stopped = false, socket: WebSocket | null = null, timer: ReturnType<typeof setTimeout>, attempt = 0;
+    const realtimeRefresh = createRealtimeRefreshScheduler(
+      () => { if (!stopped) void refresh(); },
+      () => { if (!stopped) setVersion(v => v + 1); },
+    );
     const connect = async () => {
       try {
         const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
@@ -270,12 +275,12 @@ export function useConversations(currentUserId?: string) {
               }
               return;
             }
-            if (["message", "updated", "delivered", "message_played"].includes(data.type)) setVersion(v => v + 1);
-            if (["message", "updated", "read", "delivered", "message_played", "presence", "profile"].includes(data.type)) refresh();
+            const updatesThread = ["message", "updated", "delivered", "message_played", "profile"].includes(data.type);
+            const updatesInbox = ["message", "updated", "read", "delivered", "message_played", "presence", "profile"].includes(data.type);
+            if (updatesInbox) realtimeRefresh.schedule(updatesThread);
             if (data.type === "feed" || data.type === "status" || data.type === "profile") {
               setFeedVersion(v => v + 1);
             }
-            if (data.type === "profile") setVersion(v => v + 1);
           } catch { /* ignore malformed event */ }
         };
         socket.onclose = event => {
@@ -300,7 +305,7 @@ export function useConversations(currentUserId?: string) {
     const focus = () => { setVersion(v => v + 1); refresh(); };
     if (Platform.OS === "web" && typeof window !== "undefined") window.addEventListener("focus", focus);
     return () => {
-      stopped = true; clearTimeout(timer); socket?.close(); sub.remove();
+      stopped = true; clearTimeout(timer); realtimeRefresh.cancel(); socket?.close(); sub.remove();
       if (Platform.OS === "web" && typeof window !== "undefined") window.removeEventListener("focus", focus);
       Object.values(typingTimers.current).forEach(clearTimeout);
       typingTimers.current = {};

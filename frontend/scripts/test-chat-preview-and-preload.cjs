@@ -166,7 +166,9 @@ test("Chat list restores per-context scroll and keeps its floating tabs and cent
   const screen = fs.readFileSync(path.join(frontendRoot, "src/messenger/MessengerScreen.tsx"), "utf8");
   assert.match(screen, /storage\.getItem<ConversationListScrollState>\(/);
   assert.match(screen, /storage\.setItem\(pending\.key, pending\.scrollState\)/);
-  assert.match(screen, /ref=\{conversationListScrollRef\} onScroll=\{saveConversationListScroll\}/);
+  assert.match(screen, /ref=\{conversationListScrollRef\}/);
+  assert.match(screen, /onScroll=\{saveConversationListScroll\}/);
+  assert.match(screen, /scrollToOffset\(\{ offset, animated: false \}\)/);
   assert.match(screen, /onScrollBeginDrag=\{markConversationListUserScroll\}/);
   assert.match(screen, /conversationListUserScrolledKey\.current !== conversationListScrollKey/);
   assert.match(screen, /onContentSizeChange=\{restoreConversationListScroll\}/);
@@ -224,7 +226,7 @@ test("Chat navigation stays vertically centered and leaves room for the raised n
   assert.match(transition, /chatLogoLabel\}>Accueil<\/Text>/);
   assert.match(styles, /fab:\s*\{[^}]*bottom:\s*102,\s*width:\s*42,\s*height:\s*42/);
   assert.match(screen, /useSafeAreaInsets\(\)/);
-  assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 220 \+ bottomInset \}\} testID="messenger-conversation-list"/);
+  assert.match(screen, /contentContainerStyle=\{\{ paddingBottom: 220 \+ bottomInset \}\}[\s\S]{0,80}testID="messenger-conversation-list"/);
   assert.match(screen, /style=\{\[styles\.fab,\s*\{ bottom: 102 \+ bottomInset \}\]\}/);
   assert.match(screen, /style=\{\[styles\.bottomDock,\s*\{ bottom: 10 \+ bottomInset \}\]\}/);
 
