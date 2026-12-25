@@ -1348,7 +1348,7 @@ function MarketplaceScreenInner() {
           </KeyboardAvoidingView>
         </View>
       </Modal>
-      {mainUser ? <BottomNav variant="docked" bottomInsetOverride={parentSafeAreaIncludesBottom ? 0 : undefined} onHeightChange={height => {
+      {mainUser ? <BottomNav bottomInsetOverride={parentSafeAreaIncludesBottom ? 0 : undefined} onHeightChange={height => {
         const clearance = height > 0 ? height : 0;
         setBottomNavHeight(previous => previous === clearance ? previous : clearance);
       }} /> : null}
@@ -1374,7 +1374,7 @@ function ActionButton({
 }
 
 const styles = StyleSheet.create({
-  header: { minHeight: 58, backgroundColor: "#000", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#292929", flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 10, zIndex: 2 },
+  header: { minHeight: 58, backgroundColor: theme.colors.primary, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 10, zIndex: 2 },
   headerButton: { width: 38, height: 38, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", alignItems: "center", justifyContent: "center" },
   headerTitle: { flex: 1, color: "#fff", fontWeight: "900", fontSize: 19 },
   searchInput: { flex: 1, height: 42, color: "#fff", fontSize: 15, outlineStyle: "none" as any },
@@ -1383,7 +1383,7 @@ const styles = StyleSheet.create({
   noticeError: { backgroundColor: "#a62e3d" },
   noticeText: { flex: 1, color: "#fff", fontSize: 12, fontWeight: "700", lineHeight: 17 },
   viewportRoot: { flex: 1, minHeight: 0, backgroundColor: "#000" },
-  feedArea: { flex: 1, backgroundColor: "#000" },
+  feedArea: { flex: 1, backgroundColor: "#000", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#292929" },
   feedAreaClip: { minHeight: 0, overflow: "hidden" },
   feedPage: { width: "100%", maxWidth: 680, alignSelf: "center", overflow: "hidden", backgroundColor: "#000", position: "relative" },
   mediaStage: { flex: 1, minHeight: 220, position: "relative", overflow: "hidden", backgroundColor: "#000" },
