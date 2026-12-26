@@ -18,39 +18,65 @@ function normalizeHostname(hostname: string): string {
   return hostname.toLowerCase().replace(/\.$/, "");
 }
 
-function firstParamValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
-  return "";
-}
-
 export function getUserSubdomainDestination(hostname: string | null | undefined): string | null {
   if (typeof hostname !== "string") return null;
   const normalized = normalizeHostname(hostname);
   return USER_SUBDOMAIN_DESTINATIONS[normalized] || null;
 }
 
-export function getUserSubdomainHostForRoute(
-  segments: readonly string[],
-  params?: { source?: unknown; returnTo?: unknown },
-): string | null {
+export function getUserSubdomainHostForRoute(segments: readonly string[]): string | null {
   const routeSegments = segments.map((segment) => segment.toLowerCase());
-  const source = firstParamValue(params?.source).toLowerCase();
-  const returnTo = firstParamValue(params?.returnTo)
-    .toLowerCase()
-    .replace(/%2f/g, "/");
-
-  if (
-    routeSegments.includes("messenger")
-    || source === "chat"
-    || /^\/(?:\(app\)\/)?messenger(?:[/?#]|$)/.test(returnTo)
-    || returnTo.includes("source=chat")
-  ) {
-    return CHAT_SUBDOMAIN_HOST;
-  }
-
+  if (routeSegments.includes("messenger")) return CHAT_SUBDOMAIN_HOST;
   if (routeSegments.includes("withdrawal")) return WITHDRAWAL_SUBDOMAIN_HOST;
   return null;
+}
+
+const IDENTITY_ROUTES = new Set(["(auth)", "account-access", "verify-email", "welcome"]);
+const NEXT_BY_HOST: Record<string, string> = {
+  [CHAT_SUBDOMAIN_HOST]: "chat",
+  [WITHDRAWAL_SUBDOMAIN_HOST]: "retrait",
+};
+
+/** Sign-in screens opened on a user subdomain belong to the main site. */
+export function getMainSiteIdentityUrl(
+  currentUrl: string,
+  segments: readonly string[],
+  route: string,
+): string | null {
+  if (!IDENTITY_ROUTES.has((segments[0] || "").toLowerCase())) return null;
+  try {
+    const current = new URL(currentUrl);
+    const next = NEXT_BY_HOST[normalizeHostname(current.hostname)];
+    if (!next || !route.startsWith("/") || route.startsWith("//")) return null;
+    const url = new URL(route, current);
+    url.protocol = "https:";
+    url.hostname = "spiloveure.org";
+    url.port = "";
+    url.searchParams.set("next", next);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Only the two known values of `next` are honoured: never an arbitrary URL. */
+export function getPostLoginDestination(next: unknown): string | null {
+  if (next === "chat") return "/messenger";
+  if (next === "retrait") return "/(app)/withdrawal";
+  return null;
+}
+
+/**
+ * The router's current route with its query. `window.location` can still show
+ * the previous page when a route effect runs, so it must not be used here.
+ */
+export function buildRoute(pathname: string, params: Record<string, unknown>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "string") query.set(key, value);
+  }
+  const search = query.toString();
+  return search ? `${pathname}?${search}` : pathname;
 }
 
 export function getUserSubdomainRedirectUrl(

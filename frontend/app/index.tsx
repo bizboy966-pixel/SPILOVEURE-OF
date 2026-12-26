@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRootNavigationState, useRouter } from "expo-router";
 import NewLandingPage from "@/src/components/landing-redesign/NewLandingPage";
 import { useAuth } from "@/src/auth";
 import { useChat } from "@/src/chat/ChatContext";
@@ -24,8 +24,11 @@ function ExpoIndex() {
   const { features, loading: featuresLoading } = useFeatures();
   const [showLanding, setShowLanding] = useState(false);
   const routed = useRef(false);
+  // Redirecting before the navigator is mounted throws and leaves a blank page.
+  const navigationReady = !!useRootNavigationState()?.key;
 
   useEffect(() => {
+    if (!navigationReady) return;
     const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
     if (isAdminConsoleHost(hostname)) {
       routed.current = true;
@@ -68,7 +71,7 @@ function ExpoIndex() {
       setShowLanding(true);
     })();
     return () => { active = false; };
-  }, [authLoading, chatLoading, chatUser, user, router, forceLanding]);
+  }, [authLoading, chatLoading, chatUser, user, router, forceLanding, navigationReady]);
 
   if (!showLanding) {
     return <View style={styles.loading}><ActivityIndicator color={theme.colors.primary} /></View>;

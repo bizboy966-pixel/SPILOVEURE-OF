@@ -1,9 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, Image,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRootNavigationState, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -15,21 +15,30 @@ import { armWelcomeSplash } from "@/src/components/WelcomeSplash";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
 import { isAdminConsoleHost } from "@/src/adminConsoleHost";
-import { getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
+import { getPostLoginDestination, getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
+import { getSharedToken } from "@/src/sharedSession";
 import { clearChatLogoutMarker } from "@/src/chat/chatLaunchState";
 
 export default function Login() {
   const { t } = useI18n();
   const router = useRouter();
-  const params = useLocalSearchParams<{ ref?: string }>();
+  const params = useLocalSearchParams<{ ref?: string; next?: string }>();
+  const nextDestination = getPostLoginDestination(params.next);
   const refCode = typeof params.ref === "string" ? params.ref : "";
   const landingHref = `/?showLanding=1${refCode ? `&ref=${encodeURIComponent(refCode)}` : ""}`;
-  const { signIn } = useAuth();
+  const { signIn, user } = useAuth();
+  const navigationReady = !!useRootNavigationState()?.key;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Already signed in here: go straight back to the Chat or withdrawal page.
+  useEffect(() => {
+    if (!navigationReady || !nextDestination || !user || !getSharedToken()) return;
+    router.replace(nextDestination as any);
+  }, [navigationReady, nextDestination, user, router]);
 
   const submit = async () => {
     setErr(null);
@@ -39,7 +48,7 @@ export default function Login() {
       await api.get("/auth/me");
       armWelcomeSplash();
       const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
-      const userDestination = getUserSubdomainDestination(hostname);
+      const userDestination = getUserSubdomainDestination(hostname) || nextDestination;
       if (userDestination === "/messenger") await clearChatLogoutMarker();
       const destination = isAdminConsoleHost(hostname)
         ? "/admin-entry"

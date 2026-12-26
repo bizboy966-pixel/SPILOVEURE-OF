@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter, useSegments } from "expo-router";
+import { Stack, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, View } from "react-native";
 import { useAuth } from "@/src/auth";
@@ -14,7 +14,7 @@ import { ActivationProvider } from "@/src/components/ActivationGuard";
 import { NavigationTransitionProvider } from "@/src/messenger/NavigationTransition";
 import { api } from "@/src/api";
 import { BottomNavClearanceProvider } from "@/src/components/BottomNavClearance";
-import { getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
+import { buildRoute, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 /**
  * v27c (2026-02-14) — activation flow rétabli.
@@ -43,9 +43,7 @@ export default function AppLayout() {
   const { lang, setLang, ready: languageReady, hasLocalPreference } = useI18n();
   const router = useRouter();
   const segments = useSegments() as string[];
-  const routeParams = useLocalSearchParams();
-  const routeSource = Array.isArray(routeParams.source) ? routeParams.source[0] : routeParams.source;
-  const routeReturnTo = Array.isArray(routeParams.returnTo) ? routeParams.returnTo[0] : routeParams.returnTo;
+  const route = buildRoute(usePathname(), useGlobalSearchParams());
   const [communityDone, setCommunityDone] = useState(false);
   const [announcementsDone, setAnnouncementsDone] = useState(false);
   const [payChatStatus, setPayChatStatus] = useState<"idle" | "checking" | "done">("idle");
@@ -78,10 +76,10 @@ export default function AppLayout() {
   const isMessenger = currentSeg === "messenger";
   const isDashboard = inAppGroup && currentSeg === "dashboard";
   const subdomainTargetHost = Platform.OS === "web" && typeof window !== "undefined"
-    ? getUserSubdomainHostForRoute(segments, { source: routeSource, returnTo: routeReturnTo })
+    ? getUserSubdomainHostForRoute(segments)
     : null;
   const subdomainRedirectUrl = subdomainTargetHost && typeof window !== "undefined"
-    ? getUserSubdomainRedirectUrl(window.location.href, subdomainTargetHost)
+    ? getUserSubdomainRedirectUrl(window.location.href, subdomainTargetHost, route)
     : null;
 
   useEffect(() => {

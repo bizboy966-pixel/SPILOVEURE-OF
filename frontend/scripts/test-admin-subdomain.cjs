@@ -37,8 +37,22 @@ assert.equal(getUserSubdomainDestination("adminbiz.spiloveure.org"), null);
 assert.equal(getUserSubdomainDestination("spiloveure.org"), null);
 assert.equal(getUserSubdomainDestination("chat.spiloveure.org.attacker.test"), null);
 assert.equal(getUserSubdomainHostForRoute(["(app)", "messenger"]), "chat.spiloveure.org");
-assert.equal(getUserSubdomainHostForRoute(["(auth)", "verify-email"], { returnTo: "/messenger" }), "chat.spiloveure.org");
-assert.equal(getUserSubdomainHostForRoute(["(auth)", "account-access"], { source: "chat" }), "chat.spiloveure.org");
+assert.equal(getUserSubdomainHostForRoute(["(auth)", "login"]), null);
+assert.equal(getUserSubdomainHostForRoute(["account-access"]), null);
+const { getMainSiteIdentityUrl, getPostLoginDestination } = subdomainModule.exports;
+assert.equal(
+  getMainSiteIdentityUrl("https://retrait.spiloveure.org/withdrawal", ["(auth)", "login"], "/login"),
+  "https://spiloveure.org/login?next=retrait",
+);
+assert.equal(
+  getMainSiteIdentityUrl("https://chat.spiloveure.org/messenger", ["account-access"], "/account-access?source=chat"),
+  "https://spiloveure.org/account-access?source=chat&next=chat",
+);
+assert.equal(getMainSiteIdentityUrl("https://spiloveure.org/login", ["(auth)", "login"], "/login"), null);
+assert.equal(getMainSiteIdentityUrl("https://adminbiz.spiloveure.org/login", ["(auth)", "login"], "/login"), null);
+assert.equal(getMainSiteIdentityUrl("https://chat.spiloveure.org/messenger", ["(app)", "messenger"], "/messenger"), null);
+assert.equal(getPostLoginDestination("chat"), "/messenger");
+assert.equal(getPostLoginDestination("https://attacker.test"), null);
 assert.equal(getUserSubdomainHostForRoute(["(app)", "withdrawal"]), "retrait.spiloveure.org");
 assert.equal(getUserSubdomainHostForRoute(["(app)", "dashboard"]), null);
 assert.equal(
@@ -91,6 +105,8 @@ const messenger = read("backend/messenger.py");
 assert.match(rootLayout, /isAdminConsoleHost\(window\.location\.hostname\)/);
 assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments\)/);
 assert.match(rootLayout, /getUserSubdomainHostForRoute\(segments/);
+// Redirecting before the navigator mounts left every subdomain blank.
+assert.match(rootLayout, /!navigationReady \|\|/);
 assert.match(rootLayout, /getUserSubdomainRedirectUrl\(window\.location\.href/);
 assert.match(appLayout, /getUserSubdomainHostForRoute\(segments/);
 assert.match(appLayout, /window\.location\.replace\(subdomainRedirectUrl\)/);

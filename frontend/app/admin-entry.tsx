@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useRootNavigationState, useRouter } from "expo-router";
 import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { useAuth } from "@/src/auth";
 import { getAdminStepUpToken, setAdminStepUpToken } from "@/src/api";
@@ -13,8 +13,10 @@ export default function AdminEntry() {
   const [gateVisible, setGateVisible] = useState(false);
   const [denied, setDenied] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  const navigationReady = !!useRootNavigationState()?.key;
 
   useEffect(() => {
+    if (!navigationReady) return;
     const hostname = Platform.OS === "web" && typeof window !== "undefined"
       ? window.location.hostname
       : "";
@@ -37,7 +39,7 @@ export default function AdminEntry() {
       return;
     }
     setGateVisible(true);
-  }, [loading, router, user]);
+  }, [loading, navigationReady, router, user]);
 
   const returnToMainSite = () => {
     if (Platform.OS === "web" && typeof window !== "undefined") {

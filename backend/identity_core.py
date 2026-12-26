@@ -23,6 +23,34 @@ CHAT_SESSION_ACTIVE_WINDOW = timedelta(minutes=2)
 CHAT_SESSION_HEARTBEAT_SECONDS = 30
 
 
+SHARED_COOKIE_HOSTS = {
+    "spiloveure.org", "www.spiloveure.org", "chat.spiloveure.org", "retrait.spiloveure.org",
+}
+
+
+def cookie_domain(request):
+    """Share Chat cookies across user addresses; never from the admin console."""
+    host = request.headers.get("host", "").split(":")[0].lower().rstrip(".")
+    return "spiloveure.org" if host in SHARED_COOKIE_HOSTS else None
+
+
+def set_chat_cookie(request, response, name, value, max_age):
+    options = {"path": "/api/", "secure": cookie_secure(request), "httponly": True, "samesite": "lax"}
+    domain = cookie_domain(request)
+    if domain:
+        # Drop the older host-only cookie so it cannot shadow the shared one.
+        response.delete_cookie(name, **options)
+    response.set_cookie(name, value, max_age=max_age, domain=domain, **options)
+
+
+def drop_chat_cookie(request, response, name):
+    options = {"path": "/api/", "secure": cookie_secure(request), "httponly": True, "samesite": "lax"}
+    response.delete_cookie(name, **options)
+    domain = cookie_domain(request)
+    if domain:
+        response.delete_cookie(name, domain=domain, **options)
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -323,10 +351,7 @@ async def ensure_chat_device(request: Request, response: Response, row, user):
         {"id": row["id"], "user_id": user["id"], "revoked": False},
         {"$set": {"device_id": device["id"]}},
     )
-    response.set_cookie(
-        DEVICE_COOKIE, device_secret, max_age=30 * 86400, httponly=True,
-        secure=cookie_secure(request), samesite="lax", path="/api/",
-    )
+    set_chat_cookie(request, response, DEVICE_COOKIE, device_secret, 30 * 86400)
     return device
 
 
@@ -470,13 +495,9 @@ async def establish_chat(request, response: Response, user):
             "created_at": timestamp, "expires_at": timestamp + 30 * DAY,
             "absolute_expires_at": timestamp + 90 * DAY, "revoked": False,
         })
-        response.set_cookie(
-            DEVICE_COOKIE, device_secret, max_age=30 * 86400, httponly=True,
-            secure=cookie_secure(request), samesite="lax", path="/api/",
-        )
+        set_chat_cookie(request, response, DEVICE_COOKIE, device_secret, 30 * 86400)
     await _mark_chat_opened(db, user["id"], timestamp)
-    response.set_cookie(COOKIE, secret, max_age=30 * 86400, httponly=True,
-                        secure=cookie_secure(request), samesite="lax", path="/api/")
+    set_chat_cookie(request, response, COOKIE, secret, 30 * 86400)
 
 
 async def renew_chat(request, response, row):
@@ -488,9 +509,7 @@ async def renew_chat(request, response, row):
         {"id": row["id"], "revoked": False}, {"$set": {"expires_at": expiry, "last_seen": now()}},
     )
     if request.cookies.get(COOKIE):
-        response.set_cookie(COOKIE, request.cookies[COOKIE],
-                            max_age=max(0, int((expiry - now()).total_seconds())),
-                            httponly=True, secure=cookie_secure(request), samesite="lax", path="/api/")
+        set_chat_cookie(request, response, COOKIE, request.cookies[COOKIE], max(0, int((expiry - now()).total_seconds())))
     device_secret = request.cookies.get(DEVICE_COOKIE, "")
     if device_secret:
         device = await request.app.state.db.identity_chat_devices.find_one({
@@ -505,8 +524,4 @@ async def renew_chat(request, response, row):
                 {"id": device["id"], "revoked": False},
                 {"$set": {"expires_at": device_expiry}},
             )
-            response.set_cookie(
-                DEVICE_COOKIE, device_secret,
-                max_age=max(0, int((device_expiry - now()).total_seconds())),
-                httponly=True, secure=cookie_secure(request), samesite="lax", path="/api/",
-            )
+            set_chat_cookie(request, response, DEVICE_COOKIE, device_secret, max(0, int((device_expiry - now()).total_seconds())))

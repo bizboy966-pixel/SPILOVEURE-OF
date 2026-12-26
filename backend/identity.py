@@ -16,7 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import create_access_token, hash_password, verify_password
 from email_delivery import MailUnavailable, VerificationEmailSender
 from identity_core import (
-    CHAT_SESSION_ACTIVE_WINDOW, COOKIE, DEVICE_COOKIE, MAX_CHAT_ACCOUNTS,
+    CHAT_SESSION_ACTIVE_WINDOW, COOKIE, DEVICE_COOKIE, drop_chat_cookie, MAX_CHAT_ACCOUNTS,
     bearer_identity, chat_device_for_request, check_origin, cookie_identity,
     cookie_secure, device_label, device_model_name, digest, ensure_chat_device,
     establish_chat, identity, now, rate_limit, remote_key, renew_chat, require_chat,
@@ -412,8 +412,8 @@ async def remove_chat_account(session_id: str, request: Request, response: Respo
     remaining = [value for value in device.get("session_ids", []) if value != session_id]
     if not remaining:
         await db.identity_chat_devices.delete_one({"id": device["id"]})
-        response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
-        response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        drop_chat_cookie(request, response, DEVICE_COOKIE)
+        drop_chat_cookie(request, response, COOKIE)
         return {"ok": True, "active_session_id": None}
 
     next_active = device.get("active_session_id")
@@ -426,8 +426,8 @@ async def remove_chat_account(session_id: str, request: Request, response: Respo
                 break
         if not next_active:
             await db.identity_chat_devices.delete_one({"id": device["id"]})
-            response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
-            response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+            drop_chat_cookie(request, response, DEVICE_COOKIE)
+            drop_chat_cookie(request, response, COOKIE)
             return {"ok": True, "active_session_id": None}
     await db.identity_chat_devices.update_one(
         {"id": device["id"]},
@@ -435,7 +435,7 @@ async def remove_chat_account(session_id: str, request: Request, response: Respo
          "$set": {"active_session_id": next_active}},
     )
     if session_id == device.get("active_session_id") and request.cookies.get(COOKIE):
-        response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        drop_chat_cookie(request, response, COOKIE)
     return {"ok": True, "active_session_id": next_active}
 
 
@@ -483,7 +483,7 @@ async def revoke_session(session_id: str, request: Request, response: Response, 
         remaining = [value for value in device.get("session_ids", []) if value != session_id]
         if not remaining:
             await db.identity_chat_devices.delete_one({"id": device["id"]})
-            response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+            drop_chat_cookie(request, response, DEVICE_COOKIE)
         else:
             active_session_id = device.get("active_session_id")
             if active_session_id == session_id:
@@ -498,7 +498,7 @@ async def revoke_session(session_id: str, request: Request, response: Response, 
                  "$set": {"active_session_id": active_session_id}},
             )
     if session_id == request.state.chat_session_id:
-        response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+        drop_chat_cookie(request, response, COOKIE)
     return {"ok": True}
 
 
@@ -516,8 +516,8 @@ async def logout_chat(request: Request, response: Response):
         await db.push_tokens.delete_many({"chat_session_id": {"$in": session_ids}})
         if device:
             await db.identity_chat_devices.delete_one({"id": device["id"]})
-    response.delete_cookie(COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
-    response.delete_cookie(DEVICE_COOKIE, path="/api/", secure=cookie_secure(request), httponly=True, samesite="lax")
+    drop_chat_cookie(request, response, COOKIE)
+    drop_chat_cookie(request, response, DEVICE_COOKIE)
     return {"ok": True}
 
 

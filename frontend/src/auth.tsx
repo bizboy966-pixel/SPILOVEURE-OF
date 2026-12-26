@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { storage } from "@/src/utils/storage";
 import { api, setAdminStepUpToken, setAuthToken, setUnauthorizedHandler } from "@/src/api";
+import { getSharedToken, isSharedSignedOut, markSharedSignedOut, setSharedToken } from "@/src/sharedSession";
 import { clearOfflineCatalogOwner, rememberOfflineCatalogOwner } from "@/src/media/publicCatalogCache";
 
 export type User = {
@@ -44,6 +45,13 @@ type Ctx = {
 
 const AuthContext = createContext<Ctx | null>(null);
 
+// An expired token signs out every address, but never overrides a newer
+// sign-in made on another one.
+async function dropRejectedSharedToken() {
+  const stored = await storage.secureGet("auth_token", "");
+  if (stored && stored === getSharedToken()) markSharedSignedOut();
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         e?.message === "The user aborted a request." ||
         e?.message === "Failed to fetch";
       if (status === 401) {
+        await dropRejectedSharedToken();
         setUser(null);
         setAuthToken(null);
         await storage.secureRemove("auth_token");
@@ -89,7 +98,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const tok = await storage.secureGet("auth_token", "");
+      let tok = (await storage.secureGet("auth_token", "")) as string;
+      const shared = getSharedToken();
+      if (isSharedSignedOut()) {
+        tok = "";
+        await storage.secureRemove("auth_token");
+      } else if (shared) {
+        tok = shared;
+        await storage.secureSet("auth_token", shared);
+      } else if (tok) {
+        setSharedToken(tok as string); // sign-in made before sharing existed
+      }
       if (tok) {
         setAuthToken(tok as string); // hydrate sync cache BEFORE first /auth/me
         await refresh();
@@ -110,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setAuthToken(null);
       // fire-and-forget — no need to block on storage flush
-      storage.secureRemove("auth_token").catch(() => {});
+      dropRejectedSharedToken().then(() => storage.secureRemove("auth_token")).catch(() => {});
       clearOfflineCatalogOwner().catch(() => {});
       if (typeof window !== "undefined") {
         const pathname = window.location.pathname;
@@ -137,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
     setAuthToken(r.access_token); // sync update BEFORE any subsequent request
     await storage.secureSet("auth_token", r.access_token);
+    setSharedToken(r.access_token);
     setUser(r.user);
     setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(r.user.id);
@@ -151,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
     setAuthToken(r.access_token);
     await storage.secureSet("auth_token", r.access_token);
+    setSharedToken(r.access_token);
     setUser(r.user);
     setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(r.user.id);
@@ -159,6 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     setAdminStepUpToken(null);
     setAuthToken(null);
+    markSharedSignedOut();
     await storage.secureRemove("auth_token");
     await clearOfflineCatalogOwner();
     setUser(null);
@@ -168,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAdminStepUpToken(null);
     setAuthToken(accessToken);
     await storage.secureSet("auth_token", accessToken);
+    setSharedToken(accessToken);
     setUser(nextUser);
     setAuthSuccessId((current) => current + 1);
     rememberOfflineCatalogOwner(nextUser.id);

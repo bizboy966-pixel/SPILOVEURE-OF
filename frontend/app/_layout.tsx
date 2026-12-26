@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter, useSegments } from "expo-router";
+import { Stack, useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { BackHandler, Platform } from "react-native";
@@ -21,7 +21,7 @@ import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigatio
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 import { initializePwaInstallEvents } from "@/src/pwaInstall";
 import { isAdminConsoleHost, isAllowedAdminConsoleRoute } from "@/src/adminConsoleHost";
-import { getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
+import { buildRoute, getMainSiteIdentityUrl, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 SplashScreen.preventAutoHideAsync();
 const CLIENT_BUILD_ID = process.env.EXPO_PUBLIC_BUILD_ID || "";
@@ -30,20 +30,25 @@ export default function RootLayout() {
   const [loaded, error] = useIconFonts();
   const router = useRouter();
   const segments = useSegments() as string[];
-  const routeParams = useLocalSearchParams();
-  const routeSource = Array.isArray(routeParams.source) ? routeParams.source[0] : routeParams.source;
-  const routeReturnTo = Array.isArray(routeParams.returnTo) ? routeParams.returnTo[0] : routeParams.returnTo;
   const isMessengerRoute = segments[segments.length - 1] === "messenger";
   const segmentPath = segments.join("/");
+  const route = buildRoute(usePathname(), useGlobalSearchParams());
+  const navigationReady = !!useRootNavigationState()?.key;
 
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
-    const targetHost = getUserSubdomainHostForRoute(segments, {
-      source: routeSource,
-      returnTo: routeReturnTo,
-    });
+    if (!navigationReady || Platform.OS !== "web" || typeof window === "undefined") return;
+    // Password and code forms live on the main site only, so that browsers save
+    // credentials under spiloveure.org.
+    const identityUrl = process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1"
+      ? getMainSiteIdentityUrl(window.location.href, segments, route)
+      : null;
+    if (identityUrl) {
+      window.location.replace(identityUrl);
+      return;
+    }
+    const targetHost = getUserSubdomainHostForRoute(segments);
     const redirectUrl = targetHost
-      ? getUserSubdomainRedirectUrl(window.location.href, targetHost)
+      ? getUserSubdomainRedirectUrl(window.location.href, targetHost, route)
       : null;
     if (redirectUrl) {
       window.location.replace(redirectUrl);
@@ -55,10 +60,11 @@ export default function RootLayout() {
       router.replace("/(auth)/login" as any);
       return;
     }
-    if (!onAdminConsole) return;
+    // The index screen performs its own redirect.
+    if (!onAdminConsole || segments.length === 0) return;
     if (isAllowedAdminConsoleRoute(segments)) return;
     router.replace("/admin-entry" as any);
-  }, [router, segmentPath, routeSource, routeReturnTo]);
+  }, [router, segmentPath, route, navigationReady]);
 
   useEffect(() => {
     if (
