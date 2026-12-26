@@ -7,6 +7,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
+import { JobCard, type JobCountry } from "@/src/components/jobs/JobCard";
+import { phoneInContact } from "@/src/utils/jobContact";
 
 /**
  * Admin — Emploi. Full CRUD panel:
@@ -22,6 +24,7 @@ type Job = {
   title: string;
   description: string;
   contact: string;
+  contact_whatsapp?: boolean | null;
   country: string;
   salary: string | null;
   image_url: string | null;
@@ -30,13 +33,14 @@ type Job = {
   updated_at: string;
 };
 
-type Country = { code: string; name: string; flag: string };
+type Country = JobCountry;
 
 const EMPTY = {
   id: "",
   title: "",
   description: "",
   contact: "",
+  contact_whatsapp: true,
   country: "TG",
   salary: "",
   image_url: "",
@@ -81,6 +85,7 @@ export default function AdminEmploiScreen() {
       title: j.title || "",
       description: j.description || "",
       contact: j.contact || "",
+      contact_whatsapp: j.contact_whatsapp !== false,
       country: j.country || "TG",
       salary: j.salary || "",
       image_url: j.image_url || "",
@@ -89,6 +94,9 @@ export default function AdminEmploiScreen() {
     setError("");
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  // Only a phone number can be on WhatsApp; e-mails and links open as they are.
+  const isPhone = !/@|https?:|wa\.me/i.test(form.contact) && !!phoneInContact(form.contact);
 
   const validate = (): string => {
     if (!form.title.trim()) return "Le titre est obligatoire.";
@@ -108,6 +116,7 @@ export default function AdminEmploiScreen() {
         title: form.title.trim(),
         description: form.description.trim(),
         contact: form.contact.trim(),
+        contact_whatsapp: isPhone ? form.contact_whatsapp : null,
         country: form.country.trim().toUpperCase(),
         salary: form.salary.trim() || null,
         image_url: form.image_url.trim() || null,
@@ -175,7 +184,7 @@ export default function AdminEmploiScreen() {
       <View style={[styles.jobCard, isEditing && styles.jobCardActive]} testID={`admin-job-${item.id}`}>
         <View style={{ flexDirection: "row", gap: 10 }}>
           {item.image_url ? (
-            <Image source={{ uri: resolveMediaUrl(item.image_url) }} style={styles.thumb} />
+            <Image source={{ uri: resolveMediaUrl(item.image_url) }} style={styles.thumb} resizeMode="contain" />
           ) : (
             <View style={[styles.thumb, styles.thumbEmpty]}>
               <Ionicons name="briefcase" size={22} color={theme.colors.textSecondary} />
@@ -266,6 +275,22 @@ export default function AdminEmploiScreen() {
             placeholder="+228 90 00 00 00 · jobs@company.com · https://wa.me/…"
             testID="admin-emploi-contact"
           />
+          {isPhone ? (
+            <TouchableOpacity
+              style={[styles.switchTouch, { marginTop: 8 }]}
+              onPress={() => setForm((f) => ({ ...f, contact_whatsapp: !f.contact_whatsapp }))}
+              testID="admin-emploi-whatsapp-toggle"
+              accessibilityRole="switch"
+              accessibilityState={{ checked: form.contact_whatsapp }}
+            >
+              <View style={[styles.switch, form.contact_whatsapp && styles.switchOn]}>
+                <View style={[styles.switchDot, form.contact_whatsapp && styles.switchDotOn]} />
+              </View>
+              <Text style={styles.switchLbl}>
+                {form.contact_whatsapp ? "Ce numéro est sur WhatsApp" : "Pas sur WhatsApp (appel)"}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
 
           <Text style={styles.lbl}>Pays <Text style={styles.req}>*</Text></Text>
           <TouchableOpacity
@@ -305,7 +330,7 @@ export default function AdminEmploiScreen() {
           <Text style={styles.lbl}>Image (facultatif)</Text>
           {form.image_url ? (
             <View style={styles.imgPreviewWrap}>
-              <Image source={{ uri: resolveMediaUrl(form.image_url) }} style={styles.imgPreview} />
+              <Image source={{ uri: resolveMediaUrl(form.image_url) }} style={styles.imgPreview} resizeMode="contain" />
               <TouchableOpacity
                 style={styles.imgRemove}
                 onPress={() => setForm((f) => ({ ...f, image_url: "" }))}
@@ -356,6 +381,25 @@ export default function AdminEmploiScreen() {
           </View>
 
           {error ? <Text style={styles.err} testID="admin-emploi-error">⚠️ {error}</Text> : null}
+
+          {form.title.trim() || form.description.trim() || form.image_url ? (
+            <View style={{ marginTop: 14 }} testID="admin-emploi-preview">
+              <Text style={styles.lbl}>Aperçu avant publication</Text>
+              <JobCard
+                job={{
+                  id: "preview",
+                  title: form.title.trim() || "Titre de l'offre",
+                  description: form.description.trim(),
+                  contact: form.contact.trim(),
+                  contact_whatsapp: isPhone ? form.contact_whatsapp : null,
+                  country: form.country,
+                  salary: form.salary,
+                }}
+                countries={countries}
+                imageUri={form.image_url.trim() ? resolveMediaUrl(form.image_url.trim()) : undefined}
+              />
+            </View>
+          ) : null}
 
           <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
             <TouchableOpacity

@@ -37,6 +37,7 @@ class JobIn(BaseModel):
     description: str = Field(min_length=1)
     contact: str = Field(min_length=1, max_length=500)
     country: str = Field(min_length=2, max_length=3)  # ISO alpha-2/3 code
+    contact_whatsapp: Optional[bool] = None  # phone contacts only
     salary: Optional[str] = Field(default=None, max_length=200)
     image_url: Optional[str] = Field(default=None, max_length=2000)
     active: bool = True
@@ -144,6 +145,7 @@ async def admin_create_job(
         "title": data.title,
         "description": data.description,
         "contact": data.contact,
+        "contact_whatsapp": data.contact_whatsapp,
         "country": data.country.upper(),
         "salary": data.salary,
         "image_url": data.image_url,
@@ -183,6 +185,7 @@ async def admin_update_job(
         "title": data.title,
         "description": data.description,
         "contact": data.contact,
+        "contact_whatsapp": data.contact_whatsapp,
         "country": data.country.upper(),
         "salary": data.salary,
         "image_url": data.image_url,
