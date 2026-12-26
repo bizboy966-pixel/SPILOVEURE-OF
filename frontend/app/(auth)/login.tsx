@@ -15,6 +15,8 @@ import { armWelcomeSplash } from "@/src/components/WelcomeSplash";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
 import { isAdminConsoleHost } from "@/src/adminConsoleHost";
+import { getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
+import { clearChatLogoutMarker } from "@/src/chat/chatLaunchState";
 
 export default function Login() {
   const { t } = useI18n();
@@ -36,8 +38,13 @@ export default function Login() {
       await signIn(email.trim(), password);
       await api.get("/auth/me");
       armWelcomeSplash();
-      const hostname = typeof window !== "undefined" ? window.location.hostname : "";
-      router.replace((isAdminConsoleHost(hostname) ? "/admin-entry" : "/(app)/dashboard") as any);
+      const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
+      const userDestination = getUserSubdomainDestination(hostname);
+      if (userDestination === "/messenger") await clearChatLogoutMarker();
+      const destination = isAdminConsoleHost(hostname)
+        ? "/admin-entry"
+        : userDestination || "/(app)/dashboard";
+      router.replace(destination as any);
     } catch (e: any) {
       const detail = typeof e?.detail === "string" ? e.detail.trim() : "";
       setErr(

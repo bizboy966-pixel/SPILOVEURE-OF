@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, Response
+from cors_policy import is_user_app_origin
 from pymongo import ReturnDocument
 
 from auth import JWT_SECRET, decode_token
@@ -129,7 +130,10 @@ def check_origin(request: Request):
     origin = request.headers.get("origin")
     if origin:
         expected = request.headers.get("host", "")
-        if urlsplit(origin).netloc.lower() != expected.lower():
+        if (
+            urlsplit(origin).netloc.lower() != expected.lower()
+            and not is_user_app_origin(origin)
+        ):
             raise HTTPException(403, "Origine de la demande refusée.")
 
 
