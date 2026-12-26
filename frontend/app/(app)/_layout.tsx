@@ -14,6 +14,7 @@ import { ActivationProvider } from "@/src/components/ActivationGuard";
 import { NavigationTransitionProvider } from "@/src/messenger/NavigationTransition";
 import { api } from "@/src/api";
 import { BottomNavClearanceProvider } from "@/src/components/BottomNavClearance";
+import { chatOpensInPlace } from "@/src/messenger/chatOrigin";
 import { buildRoute, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 /**
@@ -76,6 +77,7 @@ export default function AppLayout() {
   const isMessenger = currentSeg === "messenger";
   const isDashboard = inAppGroup && currentSeg === "dashboard";
   const subdomainTargetHost = Platform.OS === "web" && typeof window !== "undefined"
+    && !(isMessenger && chatOpensInPlace())
     ? getUserSubdomainHostForRoute(segments)
     : null;
   const subdomainRedirectUrl = subdomainTargetHost && typeof window !== "undefined"

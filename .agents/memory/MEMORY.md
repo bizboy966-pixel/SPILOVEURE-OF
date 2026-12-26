@@ -50,3 +50,4 @@
 - [Connexion partagée entre sous-domaines](shared-subdomain-session.md) — une seule connexion hors admin ; mots de passe saisis sur le domaine principal.
 - [Parrainage linéaire à 3 niveaux](linear-referral-plan.md) — remplace le binaire/12 niveaux ; réserve bloquée ; contacts masqués.
 - [Aperçu relié à la production](preview-shared-production.md) — garder la même base que le site en ligne ; ne pas la séparer.
+- [Ouverture instantanée du Chat](chat-opening.md) — sans rechargement, sauf si le code d’accès vit sur `chat.` ; session ouverte avant tout changement d’adresse.

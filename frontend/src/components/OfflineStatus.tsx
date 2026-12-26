@@ -3,32 +3,42 @@ import { useRouter } from "expo-router";
 import { getOfflineCatalogOwner } from "@/src/media/publicCatalogCache";
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
+// Chrome and Android report the measured link quality; elsewhere it is unknown.
+function isWeakConnection(): boolean {
+  const type = (window.navigator as any).connection?.effectiveType;
+  return type === "slow-2g" || type === "2g";
+}
+
 export function OfflineStatus() {
   const router = useRouter();
-  const [offline, setOffline] = useState(false);
+  const [state, setState] = useState<"online" | "weak" | "offline">("online");
   const [hasOfflineCatalogOwner, setHasOfflineCatalogOwner] = useState(false);
+  const native = process.env.EXPO_PUBLIC_CAPACITOR_NATIVE === "1";
 
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined" ||
-        process.env.EXPO_PUBLIC_CAPACITOR_NATIVE === "1") return;
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const connection = (window.navigator as any).connection;
     const update = async () => {
-      setOffline(!window.navigator.onLine);
-      setHasOfflineCatalogOwner(!!(await getOfflineCatalogOwner()));
+      setState(!window.navigator.onLine ? "offline" : isWeakConnection() ? "weak" : "online");
+      if (!native) setHasOfflineCatalogOwner(!!(await getOfflineCatalogOwner()));
     };
     update();
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
+    connection?.addEventListener?.("change", update);
     return () => {
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
+      connection?.removeEventListener?.("change", update);
     };
-  }, []);
+  }, [native]);
 
-  if (!offline) return null;
+  if (state === "online") return null;
+  const offline = state === "offline";
   return (
-    <View accessibilityRole="alert" style={styles.banner}>
-      <Text style={styles.text}>Hors connexion — seuls les contenus déjà chargés sont disponibles.</Text>
-      {hasOfflineCatalogOwner ? (
+    <View accessibilityRole="alert" style={[styles.banner, !offline && styles.weak]} pointerEvents="box-none">
+      <Text style={styles.text}>{offline ? "Aucune connexion Internet" : "Connexion faible"}</Text>
+      {offline && hasOfflineCatalogOwner ? (
         <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/offline-library" as any)}>
           <Text style={styles.link}>Ouvrir les contenus enregistrés</Text>
         </TouchableOpacity>
@@ -41,15 +51,15 @@ const styles = StyleSheet.create({
   banner: {
     position: "absolute",
     top: 4,
-    left: 12,
-    right: 12,
+    alignSelf: "center",
     zIndex: 10000,
     elevation: 20,
     backgroundColor: "#7C2D12",
-    borderRadius: 10,
+    borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 5,
   },
+  weak: { backgroundColor: "#92400E" },
   text: { color: "#fff", fontSize: 12, fontWeight: "700", textAlign: "center" },
   link: { color: "#fff", fontSize: 12, fontWeight: "800", textAlign: "center", textDecorationLine: "underline", marginTop: 3 },
 });

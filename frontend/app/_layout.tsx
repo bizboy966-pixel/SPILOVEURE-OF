@@ -20,6 +20,7 @@ import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigatio
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 import { initializePwaInstallEvents } from "@/src/pwaInstall";
 import { isAdminConsoleHost, isAllowedAdminConsoleRoute } from "@/src/adminConsoleHost";
+import { chatMainSiteUrl, chatOpensInPlace, publishChatLockState } from "@/src/messenger/chatOrigin";
 import { buildRoute, getMainSiteIdentityUrl, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 SplashScreen.preventAutoHideAsync();
@@ -34,6 +35,16 @@ export default function RootLayout() {
   const route = buildRoute(usePathname(), useGlobalSearchParams());
   const navigationReady = !!useRootNavigationState()?.key;
 
+  // Each address records whether it holds a Chat access code; the Chat then
+  // opens where that code can be asked for.
+  useEffect(() => {
+    if (!navigationReady || Platform.OS !== "web" || typeof window === "undefined") return;
+    void publishChatLockState().then(() => {
+      const url = isMessengerRoute ? chatMainSiteUrl() : null;
+      if (url) window.location.replace(url);
+    });
+  }, [navigationReady, isMessengerRoute]);
+
   useEffect(() => {
     if (!navigationReady || Platform.OS !== "web" || typeof window === "undefined") return;
     // Password and code forms live on the main site only, so that browsers save
@@ -45,7 +56,8 @@ export default function RootLayout() {
       window.location.replace(identityUrl);
       return;
     }
-    const targetHost = getUserSubdomainHostForRoute(segments);
+    // The Chat stays in the page already loaded when nothing requires its address.
+    const targetHost = isMessengerRoute && chatOpensInPlace() ? null : getUserSubdomainHostForRoute(segments);
     const redirectUrl = targetHost
       ? getUserSubdomainRedirectUrl(window.location.href, targetHost, route)
       : null;

@@ -32,7 +32,7 @@ export function NavigationTransitionProvider({ children }: { children: React.Rea
     progress.setValue(0);
     navigate();
     requestAnimationFrame(() => {
-      Animated.timing(progress, { toValue: 1, duration: 330, useNativeDriver: true }).start(() => {
+      Animated.timing(progress, { toValue: 1, duration: 180, useNativeDriver: true }).start(() => {
         running.current = false;
         setActive(false);
       });

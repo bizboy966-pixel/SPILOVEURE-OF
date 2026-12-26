@@ -147,3 +147,28 @@ assert.match(backendAuth, /if not mfa or not mfa\.get\("totp_enabled"\):/);
 assert.match(backendAuth, /if not x_admin_step_up:/);
 
 console.log("Admin, Chat, and withdrawal subdomain routing and origin boundaries are verified.");
+
+// The Chat opens in the loaded page only where its access code can be enforced.
+{
+  const compiled = ts.transpileModule(read("frontend/src/messenger/chatOrigin.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const load = (hostname, cookie) => {
+    const module = { exports: {} };
+    const fakeRequire = (name) => name === "react-native" ? { Platform: { OS: "web" } }
+      : name.endsWith("siteSubdomainRouting") ? subdomainModule.exports : { default: {} };
+    new Function("require", "exports", "module", "window", "document", "process", compiled)(
+      fakeRequire, module.exports, module,
+      { location: { hostname, href: `https://${hostname}/messenger` } }, { cookie }, { env: {} },
+    );
+    return module.exports;
+  };
+  assert.equal(load("spiloveure.org", "").chatOpensInPlace(), false);
+  assert.equal(load("spiloveure.org", "spv_chat_app=locked").chatOpensInPlace(), false);
+  assert.equal(load("spiloveure.org", "a=1; spv_chat_app=open").chatOpensInPlace(), true);
+  assert.equal(load("chat.spiloveure.org", "spv_chat_app=open; spv_chat_main=locked").chatMainSiteUrl(),
+    "https://spiloveure.org/messenger");
+  // Codes on both addresses must not bounce between them.
+  assert.equal(load("chat.spiloveure.org", "spv_chat_app=locked; spv_chat_main=locked").chatMainSiteUrl(), null);
+  console.log("Chat opening respects the access code.");
+}

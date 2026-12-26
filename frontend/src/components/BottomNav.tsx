@@ -7,6 +7,7 @@ import { api, getApiBaseUrl } from "../api";
 import { useActivationGuard } from "./ActivationGuard";
 import { CHAT_SUBDOMAIN_HOST, getUserSubdomainRedirectUrl } from "../siteSubdomainRouting";
 import { useAuth } from "../auth";
+import { chatOpensInPlace } from "../messenger/chatOrigin";
 import { useNavigationTransition } from "../messenger/NavigationTransition";
 import { messengerApi } from "../messenger/api";
 import { saveCachedConversations } from "../messenger/offlineCache";
@@ -98,21 +99,23 @@ export const BottomNav: React.FC<{
     if (pending?.userId === expectedUserId) return pending.promise;
 
     const promise = (async (): Promise<ChatEntryResult> => {
-      const main = await api.get<{
-        user?: { id: string };
-        email_verified: boolean;
-        chat_access_allowed?: boolean;
-        main_authenticated?: boolean;
-        chat_authenticated?: boolean;
-      }>("/identity/state", { credentials: "include" });
+      // Both questions are asked at once: one network round trip instead of two.
+      const [main, existing] = await Promise.all([
+        api.get<{
+          user?: { id: string };
+          email_verified: boolean;
+          chat_access_allowed?: boolean;
+          main_authenticated?: boolean;
+          chat_authenticated?: boolean;
+        }>("/identity/state", { credentials: "include" }),
+        api.get<{ user?: { id: string } }>("/identity/chat/session", { auth: false, credentials: "include" })
+          .catch((error: any) => {
+            if (error?.status === 401) return null;
+            throw error;
+          }),
+      ]);
       if (!main.user?.id || main.user.id !== expectedUserId) return { status: "unavailable" };
 
-      let existing: { user?: { id: string } } | null = null;
-      try {
-        existing = await api.get("/identity/chat/session", { auth: false, credentials: "include" });
-      } catch (error: any) {
-        if (error?.status !== 401) throw error;
-      }
       if (!(main.chat_access_allowed ?? main.email_verified) ||
           !(main.main_authenticated || main.chat_authenticated)) {
         return { status: "verification" };
@@ -315,16 +318,23 @@ export const BottomNav: React.FC<{
 
   const goto = (route: string) => {
     if (route.includes("/messenger")) {
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        const chatUrl = getUserSubdomainRedirectUrl(window.location.href, CHAT_SUBDOMAIN_HOST, route);
-        if (chatUrl) {
-          window.location.assign(chatUrl);
-          return;
+      // Stay in the page already loaded unless the Chat address is required
+      // (it holds an access code, or has not been visited yet).
+      const openChat = () => {
+        if (Platform.OS === "web" && typeof window !== "undefined" && !chatOpensInPlace()) {
+          const chatUrl = getUserSubdomainRedirectUrl(window.location.href, CHAT_SUBDOMAIN_HOST, route);
+          if (chatUrl) {
+            window.location.assign(chatUrl);
+            return;
+          }
         }
-      }
+        navTransition.toChat(() => router.push("/messenger" as any));
+      };
+      // The session is opened before leaving: the Chat address must never be
+      // reached without one, or it asks for an e-mail verification.
       if (chatUser && (!user || chatUser.id === user.id)) {
         void clearChatLogoutMarker();
-        navTransition.toChat(() => router.push("/messenger" as any));
+        openChat();
         return;
       }
       (async () => {
@@ -339,7 +349,7 @@ export const BottomNav: React.FC<{
             return;
           }
           if (result.status !== "ready") throw new Error("Impossible d’ouvrir la session Chat.");
-          navTransition.toChat(() => router.push("/messenger" as any));
+          openChat();
         } catch (e: any) {
           if (e?.status === 401) router.push("/verify-email?source=chat&returnTo=%2Fmessenger" as any);
           else if (e?.detail && typeof window !== "undefined") window.alert(e.detail);

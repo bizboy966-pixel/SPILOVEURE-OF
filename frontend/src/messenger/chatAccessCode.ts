@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import { storage } from "@/src/utils/storage";
+import { publishChatLockState } from "./chatOrigin";
 
 const ITERATIONS = 220_000;
 const encoder = new TextEncoder();
@@ -50,6 +51,7 @@ function constantTimeEqual(left: string, right: string) {
 
 export async function hasChatAccessCode(userId: string) {
   const record = await storage.secureGet(accessCodeKey(userId), "");
+  void publishChatLockState();
   return Boolean(record);
 }
 
@@ -67,6 +69,7 @@ export async function saveChatAccessCode(userId: string, pin: string) {
   }
   const saved = await storage.secureSet(accessCodeKey(userId), record);
   if (!saved) throw new Error("Impossible d’enregistrer le code sur cet appareil.");
+  await publishChatLockState();
 }
 
 export async function verifyChatAccessCode(userId: string, pin: string) {
@@ -82,5 +85,7 @@ export async function verifyChatAccessCode(userId: string, pin: string) {
 }
 
 export async function removeChatAccessCode(userId: string) {
-  return storage.secureRemove(accessCodeKey(userId));
+  const removed = await storage.secureRemove(accessCodeKey(userId));
+  await publishChatLockState();
+  return removed;
 }
