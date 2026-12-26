@@ -16,6 +16,8 @@ SenderIdMismatch errors, per the FCM playbook.
 """
 from __future__ import annotations
 
+import asyncio
+
 import os
 import re
 from datetime import datetime, timezone
@@ -118,6 +120,7 @@ async def push_test_self(request: Request, user=Depends(get_current_user)):
         link="/(app)/dashboard",
         data={"kind": "self_test"},
         tag="self-test",
+        wait=True,
     )
     return result
 
@@ -179,7 +182,7 @@ async def _send_batches(db, rows: list[dict], f: SendIn) -> dict:
             data=data_payload,
             webpush=webpush,
         )
-        resp = messaging.send_each_for_multicast(msg)
+        resp = await asyncio.to_thread(messaging.send_each_for_multicast, msg)
         success += resp.success_count
         failure += resp.failure_count
         for tok, r in zip(batch, resp.responses):

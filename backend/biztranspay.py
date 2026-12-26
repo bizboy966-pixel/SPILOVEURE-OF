@@ -29,6 +29,7 @@ Config lives in `app_settings.payment_gateway.value` under keys:
 from __future__ import annotations
 import hashlib
 import hmac
+import asyncio
 import logging
 from pymongo.errors import DuplicateKeyError
 import os
@@ -1628,6 +1629,31 @@ def _crypto_catalog_code(row: dict, fields: tuple[str, ...]) -> str:
     return ""
 
 
+_PAYOUT_DISPLAY: dict = {"db": None, "at": 0.0, "status": None, "task": None}
+_PAYOUT_DISPLAY_REFRESH_SECONDS = 30
+
+
+async def crypto_payout_status_for_display(db) -> dict:
+    """Last known availability, refreshed in the background.
+
+    Only for what screens show. Payout submission keeps checking live.
+    """
+    cache = _PAYOUT_DISPLAY
+
+    async def refresh():
+        status = await crypto_payout_status(db)
+        cache.update(db=db, at=time.monotonic(), status=status)
+        return status
+
+    if cache["db"] is not db or cache["status"] is None:
+        return await refresh()
+    task = cache["task"]
+    if time.monotonic() - cache["at"] > _PAYOUT_DISPLAY_REFRESH_SECONDS and (task is None or task.done()):
+        cache["task"] = asyncio.create_task(refresh())
+        cache["task"].add_done_callback(lambda done: done.cancelled() or done.exception())
+    return cache["status"]
+
+
 async def crypto_payout_status(db, *, force: bool = False) -> dict:
     """Read-only availability check with safe diagnostics; never submits a payout."""
     global _CRYPTO_PAYOUT_CATALOG_CACHE
@@ -1746,6 +1772,7 @@ def invalidate_crypto_payout_catalog_cache() -> None:
     """Drop cached payout codes when an admin changes the merchant config."""
     global _CRYPTO_PAYOUT_CATALOG_CACHE
     _CRYPTO_PAYOUT_CATALOG_CACHE = (0.0, [])
+    _PAYOUT_DISPLAY["status"] = None
 
 
 async def create_crypto_payout(

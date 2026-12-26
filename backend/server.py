@@ -119,6 +119,12 @@ async def lifespan(app: FastAPI):
     await db.users.create_index("sponsor_id")
     await db.users.create_index("status")
     await db.admin_mfa.create_index("user_id", unique=True)
+    from db_indexes import ensure_speed_indexes
+    await ensure_speed_indexes(db)
+    # Ask the payout provider now so that no member waits for it.
+    from biztranspay import crypto_payout_status_for_display
+    payout_warmup = asyncio.create_task(crypto_payout_status_for_display(db))
+    payout_warmup.add_done_callback(lambda task: task.cancelled() or task.exception())
     # v27ao (2026-03-04) — per-user per-listing seen tracking for the
     # WhatsApp-style Marketplace ring. Unique on (user_id, listing_id)
     # so repeated POSTs are naturally idempotent.
@@ -1792,13 +1798,23 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
     out: list[dict] = []
 
     # MLM commissions (level 1..12, direct or spillover)
-    async for c in db.commissions.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).limit(1000):
+    commissions = await db.commissions.find(
+        {"user_id": user_id}, {"_id": 0},
+    ).sort("created_at", -1).limit(1000).to_list(1000)
+    from_ids = list({c["from_user_id"] for c in commissions if c.get("from_user_id")})
+    from_users = {}
+    if from_ids:
+        async for member in db.users.find(
+            {"id": {"$in": from_ids}}, {"_id": 0, "id": 1, "username": 1, "sponsor_id": 1},
+        ):
+            from_users[member["id"]] = member
+    for c in commissions:
         from_uid = c.get("from_user_id")
         from_username = None
         from_sponsor_id = None
         from_user_exists = False
         if from_uid:
-            fu = await db.users.find_one({"id": from_uid}, {"_id": 0, "username": 1, "sponsor_id": 1})
+            fu = from_users.get(from_uid)
             if fu:
                 from_user_exists = True
                 from_username = fu.get("username")
@@ -3989,8 +4005,8 @@ async def get_withdrawal_settings(request: Request):
     db = request.app.state.db
     settings = await _get_withdrawal_settings(db)
     try:
-        from biztranspay import crypto_payout_status
-        status = await crypto_payout_status(db)
+        from biztranspay import crypto_payout_status_for_display
+        status = await crypto_payout_status_for_display(db)
         settings["crypto_payout_available"] = bool(status["available"])
         if not settings["crypto_payout_available"]:
             user_messages = {

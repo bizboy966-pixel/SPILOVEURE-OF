@@ -7,6 +7,8 @@ are logged and swallowed.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 import os
 from typing import Iterable, Optional
@@ -107,7 +109,9 @@ async def _send(
     for i in range(0, len(tokens), 500):
         batch = tokens[i:i + 500]
         try:
-            resp = messaging.send_each_for_multicast(
+            # The Firebase call blocks: run it off the server's only event loop.
+            resp = await asyncio.to_thread(
+                messaging.send_each_for_multicast,
                 messaging.MulticastMessage(
                     tokens=batch,
                     notification=None if data_only else messaging.Notification(title=title, body=body),
@@ -148,7 +152,27 @@ async def _send(
     return result
 
 
+_background: set = set()
+
+
+def _without_waiting(send):
+    """Answer the member's action now; deliver the notification right after.
+
+    Pass `wait=True` when the delivery counts are part of the answer.
+    """
+    @functools.wraps(send)
+    async def wrapper(*args, wait: bool = False, **kwargs):
+        if wait:
+            return await send(*args, **kwargs)
+        task = asyncio.create_task(send(*args, **kwargs))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+        return {"queued": True}
+    return wrapper
+
+
 # ─── Public API ──────────────────────────────────────────────────────────
+@_without_waiting
 async def push_to_user(db, user_id: str, *, title: str, body: str,
                        link: Optional[str] = None, data: Optional[dict] = None,
                        tag: Optional[str] = None) -> dict:
@@ -161,6 +185,7 @@ async def push_to_user(db, user_id: str, *, title: str, body: str,
         return {"error": str(e), "requested": 0}
 
 
+@_without_waiting
 async def push_to_users(db, user_ids: Iterable[str], *, title: str, body: str,
                         link: Optional[str] = None, data: Optional[dict] = None,
                         tag: Optional[str] = None) -> dict:
@@ -173,6 +198,7 @@ async def push_to_users(db, user_ids: Iterable[str], *, title: str, body: str,
         return {"error": str(e), "requested": 0}
 
 
+@_without_waiting
 async def push_to_activated(db, *, title: str, body: str,
                             link: Optional[str] = None,
                             data: Optional[dict] = None,
@@ -194,6 +220,7 @@ async def push_to_activated(db, *, title: str, body: str,
         return {"error": str(e), "requested": 0}
 
 
+@_without_waiting
 async def push_to_all_registered(db, *, title: str, body: str,
                                  link: Optional[str] = None,
                                  data: Optional[dict] = None,
