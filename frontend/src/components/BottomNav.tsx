@@ -3,7 +3,7 @@ import { Animated, AppState, Modal, StyleSheet, Text, TouchableOpacity, View, Pl
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, usePathname } from "expo-router";
 import { theme } from "../theme";
-import { api } from "../api";
+import { api, getApiBaseUrl } from "../api";
 import { useActivationGuard } from "./ActivationGuard";
 import { useAuth } from "../auth";
 import { useNavigationTransition } from "../messenger/NavigationTransition";
@@ -231,7 +231,7 @@ export const BottomNav: React.FC<{
       try {
         const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
         if (stopped) return;
-        const base = process.env.EXPO_PUBLIC_BACKEND_URL
+        const base = getApiBaseUrl()
           || (typeof window !== "undefined" ? window.location.origin : "");
         if (!base) throw new Error("Adresse du serveur Chat non configurée.");
         const wsBase = base.replace(/^http/, "ws").replace(/\/$/, "");

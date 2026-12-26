@@ -30,7 +30,7 @@ const compiledModule = { exports: {} };
 const context = vm.createContext({
   exports: compiledModule.exports,
   module: compiledModule,
-  process: { env: {} },
+  process: { env: { EXPO_PUBLIC_BACKEND_URL: "https://spiloveure.org" } },
   console,
   Date,
   JSON,
@@ -46,6 +46,14 @@ const context = vm.createContext({
     if (name === "@/src/adminConsoleHost") {
       return { isAdminConsoleHost: host => host === "adminbiz.spiloveure.org" };
     }
+    if (name === "@/src/siteSubdomainRouting") {
+      return {
+        getUserSubdomainDestination: host => ({
+          "chat.spiloveure.org": "/messenger",
+          "retrait.spiloveure.org": "/(app)/withdrawal",
+        })[String(host || "").toLowerCase().replace(/\.$/, "")] || null,
+      };
+    }
     if (name === "react-native") return { Platform: { OS: "web" } };
     if (name === "./multipartUpload") return { sendMultipartUpload: async () => { throw new Error("Not used by this test"); } };
     throw new Error(`Unexpected import: ${name}`);
@@ -55,10 +63,17 @@ vm.runInContext(javascript, context);
 
 (async () => {
   const api = compiledModule.exports.api;
-  assert.equal(compiledModule.exports.getApiBaseUrl(), "");
+  const getApiBaseUrl = compiledModule.exports.getApiBaseUrl;
+  assert.equal(getApiBaseUrl(), "https://spiloveure.org");
   browserWindow.location.hostname = "adminbiz.spiloveure.org";
   browserWindow.location.origin = "https://adminbiz.spiloveure.org";
-  assert.equal(compiledModule.exports.getApiBaseUrl(), "https://adminbiz.spiloveure.org");
+  assert.equal(getApiBaseUrl(), "https://adminbiz.spiloveure.org");
+  browserWindow.location.hostname = "chat.spiloveure.org";
+  browserWindow.location.origin = "https://chat.spiloveure.org";
+  assert.equal(getApiBaseUrl(), "https://chat.spiloveure.org");
+  browserWindow.location.hostname = "retrait.spiloveure.org";
+  browserWindow.location.origin = "https://retrait.spiloveure.org";
+  assert.equal(getApiBaseUrl(), "https://retrait.spiloveure.org");
   browserWindow.location.hostname = "spiloveure.org";
   browserWindow.location.origin = "https://spiloveure.org";
 

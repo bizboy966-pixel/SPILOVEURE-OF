@@ -2,17 +2,17 @@ import { storage } from "@/src/utils/storage";
 import { assertIsolatedTestRequest } from "@/src/testBuildSafety";
 import { Platform } from "react-native";
 import { isAdminConsoleHost } from "@/src/adminConsoleHost";
+import { getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
 import { sendMultipartUpload } from "./multipartUpload";
 
 const CONFIGURED_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
 export function getApiBaseUrl(): string {
-  if (
-    Platform.OS === "web" &&
-    typeof window !== "undefined" &&
-    isAdminConsoleHost(window.location.hostname)
-  ) {
-    return window.location.origin;
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    const hostname = window.location.hostname;
+    if (isAdminConsoleHost(hostname) || getUserSubdomainDestination(hostname)) {
+      return window.location.origin;
+    }
   }
   return CONFIGURED_BASE;
 }
