@@ -9,6 +9,6 @@ Le geste caché sur le niveau du profil ne sert qu’à afficher la vérificatio
 
 **How to apply:** conserver le contrôle côté serveur sur chaque route admin, garder le jeton renforcé en mémoire seulement et ne pas exposer le secret TOTP dans les profils ou réponses utilisateur. La clé de chiffrement est dérivée du `JWT_SECRET`; une rotation de ce secret rend les graines TOTP existantes illisibles et doit être accompagnée d’une procédure de réinscription.
 
-**How to apply:** ne pas ajouter de protection d’accès supplémentaire au sous-domaine admin avant que l’utilisateur ait lui-même précisé la mesure souhaitée.
+**How to apply:** `adminbiz.spiloveure.org` doit servir uniquement le panneau admin et ses écrans de connexion/vérification. Conserver les contrôles actuels par rôle et TOTP; ne pas ajouter de protection d’accès supplémentaire avant que l’utilisateur ait lui-même précisé la mesure souhaitée.
 
 **Why:** l’utilisateur a demandé à choisir lui-même les protections à implanter avant toute modification.

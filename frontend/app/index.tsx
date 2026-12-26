@@ -7,6 +7,7 @@ import { useChat } from "@/src/chat/ChatContext";
 import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { useFeatures } from "@/src/features";
 import { theme } from "@/src/theme";
+import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 
 export default function Index() {
   return <ExpoIndex />;
@@ -24,6 +25,12 @@ function ExpoIndex() {
   const routed = useRef(false);
 
   useEffect(() => {
+    const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+    if (isAdminConsoleHost(hostname)) {
+      routed.current = true;
+      router.replace("/admin-entry" as any);
+      return;
+    }
     if (forceLanding) {
       setShowLanding(true);
       return;

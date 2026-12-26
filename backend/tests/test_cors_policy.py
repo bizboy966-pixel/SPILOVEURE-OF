@@ -9,9 +9,12 @@ def test_cors_origins_defaults_to_the_public_site(monkeypatch):
 
 
 def test_cors_origins_accepts_only_explicit_origins():
-    assert cors_origins("https://spiloveure.org, https://test.spiloveure.org") == [
+    assert cors_origins(
+        "https://spiloveure.org, https://test.spiloveure.org, https://adminbiz.spiloveure.org"
+    ) == [
         "https://spiloveure.org",
         "https://test.spiloveure.org",
+        "https://adminbiz.spiloveure.org",
     ]
     assert cors_origins("https://spiloveure.org:443/") == ["https://spiloveure.org"]
 
