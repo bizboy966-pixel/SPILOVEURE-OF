@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import NewLandingPage from "@/src/components/landing-redesign/NewLandingPage";
 import { useAuth } from "@/src/auth";
@@ -8,6 +8,7 @@ import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { useFeatures } from "@/src/features";
 import { theme } from "@/src/theme";
 import { isAdminConsoleHost } from "@/src/adminConsoleHost";
+import { getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
 
 export default function Index() {
   return <ExpoIndex />;
@@ -25,7 +26,7 @@ function ExpoIndex() {
   const routed = useRef(false);
 
   useEffect(() => {
-    const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+    const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
     if (isAdminConsoleHost(hostname)) {
       routed.current = true;
       router.replace("/admin-entry" as any);
@@ -33,6 +34,12 @@ function ExpoIndex() {
     }
     if (forceLanding) {
       setShowLanding(true);
+      return;
+    }
+    const subdomainDestination = getUserSubdomainDestination(hostname);
+    if (subdomainDestination) {
+      routed.current = true;
+      router.replace(subdomainDestination as any);
       return;
     }
     if (authLoading || chatLoading || routed.current) return;

@@ -1026,7 +1026,12 @@ async def socket(websocket: WebSocket, ticket: str = ""):
     db = websocket.app.state.db
     origin = websocket.headers.get("origin")
     from urllib.parse import urlsplit
-    if origin and urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower():
+    from cors_policy import is_user_app_origin
+    if (
+        origin
+        and urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower()
+        and not is_user_app_origin(origin)
+    ):
         await websocket.close(code=4403)
         return
     row = await db.spv_tickets.find_one_and_delete({

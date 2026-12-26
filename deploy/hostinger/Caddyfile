@@ -1,4 +1,4 @@
-{$DOMAIN}, adminbiz.spiloveure.org {
+{$DOMAIN}, adminbiz.spiloveure.org, chat.spiloveure.org, retrait.spiloveure.org {
 	encode gzip
 
 	handle /api/* {

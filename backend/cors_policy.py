@@ -5,6 +5,7 @@ import os
 from urllib.parse import urlsplit
 
 DEFAULT_CORS_ORIGIN = "https://spiloveure.org"
+ADMIN_CONSOLE_ORIGIN_HOST = "adminbiz.spiloveure.org"
 
 
 def cors_origins(raw: str | None = None) -> list[str]:
@@ -46,3 +47,22 @@ def cors_origins(raw: str | None = None) -> list[str]:
     if not origins:
         return [DEFAULT_CORS_ORIGIN]
     return list(dict.fromkeys(origins))
+
+
+def user_app_origins(raw: str | None = None) -> list[str]:
+    """Return configured user-facing origins, excluding the isolated admin host."""
+    return [
+        origin for origin in cors_origins(raw)
+        if (urlsplit(origin).hostname or "").lower() != ADMIN_CONSOLE_ORIGIN_HOST
+    ]
+
+
+def is_user_app_origin(origin: str, raw: str | None = None) -> bool:
+    """Validate one exact origin for same-site user cookie and Chat requests."""
+    if not isinstance(origin, str) or not origin.strip() or "," in origin:
+        return False
+    try:
+        normalized = cors_origins(origin)
+    except ValueError:
+        return False
+    return len(normalized) == 1 and normalized[0] in user_app_origins(raw)

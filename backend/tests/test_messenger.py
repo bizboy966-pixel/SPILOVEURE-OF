@@ -358,6 +358,31 @@ def test_invalid_or_replayed_socket_ticket(chat):
             pass
 
 
+def test_websocket_accepts_user_subdomain_origin_but_rejects_admin_as_cross_origin(chat, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        "https://spiloveure.org,https://adminbiz.spiloveure.org,"
+        "https://chat.spiloveure.org,https://retrait.spiloveure.org",
+    )
+    ticket = call(chat, "post", "/socket-ticket").json()["ticket"]
+    with chat[0].websocket_connect(
+        "/api/messenger/ws?ticket=" + ticket,
+        headers={"origin": "https://chat.spiloveure.org"},
+    ):
+        pass
+
+    ticket = call(chat, "post", "/socket-ticket").json()["ticket"]
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with chat[0].websocket_connect(
+            "/api/messenger/ws?ticket=" + ticket,
+            headers={"origin": "https://adminbiz.spiloveure.org"},
+        ):
+            pass
+    assert exc.value.code == 4403
+
+
 def test_active_websocket_refreshes_chat_device_activity(chat, monkeypatch):
     import time
     import identity_core

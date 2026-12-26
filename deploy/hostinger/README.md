@@ -3,7 +3,9 @@
 3 conteneurs : `mongo` (base de données, jamais exposée), `backend` (FastAPI, 1 worker),
 `web` (Caddy : site + HTTPS automatique + `/api` → backend). `adminbiz.spiloveure.org`
 sert le même bundle Web mais n’autorise que le panneau administrateur et ses écrans
-de connexion/vérification.
+de connexion/vérification. `chat.spiloveure.org` ouvre le Chat utilisateur et
+`retrait.spiloveure.org` ouvre la page des retraits; les deux sous-domaines servent
+le même bundle que le site principal et gardent l’API sur `spiloveure.org`.
 Les appels API depuis ce sous-domaine restent sur la même origine. Le backend
 refuse la connexion du compte admin depuis `spiloveure.org` et bloque aussi les
 requêtes authentifiées du compte admin reçues sur le domaine principal. Les autres
@@ -28,9 +30,10 @@ Gardez le **même DB_NAME** et le **même JWT_SECRET** qu'en production.
 
 ## 3. Le domaine doit pointer vers le VPS AVANT le démarrage
 Cloudflare : enregistrement A `test` → IP du VPS, **nuage gris (DNS only)** pour que le
-certificat HTTPS soit délivré. Pour le panneau admin, `adminbiz` doit aussi pointer
-vers la même IP. Garder `DOMAIN=spiloveure.org` dans `.env` : Caddy reçoit les deux
-noms et renouvelle le HTTPS automatiquement. Ports 80 et 443 ouverts dans le pare-feu.
+certificat HTTPS soit délivré. Les enregistrements A `adminbiz`, `chat` et `retrait`
+doivent aussi pointer vers la même IP. Garder `DOMAIN=spiloveure.org` dans `.env` :
+Caddy reçoit les quatre noms et renouvelle le HTTPS automatiquement. Ports 80 et 443
+ouverts dans le pare-feu.
 
 ## 4. Démarrer
 ```bash
@@ -57,12 +60,19 @@ docker compose restart backend
    `https://spiloveure.org/api/webhooks/<fournisseur>`.
 
 ## Mises à jour
-Ajouter l’origine exacte `https://adminbiz.spiloveure.org` à la liste existante
-de `CORS_ORIGINS` dans `backend.env`, sans supprimer les autres origines encore
-utilisées. Par exemple, si seuls les deux domaines de production sont actifs :
-`CORS_ORIGINS=https://spiloveure.org,https://adminbiz.spiloveure.org`.
-Ne pas utiliser de joker ; le contrôle du domaine, le rôle admin et la validation
-TOTP côté serveur restent obligatoires.
+Ajouter les origines exactes actives à `CORS_ORIGINS` dans `backend.env`, sans
+supprimer les autres encore utilisées. La configuration complète de production est :
+`CORS_ORIGINS=https://spiloveure.org,https://adminbiz.spiloveure.org,https://chat.spiloveure.org,https://retrait.spiloveure.org`.
+Ne pas utiliser de joker. Les contrôles d’origine des sessions utilisateur et du
+WebSocket Chat acceptent les origines configurées du site, du Chat et des retraits;
+ils n’autorisent pas `adminbiz` à agir comme une origine utilisateur sur le domaine
+principal. Le rôle admin et la validation TOTP existants restent obligatoires.
+
+Pour les envois de médias Chat depuis le nouveau domaine, ajouter aussi
+`https://chat.spiloveure.org` à `R2_ALLOWED_ORIGINS` avant d’appliquer la règle CORS
+du bucket avec `backend/scripts/configure_messenger_r2_cors.py --apply`. Cette
+commande modifie la configuration externe du bucket; elle n’est pas exécutée par
+une simple mise à jour du dépôt.
 
 ```bash
 cd /opt/spiloveure && git pull && cd deploy/hostinger

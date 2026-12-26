@@ -19,6 +19,20 @@ assert.equal(isAdminConsoleHost("ADMINBIZ.SPILOVEURE.ORG."), true);
 assert.equal(isAdminConsoleHost("spiloveure.org"), false);
 assert.equal(isAdminConsoleHost("adminbiz.spiloveure.org.attacker.test"), false);
 
+const subdomainSource = read("frontend/src/siteSubdomainRouting.ts");
+const compiledSubdomains = ts.transpileModule(subdomainSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const subdomainModule = { exports: {} };
+new Function("exports", "module", compiledSubdomains)(subdomainModule.exports, subdomainModule);
+const { getUserSubdomainDestination } = subdomainModule.exports;
+assert.equal(getUserSubdomainDestination("chat.spiloveure.org"), "/messenger");
+assert.equal(getUserSubdomainDestination("CHAT.SPILOVEURE.ORG."), "/messenger");
+assert.equal(getUserSubdomainDestination("retrait.spiloveure.org"), "/(app)/withdrawal");
+assert.equal(getUserSubdomainDestination("adminbiz.spiloveure.org"), null);
+assert.equal(getUserSubdomainDestination("spiloveure.org"), null);
+assert.equal(getUserSubdomainDestination("chat.spiloveure.org.attacker.test"), null);
+
 for (const segments of [
   ["admin-entry"],
   ["(admin)", "index"],
@@ -48,13 +62,20 @@ const backendExample = read("deploy/hostinger/backend.env.example");
 const backendAuth = read("backend/auth.py");
 const backendLogin = read("backend/account_login.py");
 const adminConsole = read("backend/admin_console.py");
+const corsPolicy = read("backend/cors_policy.py");
+const messenger = read("backend/messenger.py");
 
 assert.match(rootLayout, /isAdminConsoleHost\(window\.location\.hostname\)/);
 assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments\)/);
 assert.match(rootLayout, /router\.replace\("\/admin-entry"/);
 assert.match(index, /isAdminConsoleHost\(hostname\)/);
 assert.match(index, /router\.replace\("\/admin-entry"/);
-assert.match(login, /isAdminConsoleHost\(hostname\) \? "\/admin-entry" : "\/\(app\)\/dashboard"/);
+assert.match(index, /getUserSubdomainDestination\(hostname\)/);
+assert.match(index, /Platform\.OS === "web" && typeof window !== "undefined"/);
+assert.match(login, /const userDestination = getUserSubdomainDestination\(hostname\)/);
+assert.match(login, /userDestination \|\| "\/\(app\)\/dashboard"/);
+assert.match(login, /Platform\.OS === "web" && typeof window !== "undefined"/);
+assert.match(login, /if \(userDestination === "\/messenger"\) await clearChatLogoutMarker\(\)/);
 assert.match(api, /isAdminConsoleHost\(window\.location\.hostname\)/);
 assert.match(api, /return window\.location\.origin/);
 assert.match(api, /export function getApiBaseUrl/);
@@ -64,9 +85,12 @@ assert.match(adminEntry, /user\.role !== "admin"/);
 assert.match(adminEntry, /<AdminTwoFactorGate/);
 assert.match(adminEntry, /setAdminStepUpToken\(token, expiresIn\)/);
 assert.match(adminEntry, /router\.replace\("\/\(admin\)"/);
-assert.match(caddy, /\{\$DOMAIN\}, adminbiz\.spiloveure\.org \{/);
+assert.match(caddy, /\{\$DOMAIN\}, adminbiz\.spiloveure\.org, chat\.spiloveure\.org, retrait\.spiloveure\.org \{/);
 assert.match(caddy, /handle \/api\/\*[\s\S]*?reverse_proxy backend:8001[\s\S]*?header_up Host \{http\.request\.host\}/);
-assert.match(backendExample, /CORS_ORIGINS=https:\/\/spiloveure\.org,https:\/\/adminbiz\.spiloveure\.org/);
+assert.match(backendExample, /CORS_ORIGINS=https:\/\/spiloveure\.org,https:\/\/adminbiz\.spiloveure\.org,https:\/\/chat\.spiloveure\.org,https:\/\/retrait\.spiloveure\.org/);
+assert.match(corsPolicy, /def user_app_origins/);
+assert.match(corsPolicy, /ADMIN_CONSOLE_ORIGIN_HOST = "adminbiz\.spiloveure\.org"/);
+assert.match(messenger, /is_user_app_origin\(origin\)/);
 assert.match(backendLogin, /user\.get\("role"\) == "admin" and not is_admin_console_request\(request, require_origin=True\)/);
 assert.match(adminConsole, /ADMIN_CONSOLE_HOSTNAME = "adminbiz\.spiloveure\.org"/);
 assert.match(backendAuth, /user\.get\("role"\) == "admin" and not is_admin_console_request\(request\)/);
@@ -74,4 +98,4 @@ assert.match(backendAuth, /if user\.get\("role"\) != "admin":/);
 assert.match(backendAuth, /if not mfa or not mfa\.get\("totp_enabled"\):/);
 assert.match(backendAuth, /if not x_admin_step_up:/);
 
-console.log("Admin subdomain routing and existing admin protections are verified.");
+console.log("Admin, Chat, and withdrawal subdomain routing and origin boundaries are verified.");
