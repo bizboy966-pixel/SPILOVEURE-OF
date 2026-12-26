@@ -2,6 +2,7 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { useAuth } from "@/src/auth";
 import { getAdminStepUpToken, setAdminStepUpRequiredHandler } from "@/src/api";
+import { AdminOperationTotpPrompt } from "@/src/components/admin/AdminOperationTotpPrompt";
 
 export default function AdminLayout() {
   const { user, loading } = useAuth();
@@ -20,5 +21,9 @@ export default function AdminLayout() {
     return () => setAdminStepUpRequiredHandler(null);
   }, [router]);
   if (loading || !user || user.role !== "admin" || !hasStepUp) return null;
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <AdminOperationTotpPrompt>
+      <Stack screenOptions={{ headerShown: false }} />
+    </AdminOperationTotpPrompt>
+  );
 }

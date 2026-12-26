@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin, require_active_user
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 
 # 5 mission types — each maps 1-to-1 to a user balance field.
 MISSION_TYPES = ["youtube", "tiktok", "instagram", "facebook", "questionnaire"]
@@ -712,7 +713,7 @@ async def admin_list_missions(request: Request, q: str = "", _=Depends(require_a
     return out
 
 
-@admin.post("/missions")
+@admin.post("/missions", dependencies=[Depends(require_admin_operation)])
 async def admin_create_mission(body: MissionIn, request: Request, who=Depends(require_admin)):
     if body.type not in MISSION_TYPES:
         raise HTTPException(400, f"Type invalide. Autorisés: {MISSION_TYPES}")
@@ -722,6 +723,12 @@ async def admin_create_mission(body: MissionIn, request: Request, who=Depends(re
     doc["created_at"] = datetime.now(timezone.utc).isoformat()
     doc["created_by"] = who.get("username")
     await db.missions.insert_one(doc)
+    await record_admin_operation_change(
+        request, who, "mission_created", doc["id"],
+        before={},
+        after={"type": doc.get("type"), "reward": doc.get("reward"),
+               "active": doc.get("active"), "title": doc.get("title")},
+    )
     doc.pop("_id", None)
     # 🔔 Broadcast push to activated users when a mission is created & active.
     if doc.get("active"):
@@ -743,18 +750,27 @@ async def admin_create_mission(body: MissionIn, request: Request, who=Depends(re
     return doc
 
 
-@admin.put("/missions/{mission_id}")
-async def admin_update_mission(mission_id: str, body: MissionIn, request: Request, _=Depends(require_admin)):
+@admin.put("/missions/{mission_id}", dependencies=[Depends(require_admin_operation)])
+async def admin_update_mission(
+    mission_id: str, body: MissionIn, request: Request, who=Depends(require_admin),
+):
     if body.type not in MISSION_TYPES:
         raise HTTPException(400, f"Type invalide. Autorisés: {MISSION_TYPES}")
     db = request.app.state.db
-    prev = await db.missions.find_one({"id": mission_id}, {"_id": 0, "active": 1})
+    prev = await db.missions.find_one(
+        {"id": mission_id}, {"_id": 0, "active": 1, "reward": 1, "type": 1, "title": 1},
+    )
     upd = body.dict()
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
     r = await db.missions.update_one({"id": mission_id}, {"$set": upd})
     if not r.matched_count:
         raise HTTPException(404, "Mission introuvable")
     doc = await db.missions.find_one({"id": mission_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, who, "mission_updated", mission_id,
+        before={key: (prev or {}).get(key) for key in ("type", "reward", "active", "title")},
+        after={key: (doc or {}).get(key) for key in ("type", "reward", "active", "title")},
+    )
     # 🔔 If the mission was just activated (transition from inactive → active),
     # broadcast a push notification to all activated users.
     if doc and doc.get("active") and not (prev or {}).get("active"):
@@ -776,12 +792,21 @@ async def admin_update_mission(mission_id: str, body: MissionIn, request: Reques
     return doc
 
 
-@admin.delete("/missions/{mission_id}")
-async def admin_delete_mission(mission_id: str, request: Request, _=Depends(require_admin)):
+@admin.delete("/missions/{mission_id}", dependencies=[Depends(require_admin_operation)])
+async def admin_delete_mission(
+    mission_id: str, request: Request, who=Depends(require_admin),
+):
     db = request.app.state.db
+    prev = await db.missions.find_one(
+        {"id": mission_id}, {"_id": 0, "type": 1, "reward": 1, "active": 1, "title": 1},
+    )
     r = await db.missions.delete_one({"id": mission_id})
     if not r.deleted_count:
         raise HTTPException(404, "Mission introuvable")
+    await record_admin_operation_change(
+        request, who, "mission_deleted", mission_id,
+        before=prev or {}, after={"deleted": True},
+    )
     return {"ok": True}
 
 
@@ -823,7 +848,10 @@ async def admin_list_mission_withdrawals(request: Request, status: str = "", _=D
     return {"items": out}
 
 
-@admin.post("/mission-withdrawals/{wid}/action")
+@admin.post(
+    "/mission-withdrawals/{wid}/action",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_mission_withdrawal_action(wid: str, body: dict, request: Request, who=Depends(require_admin)):
     """body: { action: 'validate' | 'reject', reason?: str }"""
     action = (body or {}).get("action")
@@ -845,6 +873,14 @@ async def admin_mission_withdrawal_action(wid: str, body: dict, request: Request
         if bal_field:
             await db.users.update_one({"id": w["user_id"]}, {"$inc": {bal_field: float(w["amount"])}})
     await db.mission_withdrawals.update_one({"id": wid}, {"$set": upd})
+    await record_admin_operation_change(
+        request, who, f"mission_withdrawal_{action}", wid,
+        before={"status": w.get("status"), "amount": w.get("amount"),
+                "user_id": w.get("user_id"), "wallet": w.get("wallet")},
+        after={"status": new_status, "amount": w.get("amount"),
+               "user_id": w.get("user_id"), "wallet": w.get("wallet"),
+               "reason_provided": bool(reason) if action == "reject" else False},
+    )
     return {"ok": True, "status": new_status}
 
 
@@ -890,10 +926,11 @@ async def admin_get_payout(request: Request, _=Depends(require_admin)):
     }
 
 
-@admin.put("/mission-payout")
+@admin.put("/mission-payout", dependencies=[Depends(require_admin_operation)])
 async def admin_update_payout(body: PayoutConfigIn, request: Request, who=Depends(require_admin)):
     db = request.app.state.db
     value = {"min_withdrawal": float(body.min_withdrawal), "fee_percent": float(body.fee_percent)}
+    previous = await _load_payout_config(db)
     await db.app_settings.update_one(
         {"key": "mission_payout"},
         {"$set": {
@@ -905,6 +942,10 @@ async def admin_update_payout(body: PayoutConfigIn, request: Request, who=Depend
         upsert=True,
     )
     cfg = await _load_payout_config(db)
+    await record_admin_operation_change(
+        request, who, "mission_payout_settings_updated", "mission_payout",
+        before=previous, after=value,
+    )
     return {"ok": True, "config": cfg}
 
 

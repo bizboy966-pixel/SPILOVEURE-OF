@@ -42,7 +42,11 @@ from auth import (  # noqa: E402
     hash_password, verify_password, create_access_token, create_pwd_confirm_token,
     get_current_user, require_admin, require_pwd_confirm,
 )
-from admin_two_factor import router as admin_two_factor_router  # noqa: E402
+from admin_two_factor import (  # noqa: E402
+    router as admin_two_factor_router,
+    require_admin_operation,
+    record_admin_operation_change,
+)
 from levels import LEVELS, LEVELS_BY_NUM, COUNTRIES, OPERATORS_BY_COUNTRY  # noqa: E402
 
 
@@ -2131,6 +2135,10 @@ from payment_exclusivity import configuration_write
 
 
 def _register_payment_gateway_routes(router):
+    async def provider_snapshot(db, collection: str, query: dict, *fields: str) -> dict:
+        row = await db[collection].find_one(query, {"_id": 0}) or {}
+        return {field: row.get(field) for field in fields}
+
     @router.get("/payment-gateways")
     async def admin_get_payment_gateways(request: Request):
         db = request.app.state.db
@@ -2181,7 +2189,41 @@ def _register_payment_gateway_routes(router):
             },
         }
 
-    @router.put("/payment-gateways/country-matrix")
+    @router.post(
+        "/payment-gateways/secrets/reveal",
+        dependencies=[Depends(require_admin_operation)],
+    )
+    async def admin_reveal_payment_gateway_secrets(
+        request: Request, admin=Depends(require_admin),
+    ):
+        db = request.app.state.db
+        cfg = await _load_payment_gateway(db)
+        clear = {
+            "ashtec_api_key": (cfg.get("ashtec_api_key") or "").strip()
+                or os.environ.get("ASHTECPAY_API_KEY", "").strip(),
+            "ashtec_user_id": (cfg.get("ashtec_user_id") or "").strip()
+                or os.environ.get("ASHTECH_USER_ID", "").strip(),
+            "ashtec_webhook_secret": (cfg.get("ashtec_webhook_secret") or "").strip()
+                or os.environ.get("ASHTECPAY_WEBHOOK_SECRET", "").strip(),
+            "biztranspay_public_key": (cfg.get("biztranspay_public_key") or "").strip()
+                or os.environ.get("BIZTRANSPAY_PUBLIC_KEY", "").strip(),
+            "biztranspay_secret_key": (
+                (cfg.get("biztranspay_secret_key") or "").strip()
+                or (cfg.get("biztranspay_api_key") or "").strip()
+                or os.environ.get("BIZTRANSPAY_SECRET_KEY", "").strip()
+                or os.environ.get("BIZTRANSPAY_API_KEY", "").strip()
+            ),
+            "biztranspay_webhook_secret": (cfg.get("biztranspay_webhook_secret") or "").strip()
+                or os.environ.get("BIZTRANSPAY_WEBHOOK_SECRET", "").strip(),
+        }
+        await record_admin_operation_change(
+            request, admin, "payment_provider_secrets_revealed", "payment-gateways",
+            before={},
+            after={key: value for key, value in clear.items() if value},
+        )
+        return clear
+
+    @router.put("/payment-gateways/country-matrix", dependencies=[Depends(require_admin_operation)])
     @configuration_write
     async def admin_update_country_matrix(request: Request, admin=Depends(require_admin)):
         """Persist a per-gateway country toggle map:
@@ -2194,6 +2236,7 @@ def _register_payment_gateway_routes(router):
                   if k in ("ashtec", "biztranspay", "moneyfusion")}
         db = request.app.state.db
         current = await _load_payment_gateway(db)
+        previous_matrix = current.get("country_matrix") or {}
         current["country_matrix"] = matrix
         from payment_exclusivity import validate_change
         await validate_change(db, flat_config=current)
@@ -2207,9 +2250,14 @@ def _register_payment_gateway_routes(router):
             }},
             upsert=True,
         )
+        await record_admin_operation_change(
+            request, admin, "payment_gateway_country_matrix_updated", "payment-gateways",
+            before={"country_matrix": previous_matrix},
+            after={"country_matrix": matrix},
+        )
         return {"ok": True, "country_matrix": matrix}
 
-    @router.put("/payment-gateways")
+    @router.put("/payment-gateways", dependencies=[Depends(require_admin_operation)])
     @configuration_write
     async def admin_update_payment_gateways(
         body: PaymentGatewayUpdate, request: Request, admin=Depends(require_admin),
@@ -2314,6 +2362,10 @@ def _register_payment_gateway_routes(router):
             }},
             upsert=True,
         )
+        await record_admin_operation_change(
+            request, admin, "payment_gateways_updated", "payment-gateways",
+            before=current, after=new,
+        )
         try:
             from biztranspay import invalidate_crypto_payout_catalog_cache
             invalidate_crypto_payout_catalog_cache()
@@ -2376,79 +2428,135 @@ def _register_payment_gateway_routes(router):
                 ]
         return {"providers": providers}
 
-    @router.put("/payment-providers/{provider_id}/priority")
-    async def admin_set_priority(provider_id: str, request: Request):
+    @router.put("/payment-providers/{provider_id}/priority", dependencies=[Depends(require_admin_operation)])
+    async def admin_set_priority(
+        provider_id: str, request: Request, admin=Depends(require_admin),
+    ):
         body = await request.json()
         try:
             prio = int(body.get("priority"))
         except Exception:
             raise HTTPException(400, "priority must be an integer")
+        db = request.app.state.db
+        before = await provider_snapshot(db, "payment_providers", {"id": provider_id}, "priority")
         from payment_router import set_priority
-        ok = await set_priority(request.app.state.db, provider_id, prio)
+        ok = await set_priority(db, provider_id, prio)
         if not ok:
             raise HTTPException(404, "Provider not found")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_priority_updated", provider_id,
+            before=before, after={"priority": prio},
+        )
         return {"ok": True, "priority": prio}
 
-    @router.put("/payment-providers/{provider_id}/countries/{country_code}")
-    async def admin_toggle_country(provider_id: str, country_code: str, request: Request):
+    @router.put("/payment-providers/{provider_id}/countries/{country_code}", dependencies=[Depends(require_admin_operation)])
+    async def admin_toggle_country(
+        provider_id: str, country_code: str, request: Request,
+        admin=Depends(require_admin),
+    ):
         body = await request.json()
         enabled = bool(body.get("enabled"))
+        db = request.app.state.db
+        query = {"provider_id": provider_id, "country_code": country_code.upper()}
+        before = await provider_snapshot(db, "payment_provider_countries", query, "status")
         from payment_router import toggle_country
-        ok = await toggle_country(request.app.state.db, provider_id, country_code, enabled)
+        ok = await toggle_country(db, provider_id, country_code, enabled)
         if not ok:
             raise HTTPException(404, "Country not found for this provider")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_country_toggled",
+            f"{provider_id}:{country_code}",
+            before=before, after={"status": "active" if enabled else "inactive"},
+        )
         return {"ok": True, "enabled": enabled}
 
-    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}")
+    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}", dependencies=[Depends(require_admin_operation)])
     async def admin_toggle_direction_country(
         provider_id: str, kind: str, country_code: str, request: Request,
+        admin=Depends(require_admin),
     ):
         if kind not in ("payin", "payout"):
             raise HTTPException(400, "Le sens doit être payin ou payout.")
         body = await request.json()
         enabled = bool(body.get("enabled"))
+        db = request.app.state.db
+        collection = "payment_provider_payout_countries" if kind == "payout" else "payment_provider_countries"
+        query = {"provider_id": provider_id, "country_code": country_code.upper()}
+        before = await provider_snapshot(db, collection, query, "status")
         from payment_router import toggle_country
         ok = await toggle_country(
-            request.app.state.db, provider_id, country_code, enabled, kind=kind,
+            db, provider_id, country_code, enabled, kind=kind,
         )
         if not ok:
             raise HTTPException(404, "Pays introuvable dans ce catalogue.")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_direction_country_toggled",
+            f"{provider_id}:{kind}:{country_code}",
+            before=before, after={"status": "active" if enabled else "inactive"},
+        )
         return {"ok": True, "enabled": enabled, "kind": kind}
 
-    @router.put("/payment-providers/{provider_id}/countries/{country_code}/mode")
-    async def admin_set_country_mode(provider_id: str, country_code: str, request: Request):
+    @router.put("/payment-providers/{provider_id}/countries/{country_code}/mode", dependencies=[Depends(require_admin_operation)])
+    async def admin_set_country_mode(
+        provider_id: str, country_code: str, request: Request,
+        admin=Depends(require_admin),
+    ):
         body = await request.json()
         mode = str(body.get("mode") or "").strip().lower()
+        db = request.app.state.db
+        before = await provider_snapshot(
+            db, "payment_provider_countries",
+            {"provider_id": provider_id, "country_code": country_code.upper()}, "mode",
+        )
         try:
             from payment_router import set_country_mode
-            ok = await set_country_mode(request.app.state.db, provider_id, country_code, mode)
+            ok = await set_country_mode(db, provider_id, country_code, mode)
         except ValueError as ve:
             raise HTTPException(400, str(ve))
         if not ok:
             raise HTTPException(404, "Country not found for this provider")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_country_mode_updated",
+            f"{provider_id}:{country_code}",
+            before={"mode": before.get("mode") or "automatic"}, after={"mode": mode},
+        )
         return {"ok": True, "mode": mode}
 
-    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}/mode")
+    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}/mode", dependencies=[Depends(require_admin_operation)])
     async def admin_set_direction_country_mode(
         provider_id: str, kind: str, country_code: str, request: Request,
+        admin=Depends(require_admin),
     ):
         if kind not in ("payin", "payout"):
             raise HTTPException(400, "Le sens doit être payin ou payout.")
         body = await request.json()
         mode = str(body.get("mode") or "").strip().lower()
+        db = request.app.state.db
+        collection = "payment_provider_payout_countries" if kind == "payout" else "payment_provider_countries"
+        before = await provider_snapshot(
+            db, collection,
+            {"provider_id": provider_id, "country_code": country_code.upper()}, "mode",
+        )
         try:
             from payment_router import set_country_mode
             ok = await set_country_mode(
-                request.app.state.db, provider_id, country_code, mode, kind=kind,
+                db, provider_id, country_code, mode, kind=kind,
             )
         except ValueError as ve:
             raise HTTPException(400, str(ve))
         if not ok:
             raise HTTPException(404, "Pays introuvable dans ce catalogue.")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_direction_mode_updated",
+            f"{provider_id}:{kind}:{country_code}",
+            before={"mode": before.get("mode") or "automatic"}, after={"mode": mode},
+        )
         return {"ok": True, "mode": mode, "kind": kind}
 
-    @router.post("/activations/{reference}/validate-manual")
-    async def admin_validate_manual_activation(reference: str, request: Request):
+    @router.post("/activations/{reference}/validate-manual", dependencies=[Depends(require_admin_operation)])
+    async def admin_validate_manual_activation(
+        reference: str, request: Request, admin=Depends(require_admin),
+    ):
         """v27l (Phase 4) — validate a `pending_manual_review` payment
         created by the manual-mode dispatcher. Runs the same idempotent
         activation path as the automatic gateways."""
@@ -2475,16 +2583,25 @@ def _register_payment_gateway_routes(router):
                 {"reference": reference},
                 {"$set": {"activation_done": True, "status": "validated"}},
             )
-            return {"ok": True, "activated": True}
         except Exception as e:
             await db.payments.update_one(
                 {"reference": reference},
                 {"$set": {"activation_error": str(e)[:300]}},
             )
             raise HTTPException(500, f"Erreur activation: {e}")
+        await record_admin_operation_change(
+            request, admin, "manual_payment_validated", reference,
+            before={"status": p.get("status"), "user_id": p.get("user_id"),
+                    "amount": p.get("amount"), "level": p.get("level")},
+            after={"status": "validated", "user_id": p.get("user_id"),
+                   "amount": p.get("amount"), "level": p.get("level")},
+        )
+        return {"ok": True, "activated": True}
 
-    @router.post("/activations/{reference}/reject-manual")
-    async def admin_reject_manual_activation(reference: str, request: Request):
+    @router.post("/activations/{reference}/reject-manual", dependencies=[Depends(require_admin_operation)])
+    async def admin_reject_manual_activation(
+        reference: str, request: Request, admin=Depends(require_admin),
+    ):
         db = request.app.state.db
         body = await request.json()
         reason = str(body.get("reason") or "manual_rejected")[:300]
@@ -2495,38 +2612,69 @@ def _register_payment_gateway_routes(router):
         )
         if r.modified_count == 0:
             raise HTTPException(404, "Aucun paiement en attente manuelle avec cette référence.")
+        previous = await db.payments.find_one(
+            {"reference": reference},
+            {"_id": 0, "user_id": 1, "amount": 1, "level": 1},
+        ) or {}
+        await record_admin_operation_change(
+            request, admin, "manual_payment_rejected", reference,
+            before={"status": "pending_manual_review", **previous},
+            after={"status": "rejected", "user_id": previous.get("user_id"),
+                   "amount": previous.get("amount"), "level": previous.get("level"),
+                   "reason_provided": bool(body.get("reason"))},
+        )
         return {"ok": True}
 
-    @router.put("/payment-providers/{provider_id}/countries/{country_code}/operators/{operator_code}")
+    @router.put("/payment-providers/{provider_id}/countries/{country_code}/operators/{operator_code}", dependencies=[Depends(require_admin_operation)])
     async def admin_toggle_operator(
         provider_id: str, country_code: str, operator_code: str, request: Request,
+        admin=Depends(require_admin),
     ):
         body = await request.json()
         enabled = bool(body.get("enabled"))
+        db = request.app.state.db
+        query = {"provider_id": provider_id, "country_code": country_code.upper(),
+                 "operator_code": operator_code}
+        before = await provider_snapshot(db, "payment_provider_operators", query, "status")
         from payment_router import toggle_operator
         ok = await toggle_operator(
-            request.app.state.db, provider_id, country_code, operator_code, enabled,
+            db, provider_id, country_code, operator_code, enabled,
         )
         if not ok:
             raise HTTPException(404, "Operator not found for this provider/country")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_operator_toggled",
+            f"{provider_id}:{country_code}:{operator_code}",
+            before=before, after={"status": "active" if enabled else "inactive"},
+        )
         return {"ok": True, "enabled": enabled}
 
-    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}/operators/{operator_code}")
+    @router.put("/payment-providers/{provider_id}/{kind}/countries/{country_code}/operators/{operator_code}", dependencies=[Depends(require_admin_operation)])
     async def admin_toggle_direction_operator(
         provider_id: str, kind: str, country_code: str, operator_code: str,
-        request: Request,
+        request: Request, admin=Depends(require_admin),
     ):
         if kind not in ("payin", "payout"):
             raise HTTPException(400, "Le sens doit être payin ou payout.")
         body = await request.json()
         enabled = bool(body.get("enabled"))
+        db = request.app.state.db
+        collection = "payment_provider_payout_operators" if kind == "payout" else "payment_provider_operators"
+        query = {"provider_id": provider_id, "country_code": country_code.upper(),
+                 "operator_code": operator_code}
+        before = await provider_snapshot(db, collection, query, "status")
         from payment_router import toggle_operator
         ok = await toggle_operator(
-            request.app.state.db, provider_id, country_code, operator_code,
+            db, provider_id, country_code, operator_code,
             enabled, kind=kind,
         )
         if not ok:
             raise HTTPException(404, "Opérateur introuvable dans ce catalogue.")
+        await record_admin_operation_change(
+            request, admin, "payment_provider_direction_operator_toggled",
+            f"{provider_id}:{kind}:{country_code}:{operator_code}",
+            before=before, after={"status": "active" if enabled else "inactive"},
+        )
         return {"ok": True, "enabled": enabled, "kind": kind}
 
     @router.get("/payment-router/logs")
@@ -2973,11 +3121,19 @@ async def admin_list_activations_unified(
     return {"bucket": bucket, "count": len(rows), "items": rows}
 
 
-@api.post("/admin/activations/reconcile")
+@api.post(
+    "/admin/activations/reconcile",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_activations_reconcile(request: Request, admin=Depends(require_admin)):
     """Manual sweep — verify pending, activate paid, expire >30min."""
     db = request.app.state.db
     r = await _automatic_payment_reconcile_once(db)
+    await record_admin_operation_change(
+        request, admin, "admin_activations_reconciled", "automatic-payments",
+        before={"pending_checked": r.get("checked")},
+        after={"activated": r.get("activated"), "expired": r.get("expired")},
+    )
     return {"ok": True, **r}
 
 
@@ -4162,7 +4318,7 @@ async def admin_user_detail(user_id: str, request: Request):
     }
 
 
-@admin_router.put("/users/{user_id}/wallet")
+@admin_router.put("/users/{user_id}/wallet", dependencies=[Depends(require_admin_operation)])
 async def admin_update_user_wallet(
     user_id: str, data: WalletIn, request: Request,
     admin=Depends(require_admin),
@@ -4171,6 +4327,7 @@ async def admin_update_user_wallet(
     db = request.app.state.db
     if not await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1}):
         raise HTTPException(404, "Utilisateur introuvable.")
+    previous_wallet = await db.wallets.find_one({"user_id": user_id}, {"_id": 0}) or {}
 
     method = str(data.method or "mobile").strip().lower()
     country = str(data.country or "").strip().upper()
@@ -4225,6 +4382,14 @@ async def admin_update_user_wallet(
             "user_id": user_id,
         }},
         upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin, "user_payout_wallet_updated", user_id,
+        before={key: previous_wallet.get(key) for key in (
+            "country", "full_name", "method", "operator", "phone",
+            "network", "asset_code", "wallet_address",
+        )},
+        after=profile,
     )
     return {"ok": True, "wallet": profile}
 
@@ -4312,12 +4477,18 @@ async def admin_list_admins(request: Request, q: Optional[str] = None):
     return {"items": items, "total": len(items)}
 
 
-@admin_router.post("/users/{user_id}/action")
+@admin_router.post("/users/{user_id}/action", dependencies=[Depends(require_admin_operation)])
 async def admin_user_action(user_id: str, data: AdminUserActionIn, request: Request, admin=Depends(require_admin)):
     db = request.app.state.db
     target = await db.users.find_one({"id": user_id})
     if not target:
         raise HTTPException(404, "Utilisateur introuvable.")
+    audit_fields = (
+        "status", "role", "is_promoter", "withdrawals_disabled",
+        "balance_profit", "balance_upgrade", "admin_credit_total",
+        "max_level", "sponsor_id", "sponsor_username",
+    )
+    before = {key: target.get(key) for key in audit_fields}
     action = data.action
     updates = {}
     if action == "ban":
@@ -4459,6 +4630,15 @@ async def admin_user_action(user_id: str, data: AdminUserActionIn, request: Requ
         "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": action,
         "target_user_id": user_id, "at": datetime.now(timezone.utc),
     })
+    updated_target = await db.users.find_one(
+        {"id": user_id}, {"_id": 0, "password_hash": 0},
+    )
+    await record_admin_operation_change(
+        request, admin, f"user_action:{action}", user_id,
+        before=before,
+        after={key: updated_target.get(key) for key in audit_fields}
+            if updated_target else {"deleted": True},
+    )
     return {"ok": True}
 
 
@@ -4625,7 +4805,7 @@ async def admin_list_activations(request: Request, status_filter: Optional[str] 
     return items
 
 
-@admin_router.post("/activations/{activation_id}/validate")
+@admin_router.post("/activations/{activation_id}/validate", dependencies=[Depends(require_admin_operation)])
 async def admin_validate_activation(activation_id: str, request: Request, admin=Depends(require_admin)):
     """Validate a pending activation. Works for BOTH manual/crypto activations
     (db.activations.id) AND automatic payments (db.payments.reference).
@@ -4642,6 +4822,13 @@ async def admin_validate_activation(activation_id: str, request: Request, admin=
         await db.activations.update_one(
             {"id": activation_id},
             {"$set": {"status": "validated", "validated_at": datetime.now(timezone.utc), "validated_by": admin["id"]}},
+        )
+        await record_admin_operation_change(
+            request, admin, "admin_validate_activation", activation_id,
+            before={"status": act.get("status"), "level": act.get("level"),
+                    "amount": act.get("amount")},
+            after={"status": "validated", "level": act.get("level"),
+                   "amount": act.get("amount")},
         )
         await db.admin_logs.insert_one({
             "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "validate_activation",
@@ -4678,6 +4865,13 @@ async def admin_validate_activation(activation_id: str, request: Request, admin=
                   "updated_at": datetime.now(timezone.utc)},
          "$unset": {"activation_error": ""}},
     )
+    await record_admin_operation_change(
+        request, admin, "admin_validate_payment", activation_id,
+        before={"status": p.get("status"), "activation_done": p.get("activation_done"),
+                "level": level, "amount": p.get("amount")},
+        after={"status": "paid", "activation_done": True, "level": level,
+               "amount": p.get("amount")},
+    )
     await db.admin_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "validate_payment",
         "target": activation_id, "at": datetime.now(timezone.utc),
@@ -4685,7 +4879,7 @@ async def admin_validate_activation(activation_id: str, request: Request, admin=
     return {"ok": True, "level": level}
 
 
-@admin_router.post("/activations/{activation_id}/reject")
+@admin_router.post("/activations/{activation_id}/reject", dependencies=[Depends(require_admin_operation)])
 async def admin_reject_activation(activation_id: str, request: Request, admin=Depends(require_admin)):
     """Reject a pending activation. Works for BOTH manual/crypto activations
     (db.activations.id) AND automatic payments (db.payments.reference).
@@ -4696,6 +4890,14 @@ async def admin_reject_activation(activation_id: str, request: Request, admin=De
         {"$set": {"status": "rejected", "rejected_at": datetime.now(timezone.utc), "rejected_by": admin["id"]}},
     )
     if res.matched_count:
+        original = await db.activations.find_one({"id": activation_id}, {"_id": 0})
+        await record_admin_operation_change(
+            request, admin, "admin_reject_activation", activation_id,
+            before={"status": "pending", "level": (original or {}).get("level"),
+                    "amount": (original or {}).get("amount")},
+            after={"status": "rejected", "level": (original or {}).get("level"),
+                   "amount": (original or {}).get("amount")},
+        )
         await db.admin_logs.insert_one({
             "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "reject_activation",
             "target": activation_id, "at": datetime.now(timezone.utc),
@@ -4715,6 +4917,13 @@ async def admin_reject_activation(activation_id: str, request: Request, admin=De
                   "rejected_at": datetime.now(timezone.utc), "rejected_by": admin["id"],
                   "updated_at": datetime.now(timezone.utc)}},
     )
+    await record_admin_operation_change(
+        request, admin, "admin_reject_payment", activation_id,
+        before={"status": p.get("status"), "activation_done": p.get("activation_done"),
+                "level": p.get("level"), "amount": p.get("amount")},
+        after={"status": "failed", "activation_done": False,
+               "level": p.get("level"), "amount": p.get("amount")},
+    )
     await db.admin_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "reject_payment",
         "target": activation_id, "at": datetime.now(timezone.utc),
@@ -4722,7 +4931,7 @@ async def admin_reject_activation(activation_id: str, request: Request, admin=De
     return {"ok": True}
 
 
-@admin_router.delete("/users/{user_id}")
+@admin_router.delete("/users/{user_id}", dependencies=[Depends(require_admin_operation)])
 async def admin_delete_user(user_id: str, request: Request, admin=Depends(require_admin)):
     """Hard-delete a user and all their related data (payments, activations,
     withdrawals, mission claims). Safety guards:
@@ -4778,6 +4987,22 @@ async def admin_delete_user(user_id: str, request: Request, admin=Depends(requir
         },
         "at": datetime.now(timezone.utc),
     })
+    await record_admin_operation_change(
+        request, admin, "admin_user_deleted", user_id,
+        before={key: u.get(key) for key in (
+            "status", "role", "balance_profit", "balance_upgrade", "max_level",
+            "sponsor_id", "withdrawals_disabled",
+        )},
+        after={
+            "deleted": True,
+            "children_reassigned": children_res.modified_count,
+            "payments_deleted": payments_del.deleted_count,
+            "activations_deleted": activations_del.deleted_count,
+            "withdrawals_deleted": withdrawals_del.deleted_count,
+            "mission_claims_deleted": mission_claims_count,
+            "notifications_deleted": notifications_count,
+        },
+    )
     return {
         "ok": True,
         "deleted_user": u.get("username"),
@@ -4876,7 +5101,7 @@ def _withdrawal_requires_provider_verification(wd: dict) -> bool:
     )
 
 
-@admin_router.post("/withdrawals/{wd_id}/verify")
+@admin_router.post("/withdrawals/{wd_id}/verify", dependencies=[Depends(require_admin_operation)])
 async def admin_verify_withdrawal(
     wd_id: str, request: Request, body: dict | None = None,
     admin=Depends(require_admin),
@@ -4918,6 +5143,18 @@ async def admin_verify_withdrawal(
             "gateway": wd.get("gateway"), "status": current.get("status"),
             "at": datetime.now(timezone.utc),
         })
+        if (
+            current.get("status") != wd.get("status")
+            or current.get("gateway_status") != wd.get("gateway_status")
+        ):
+            await record_admin_operation_change(
+                request, admin, "withdrawal_provider_status_reconciled", wd_id,
+                before={"status": wd.get("status"), "gateway_status": wd.get("gateway_status"),
+                        "amount": wd.get("amount"), "user_id": wd.get("user_id")},
+                after={"status": current.get("status"),
+                       "gateway_status": current.get("gateway_status"),
+                       "amount": current.get("amount"), "user_id": current.get("user_id")},
+            )
         return {"ok": True, "status": current.get("status"), "provider_confirmed": True}
 
     manual_confirmation = bool((body or {}).get("manual_confirmation"))
@@ -4927,6 +5164,18 @@ async def admin_verify_withdrawal(
             or provider_result.get("message")
             or "Le prestataire n’a pas encore renvoyé de statut final."
         )
+        if (
+            current.get("status") != wd.get("status")
+            or current.get("gateway_status") != wd.get("gateway_status")
+        ):
+            await record_admin_operation_change(
+                request, admin, "withdrawal_provider_status_reconciled", wd_id,
+                before={"status": wd.get("status"), "gateway_status": wd.get("gateway_status"),
+                        "amount": wd.get("amount"), "user_id": wd.get("user_id")},
+                after={"status": current.get("status"),
+                       "gateway_status": current.get("gateway_status"),
+                       "amount": current.get("amount"), "user_id": current.get("user_id")},
+            )
         return {
             "ok": False, "requires_manual_confirmation": True,
             "message": (
@@ -4958,6 +5207,17 @@ async def admin_verify_withdrawal(
         "provider_status": provider_result.get("status") or current.get("gateway_status"),
         "at": now,
     })
+    await record_admin_operation_change(
+        request, admin, "withdrawal_provider_manual_verification_recorded", wd_id,
+        before={"status": current.get("status"),
+                "admin_provider_verified_at": current.get("admin_provider_verified_at"),
+                "gateway_status": current.get("gateway_status"),
+                "amount": current.get("amount"), "user_id": current.get("user_id")},
+        after={"status": current.get("status"), "admin_provider_verified": True,
+               "provider_status": provider_result.get("status")
+                   or current.get("gateway_status"),
+               "amount": current.get("amount"), "user_id": current.get("user_id")},
+    )
     return {
         "ok": True, "manual_confirmation_recorded": True,
         "message": "Vérification enregistrée. Valider ou Rejeter ne renverra pas le retrait au prestataire.",
@@ -5052,7 +5312,7 @@ async def _finalize_admin_withdrawal_validation(db, wd: dict) -> int:
     return accounted.modified_count
 
 
-@admin_router.post("/withdrawals/{wd_id}/validate")
+@admin_router.post("/withdrawals/{wd_id}/validate", dependencies=[Depends(require_admin_operation)])
 async def admin_validate_withdrawal(wd_id: str, request: Request, admin=Depends(require_admin)):
     db = request.app.state.db
     wd = await db.withdrawals.find_one({"id": wd_id})
@@ -5082,6 +5342,13 @@ async def admin_validate_withdrawal(wd_id: str, request: Request, admin=Depends(
             )
             if not outcome.get("ok"):
                 raise HTTPException(409, "Le retrait crypto n’a pas pu être validé.")
+            await record_admin_operation_change(
+                request, admin, "admin_validate_crypto_withdrawal", wd_id,
+                before={"status": current_status, "amount": wd.get("amount"),
+                        "user_id": wd.get("user_id")},
+                after={"status": outcome.get("status"), "amount": wd.get("amount"),
+                       "user_id": wd.get("user_id")},
+            )
             await db.admin_logs.insert_one({
                 "id": str(uuid.uuid4()), "admin_id": admin["id"],
                 "action": "validate_crypto_withdrawal_status_only", "target": wd_id,
@@ -5115,6 +5382,13 @@ async def admin_validate_withdrawal(wd_id: str, request: Request, admin=Depends(
 
         await _finalize_admin_withdrawal_validation(db, wd)
 
+        await record_admin_operation_change(
+            request, admin, "admin_validate_withdrawal", wd_id,
+            before={"status": current_status, "amount": wd.get("amount"),
+                    "user_id": wd.get("user_id")},
+            after={"status": "validated", "amount": wd.get("amount"),
+                   "user_id": wd.get("user_id")},
+        )
         await db.admin_logs.insert_one({
             "id": str(uuid.uuid4()), "admin_id": admin["id"],
             "action": "validate_withdrawal_status_only", "target": wd_id,
@@ -5136,6 +5410,13 @@ async def admin_validate_withdrawal(wd_id: str, request: Request, admin=Depends(
         {"id": wd_id},
         {"$set": {"status": "validated", "decided_at": datetime.now(timezone.utc), "decided_by": admin.get("username")}},
     )
+    await record_admin_operation_change(
+        request, admin, "admin_validate_mission_withdrawal", wd_id,
+        before={"status": mw.get("status"), "amount": mw.get("amount"),
+                "user_id": mw.get("user_id")},
+        after={"status": "validated", "amount": mw.get("amount"),
+               "user_id": mw.get("user_id")},
+    )
     await db.admin_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "validate_mission_withdrawal",
         "target": wd_id, "at": datetime.now(timezone.utc),
@@ -5143,7 +5424,7 @@ async def admin_validate_withdrawal(wd_id: str, request: Request, admin=Depends(
     return {"ok": True}
 
 
-@admin_router.post("/withdrawals/{wd_id}/reject")
+@admin_router.post("/withdrawals/{wd_id}/reject", dependencies=[Depends(require_admin_operation)])
 async def admin_reject_withdrawal(wd_id: str, request: Request, admin=Depends(require_admin), body: dict | None = None):
     db = request.app.state.db
     reason = ((body or {}) if isinstance(body, dict) else {}).get("reason") or ""
@@ -5165,6 +5446,13 @@ async def admin_reject_withdrawal(wd_id: str, request: Request, admin=Depends(re
             )
             if not outcome.get("ok"):
                 raise HTTPException(409, "Le retrait crypto n’a pas pu être remboursé.")
+            await record_admin_operation_change(
+                request, admin, "admin_reject_crypto_withdrawal", wd_id,
+                before={"status": wd.get("status"), "amount": wd.get("amount"),
+                        "user_id": wd.get("user_id")},
+                after={"status": outcome.get("status"), "amount": wd.get("amount"),
+                       "user_id": wd.get("user_id"), "refunded": True},
+            )
             await db.admin_logs.insert_one({
                 "id": str(uuid.uuid4()), "admin_id": admin["id"],
                 "action": "reject_crypto_withdrawal_refund", "target": wd_id,
@@ -5208,6 +5496,13 @@ async def admin_reject_withdrawal(wd_id: str, request: Request, admin=Depends(re
             db, wd["user_id"], float(wd.get("amount") or 0), wd.get("tracking_allocation"),
             extra_filter={"admin_rejected_withdrawals": {"$ne": wd_id}},
             extra_add_to_set={"admin_rejected_withdrawals": wd_id},
+        )
+        await record_admin_operation_change(
+            request, admin, "admin_reject_withdrawal", wd_id,
+            before={"status": wd.get("status"), "amount": wd.get("amount"),
+                    "user_id": wd.get("user_id")},
+            after={"status": "rejected", "amount": wd.get("amount"),
+                   "user_id": wd.get("user_id"), "refunded": True},
         )
         now = datetime.now(timezone.utc)
         notification_id = f"withdrawal:{wd_id}:rejected"
@@ -5256,6 +5551,13 @@ async def admin_reject_withdrawal(wd_id: str, request: Request, admin=Depends(re
     await db.mission_withdrawals.update_one(
         {"id": wd_id},
         {"$set": {"status": "rejected", "decided_at": datetime.now(timezone.utc), "decided_by": admin.get("username"), "reject_reason": reason}},
+    )
+    await record_admin_operation_change(
+        request, admin, "admin_reject_mission_withdrawal", wd_id,
+        before={"status": mw.get("status"), "amount": mw.get("amount"),
+                "user_id": mw.get("user_id")},
+        after={"status": "rejected", "amount": mw.get("amount"),
+                   "user_id": mw.get("user_id"), "reason_provided": bool(reason)},
     )
     await db.admin_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": admin["id"], "action": "reject_mission_withdrawal",
@@ -5328,7 +5630,7 @@ async def admin_logs_list(request: Request):
     return await db.admin_logs.find({}, {"_id": 0}).sort("at", -1).to_list(200)
 
 
-@admin_router.post("/withdrawals/{wd_id}/reconcile")
+@admin_router.post("/withdrawals/{wd_id}/reconcile", dependencies=[Depends(require_admin_operation)])
 async def admin_reconcile_withdrawal(wd_id: str, request: Request, admin=Depends(require_admin)):
     """Force-poll the original provider for a stuck auto-dispatched withdrawal."""
     db = request.app.state.db
@@ -5337,18 +5639,27 @@ async def admin_reconcile_withdrawal(wd_id: str, request: Request, admin=Depends
         raise HTTPException(404, "Retrait introuvable.")
     if wd.get("gateway") == "biztranspay":
         from biztranspay import reconcile_withdrawal as _btp_recon
-        return await _btp_recon(db, wd)
-    if wd.get("gateway") == "moneyfusion":
+        result = await _btp_recon(db, wd)
+    elif wd.get("gateway") == "moneyfusion":
         from moneyfusion import reconcile_withdrawal as _mf_recon
-        return await _mf_recon(db, wd_id)
-    if wd.get("gateway") == "izichange" and wd.get("method") == "crypto":
-        return await _reconcile_izichange_withdrawal(db, wd)
-    if wd.get("gateway") == "biztranspay_crypto" and wd.get("method") == "crypto":
-        return await _reconcile_biztranspay_crypto_withdrawal(db, wd)
-    raise HTTPException(400, f"Vérification non prise en charge pour la passerelle '{wd.get('gateway')}'.")
+        result = await _mf_recon(db, wd_id)
+    elif wd.get("gateway") == "izichange" and wd.get("method") == "crypto":
+        result = await _reconcile_izichange_withdrawal(db, wd)
+    elif wd.get("gateway") == "biztranspay_crypto" and wd.get("method") == "crypto":
+        result = await _reconcile_biztranspay_crypto_withdrawal(db, wd)
+    else:
+        raise HTTPException(400, f"Vérification non prise en charge pour la passerelle '{wd.get('gateway')}'.")
+    latest = await db.withdrawals.find_one({"id": wd_id}, {"_id": 0, "status": 1})
+    await record_admin_operation_change(
+        request, admin, "admin_withdrawal_reconciled", wd_id,
+        before={"status": wd.get("status"), "amount": wd.get("amount"),
+                "user_id": wd.get("user_id")},
+        after={"status": (latest or {}).get("status"), "result": result},
+    )
+    return result
 
 
-@admin_router.post("/withdrawals/reconcile-all")
+@admin_router.post("/withdrawals/reconcile-all", dependencies=[Depends(require_admin_operation)])
 async def admin_reconcile_all_withdrawals(request: Request, admin=Depends(require_admin)):
     """One-shot sweep of eligible, in-flight Mobile Money provider withdrawals."""
     db = request.app.state.db
@@ -5358,12 +5669,19 @@ async def admin_reconcile_all_withdrawals(request: Request, admin=Depends(requir
         _btp_recon_all(db, max_docs=100),
         _mf_recon_all(db, max_docs=50),
     )
-    return {
+    result = {
         "ok": True,
         "updated": int(btp_result.get("updated") or 0) + int(mf_result.get("updated") or 0),
         "biztranspay": btp_result,
         "moneyfusion": mf_result,
     }
+    await record_admin_operation_change(
+        request, admin, "admin_withdrawals_reconciled", "all-eligible-withdrawals",
+        before={},
+        after={"updated": result["updated"],
+               "biztranspay": btp_result, "moneyfusion": mf_result},
+    )
+    return result
 
 
 @admin_router.get("/stats/timeseries")
@@ -5408,11 +5726,12 @@ async def admin_get_manual_payment(request: Request):
     }
 
 
-@admin_router.put("/settings/manual-payment")
+@admin_router.put("/settings/manual-payment", dependencies=[Depends(require_admin_operation)])
 async def admin_update_manual_payment(
     data: ManualPaymentSettings, request: Request, admin=Depends(require_admin),
 ):
     db = request.app.state.db
+    previous = await db.app_settings.find_one({"_id": "manual_payment"}, {"_id": 0}) or {}
     payload = {
         "enabled": data.enabled,
         "payment_url": (data.payment_url or "").strip(),
@@ -5426,6 +5745,11 @@ async def admin_update_manual_payment(
     }
     await db.app_settings.update_one(
         {"_id": "manual_payment"}, {"$set": payload}, upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin, "manual_payment_settings_updated", "manual_payment",
+        before=previous,
+        after=payload,
     )
     return {"ok": True, "settings": payload}
 
@@ -5461,11 +5785,12 @@ async def admin_get_crypto_payment(request: Request):
     }
 
 
-@admin_router.put("/settings/crypto-payment")
+@admin_router.put("/settings/crypto-payment", dependencies=[Depends(require_admin_operation)])
 async def admin_update_crypto_payment(
     data: CryptoPaymentSettings, request: Request, admin=Depends(require_admin),
 ):
     db = request.app.state.db
+    previous = await db.app_settings.find_one({"_id": "crypto_payment"}, {"_id": 0}) or {}
     payload = {
         "enabled": bool(data.enabled),
         "network": (data.network or "USDT BEP20").strip(),
@@ -5477,6 +5802,11 @@ async def admin_update_crypto_payment(
     }
     await db.app_settings.update_one(
         {"_id": "crypto_payment"}, {"$set": payload}, upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin, "crypto_payment_settings_updated", "crypto_payment",
+        before=previous,
+        after=payload,
     )
     return {"ok": True, "settings": payload}
 
@@ -5491,11 +5821,12 @@ async def admin_get_withdrawal_settings(request: Request):
     return settings
 
 
-@admin_router.put("/settings/withdrawal")
+@admin_router.put("/settings/withdrawal", dependencies=[Depends(require_admin_operation)])
 async def admin_update_withdrawal_settings(
     data: WithdrawalSettings, request: Request, admin=Depends(require_admin),
 ):
     db = request.app.state.db
+    previous = await db.app_settings.find_one({"_id": "withdrawal_settings"}, {"_id": 0}) or {}
     payload = {
         "fee_percent": float(data.fee_percent),
         "fee_flat": float(data.fee_flat),
@@ -5514,6 +5845,11 @@ async def admin_update_withdrawal_settings(
     }
     await db.app_settings.update_one(
         {"_id": "withdrawal_settings"}, {"$set": payload}, upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin, "withdrawal_settings_updated", "withdrawal_settings",
+        before=previous,
+        after=payload,
     )
     return {"ok": True, "settings": payload}
 
@@ -5696,7 +6032,7 @@ async def admin_list_payments(
     return {"items": items, "count": len(items), "counts": counts}
 
 
-@admin_router.post("/payments/{reference}/reprocess")
+@admin_router.post("/payments/{reference}/reprocess", dependencies=[Depends(require_admin_operation)])
 async def admin_reprocess_payment(reference: str, request: Request, admin=Depends(require_admin)):
     """Force-activate a paid payment whose activation step failed.
 
@@ -5777,7 +6113,7 @@ async def admin_scan_ghost_activations(request: Request, _admin=Depends(require_
     return {"count": len(items), "items": items}
 
 
-@admin_router.post("/repair/ghost-activations")
+@admin_router.post("/repair/ghost-activations", dependencies=[Depends(require_admin_operation)])
 async def admin_repair_ghost_activations(request: Request, _admin=Depends(require_admin)):
     """Repair every user with the ACTIVE-but-lvl-0 ghost state.
 

@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import get_current_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 from matrix import activate_level
 from finance_tracking import restore_profit_balance
 
@@ -1928,12 +1929,26 @@ async def payout_polling_loop(db, *, interval_seconds: int = 30) -> None:
         await asyncio.sleep(max(10, int(interval_seconds)))
 
 
-@admin.post("/payouts/{wd_id}/check")
+@admin.post(
+    "/payouts/{wd_id}/check",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_check_payout(wd_id: str, body: PayoutReconcileRequest, request: Request,
                             actor=Depends(require_admin)):
     """Recover the original submission without ever sending a second payout."""
     db = request.app.state.db
+    previous = await db.withdrawals.find_one(
+        {"id": wd_id}, {"_id": 0, "status": 1, "amount": 1, "user_id": 1},
+    ) or {}
     outcome = await reconcile_withdrawal(db, wd_id, token=body.token)
+    current = await db.withdrawals.find_one(
+        {"id": wd_id}, {"_id": 0, "status": 1},
+    ) or {}
+    await record_admin_operation_change(
+        request, actor, "moneyfusion_withdrawal_reconciled", wd_id,
+        before=previous,
+        after={"status": current.get("status"), "result": outcome},
+    )
     await db.admin_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": actor["id"],
         "action": "moneyfusion_reconcile_payout", "target": wd_id, "at": _now(),
@@ -1985,15 +2000,33 @@ async def admin_get(request: Request):
     }
 
 
+@admin.post(
+    "/secrets/reveal",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_reveal_secrets(request: Request, actor=Depends(require_admin)):
+    credentials = await load_credentials(request.app.state.db, strict=True)
+    await record_admin_operation_change(
+        request, actor, "moneyfusion_secrets_revealed", "moneyfusion",
+        before={},
+        after=credentials,
+    )
+    return credentials
+
+
 from payment_exclusivity import configuration_write
 
 
-@admin.put("")
+@admin.put("", dependencies=[Depends(require_admin_operation)])
 @configuration_write
-async def admin_update(request: Request, body: AdminConfigUpdate):
+async def admin_update(
+    request: Request, body: AdminConfigUpdate, actor=Depends(require_admin),
+):
     db = request.app.state.db
     cfg = await load_config(db)
     cred = await load_credentials(db, strict=True)
+    previous_cfg = dict(cfg)
+    previous_credentials = dict(cred)
     if body.payin_api_url is not None:
         value = body.payin_api_url.strip()
         if value == "DELETE":
@@ -2058,6 +2091,11 @@ async def admin_update(request: Request, body: AdminConfigUpdate):
         upsert=True,
     )
     await sync_provider(db)
+    await record_admin_operation_change(
+        request, actor, "moneyfusion_configuration_updated", "moneyfusion",
+        before={"configuration": previous_cfg, "credentials": previous_credentials},
+        after={"configuration": cfg, "credentials": cred},
+    )
     return await admin_get(request)
 
 

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 
 public = APIRouter(prefix="/api", tags=["recharge"])
 admin = APIRouter(prefix="/api/admin", tags=["recharge_admin"])
@@ -97,7 +98,7 @@ async def admin_list_recharges(request: Request, _=Depends(require_admin), statu
     return items
 
 
-@admin.post("/recharges/{rid}/validate")
+@admin.post("/recharges/{rid}/validate", dependencies=[Depends(require_admin_operation)])
 async def admin_validate_recharge(rid: str, request: Request, who=Depends(require_admin)):
     db = request.app.state.db
     r = await db.recharges.find_one({"id": rid}, {"_id": 0})
@@ -105,10 +106,22 @@ async def admin_validate_recharge(rid: str, request: Request, who=Depends(requir
         raise HTTPException(404, "Recharge introuvable.")
     if r["status"] != "pending":
         raise HTTPException(400, f"Recharge déjà {r['status']}.")
+    user_before = await db.users.find_one(
+        {"id": r["user_id"]}, {"_id": 0, "balance_recharge": 1},
+    ) or {}
+    balance_before = float(user_before.get("balance_recharge") or 0)
     await db.users.update_one({"id": r["user_id"]}, {"$inc": {"balance_recharge": float(r["amount"])}})
     await db.recharges.update_one(
         {"id": rid},
         {"$set": {"status": "validated", "validated_at": datetime.now(timezone.utc), "validated_by": who.get("username")}},
+    )
+    await record_admin_operation_change(
+        request, who, "manual_recharge_validated", rid,
+        before={"status": r["status"], "amount": r["amount"],
+                "user_id": r["user_id"], "balance_recharge": balance_before},
+        after={"status": "validated", "amount": r["amount"],
+               "user_id": r["user_id"],
+               "balance_recharge": balance_before + float(r["amount"])},
     )
     # Notify user
     await db.notifications.insert_one({
@@ -123,7 +136,7 @@ async def admin_validate_recharge(rid: str, request: Request, who=Depends(requir
     return {"ok": True}
 
 
-@admin.post("/recharges/{rid}/reject")
+@admin.post("/recharges/{rid}/reject", dependencies=[Depends(require_admin_operation)])
 async def admin_reject_recharge(rid: str, body: dict, request: Request, who=Depends(require_admin)):
     db = request.app.state.db
     r = await db.recharges.find_one({"id": rid}, {"_id": 0})
@@ -135,6 +148,13 @@ async def admin_reject_recharge(rid: str, body: dict, request: Request, who=Depe
     await db.recharges.update_one(
         {"id": rid},
         {"$set": {"status": "rejected", "rejected_at": datetime.now(timezone.utc), "rejected_by": who.get("username"), "reject_reason": reason}},
+    )
+    await record_admin_operation_change(
+        request, who, "manual_recharge_rejected", rid,
+        before={"status": r["status"], "amount": r["amount"],
+                "user_id": r["user_id"]},
+        after={"status": "rejected", "amount": r["amount"],
+               "user_id": r["user_id"], "reason_provided": bool(reason)},
     )
     await db.notifications.insert_one({
         "id": str(uuid.uuid4()),

@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import get_current_user, require_active_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 from object_storage import is_enabled as _obj_enabled, put_upload_stream as _obj_put_stream
 from feature_flags import is_enabled as feature_enabled
 from finance_tracking import credit_profit_balance
@@ -932,9 +933,12 @@ async def admin_get_pricing(request: Request):
     return await _get_pricing(request.app.state.db)
 
 
-@admin.put("/ads/pricing")
-async def admin_set_pricing(data: AdPricingUpdate, request: Request):
+@admin.put("/ads/pricing", dependencies=[Depends(require_admin_operation)])
+async def admin_set_pricing(
+    data: AdPricingUpdate, request: Request, actor=Depends(require_admin),
+):
     db = request.app.state.db
+    previous = await _get_pricing(db)
     await db.ads_pricing.update_one(
         {"key": "singleton"},
         {"$set": {
@@ -946,7 +950,13 @@ async def admin_set_pricing(data: AdPricingUpdate, request: Request):
         }},
         upsert=True,
     )
-    return await _get_pricing(db)
+    updated = await _get_pricing(db)
+    await record_admin_operation_change(
+        request, actor, "ad_pricing_updated", "ads_pricing",
+        before=previous,
+        after={key: updated.get(key) for key in ("price_per_day", "currency", "available_durations")},
+    )
+    return updated
 
 
 # ─── Reactor pool config (refonte 2026-08) ─────────────────────────────
@@ -1468,8 +1478,10 @@ async def admin_get_reactor_config(request: Request):
     }
 
 
-@admin.put("/ads-reactor-config")
-async def admin_set_reactor_config(data: AdReactorConfig, request: Request):
+@admin.put("/ads-reactor-config", dependencies=[Depends(require_admin_operation)])
+async def admin_set_reactor_config(
+    data: AdReactorConfig, request: Request, actor=Depends(require_admin),
+):
     db = request.app.state.db
     # Preserve existing values for any field the admin didn't send.
     current = await _get_reactor_config(db)
@@ -1518,8 +1530,13 @@ async def admin_set_reactor_config(data: AdReactorConfig, request: Request):
         }},
         upsert=True,
     )
+    updated = await _get_reactor_config(db)
+    await record_admin_operation_change(
+        request, actor, "ad_reward_config_updated", "ads_reactor_config",
+        before=current, after=updated,
+    )
     return {
-        **await _get_reactor_config(db),
+        **updated,
         "active_users_count": await _active_reactor_users(db),
     }
 
@@ -1573,7 +1590,7 @@ async def admin_list_ads(request: Request, status: Optional[str] = None):
     return {"items": items}
 
 
-@admin.post("/ads/{ad_id}/approve")
+@admin.post("/ads/{ad_id}/approve", dependencies=[Depends(require_admin_operation)])
 async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_user)):
     db = request.app.state.db
     ad = await db.ads.find_one({"id": ad_id})
@@ -1601,6 +1618,13 @@ async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_u
         }},
     )
     fresh_ad = await db.ads.find_one({"id": ad_id})
+    await record_admin_operation_change(
+        request, user, "paid_ad_approved", ad_id,
+        before={"status": ad.get("status"), "user_id": ad.get("user_id"),
+                "price": ad.get("price"), "duration_days": duration},
+        after={"status": "published", "user_id": ad.get("user_id"),
+               "price": ad.get("price"), "duration_days": duration},
+    )
 
     # 🔔 Broadcast push notification to every user who opted-in (activated
     # or not — per spec 2026-02 point 3). Skip the ad creator.
@@ -1623,7 +1647,7 @@ async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_u
     return _serialize(await db.ads.find_one({"id": ad_id}))
 
 
-@admin.post("/ads/{ad_id}/reject")
+@admin.post("/ads/{ad_id}/reject", dependencies=[Depends(require_admin_operation)])
 async def admin_reject(ad_id: str, data: AdRejectReason, request: Request, user=Depends(get_current_user)):
     db = request.app.state.db
     ad = await db.ads.find_one({"id": ad_id})
@@ -1641,6 +1665,14 @@ async def admin_reject(ad_id: str, data: AdRejectReason, request: Request, user=
             "admin_reviewed_by": user["id"],
             "updated_at": now,
         }},
+    )
+    await record_admin_operation_change(
+        request, user, "paid_ad_rejected", ad_id,
+        before={"status": ad.get("status"), "user_id": ad.get("user_id"),
+                "price": ad.get("price"), "duration_days": ad.get("duration_days")},
+        after={"status": "rejected", "user_id": ad.get("user_id"),
+               "price": ad.get("price"), "duration_days": ad.get("duration_days"),
+               "reason_provided": bool(data.reason)},
     )
     return _serialize(await db.ads.find_one({"id": ad_id}))
 

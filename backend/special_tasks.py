@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_active_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 from feature_flags import is_enabled as feature_enabled
 from finance_tracking import credit_profit_balance
 
@@ -151,8 +152,13 @@ async def admin_get_config(request: Request):
     return await _get_config(request.app.state.db)
 
 
-@admin.put("/special-tasks/config")
-async def admin_set_config(data: ConfigUpdate, request: Request):
+@admin.put(
+    "/special-tasks/config",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_set_config(
+    data: ConfigUpdate, request: Request, admin_user=Depends(require_admin),
+):
     # Validate each action_type entry — only iterate through action types
     # actually present in the payload (avoids failing on omitted entries).
     normalised: dict = {}
@@ -173,15 +179,25 @@ async def admin_set_config(data: ConfigUpdate, request: Request):
     if not normalised:
         raise HTTPException(400, "Aucun type d'action valide fourni.")
     db = request.app.state.db
+    previous = await db.special_tasks_config.find_one(
+        {"key": "singleton"}, {"_id": 0, "action_types": 1, "distribution_percentage": 1},
+    ) or {}
+    after = {
+        "action_types": normalised,
+        "distribution_percentage": float(data.distribution_percentage),
+    }
     await db.special_tasks_config.update_one(
         {"key": "singleton"},
         {"$set": {
             "key": "singleton",
-            "action_types": normalised,
-            "distribution_percentage": float(data.distribution_percentage),
+            **after,
             "updated_at": datetime.now(timezone.utc),
         }},
         upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin_user, "special_task_financial_config_updated", "special_tasks_config",
+        before=previous, after=after,
     )
     return await _get_config(db)
 
@@ -243,14 +259,46 @@ async def decide_paid_task(db, task_id: str, decision: str, actor: str) -> dict:
     return _serialize(task or {})
 
 
-@admin.post("/special-tasks/{task_id}/approve")
+@admin.post(
+    "/special-tasks/{task_id}/approve",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_approve_paid_task(task_id: str, request: Request, admin_user=Depends(require_admin)):
-    return await decide_paid_task(request.app.state.db, task_id, "approve", admin_user["id"])
+    db = request.app.state.db
+    previous = await db.special_tasks.find_one(
+        {"id": task_id}, {"_id": 0, "status": 1, "user_id": 1,
+                          "paid_amount": 1, "amount": 1, "refund_status": 1},
+    ) or {}
+    result = await decide_paid_task(db, task_id, "approve", admin_user["id"])
+    await record_admin_operation_change(
+        request, admin_user, "special_task_paid_approved", task_id,
+        before=previous,
+        after={"status": result.get("status"), "user_id": result.get("user_id"),
+               "paid_amount": result.get("paid_amount") or result.get("amount"),
+               "refund_status": result.get("refund_status")},
+    )
+    return result
 
 
-@admin.post("/special-tasks/{task_id}/reject")
+@admin.post(
+    "/special-tasks/{task_id}/reject",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_reject_paid_task(task_id: str, request: Request, admin_user=Depends(require_admin)):
-    return await decide_paid_task(request.app.state.db, task_id, "reject", admin_user["id"])
+    db = request.app.state.db
+    previous = await db.special_tasks.find_one(
+        {"id": task_id}, {"_id": 0, "status": 1, "user_id": 1,
+                          "paid_amount": 1, "amount": 1, "refund_status": 1},
+    ) or {}
+    result = await decide_paid_task(db, task_id, "reject", admin_user["id"])
+    await record_admin_operation_change(
+        request, admin_user, "special_task_paid_rejected", task_id,
+        before=previous,
+        after={"status": result.get("status"), "user_id": result.get("user_id"),
+               "paid_amount": result.get("paid_amount") or result.get("amount"),
+               "refund_status": result.get("refund_status")},
+    )
+    return result
 
 
 @admin.get("/special-tasks/{task_id}/completions")
@@ -384,8 +432,13 @@ async def set_quantity(task_id: str, data: TaskQuantity, request: Request, user=
     return _serialize(await db.special_tasks.find_one({"id": task_id}))
 
 
-@admin.post("/special-tasks/{task_id}/force-activate")
-async def admin_force_activate_task(task_id: str, request: Request):
+@admin.post(
+    "/special-tasks/{task_id}/force-activate",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_force_activate_task(
+    task_id: str, request: Request, admin_user=Depends(require_admin),
+):
     """Admin override — flip a `pending_payment` task to `active` without
     a real payment (useful for tests + manual reconciliation)."""
     db = request.app.state.db
@@ -398,13 +451,26 @@ async def admin_force_activate_task(task_id: str, request: Request):
     )
     if r.modified_count == 0:
         raise HTTPException(400, "Tâche introuvable ou déjà activée.")
+    task = await db.special_tasks.find_one({"id": task_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, admin_user, "special_task_force_activated", task_id,
+        before={"status": "pending_payment", "payment_confirmed": False,
+                "price_amount": (task or {}).get("price_amount")},
+        after={"status": "active", "payment_confirmed": True,
+               "price_amount": (task or {}).get("price_amount")},
+    )
     import asyncio as _a
     _a.create_task(notify_new_special_task(db, task_id))
-    return _serialize(await db.special_tasks.find_one({"id": task_id}))
+    return _serialize(task)
 
 
-@admin.delete("/special-tasks/{task_id}")
-async def admin_delete_task(task_id: str, request: Request):
+@admin.delete(
+    "/special-tasks/{task_id}",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_delete_task(
+    task_id: str, request: Request, admin_user=Depends(require_admin),
+):
     """Permanently delete a special task, regardless of its status.
 
     Deletes the task doc AND its completion audit records so the campaign
@@ -417,6 +483,13 @@ async def admin_delete_task(task_id: str, request: Request):
         raise HTTPException(404, "Tâche introuvable.")
     await db.special_tasks.delete_one({"id": task_id})
     await db.special_task_completions.delete_many({"task_id": task_id})
+    await record_admin_operation_change(
+        request, admin_user, "special_task_deleted", task_id,
+        before={"status": t.get("status"), "user_id": t.get("user_id"),
+                "price_amount": t.get("price_amount"),
+                "distributable_pool": t.get("distributable_pool")},
+        after={"deleted": True},
+    )
     return {"ok": True, "deleted": task_id}
 
 

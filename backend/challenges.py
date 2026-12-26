@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 
 
 public = APIRouter(prefix="/api", tags=["challenges"])
@@ -114,8 +115,10 @@ async def list_challenges(request: Request):
     return {"items": items}
 
 
-@admin.post("/challenges")
-async def create_challenge(data: ChallengeCreate, request: Request):
+@admin.post("/challenges", dependencies=[Depends(require_admin_operation)])
+async def create_challenge(
+    data: ChallengeCreate, request: Request, who=Depends(require_admin),
+):
     db = request.app.state.db
     if data.end_at <= data.start_at:
         raise HTTPException(400, "La date de fin doit être postérieure à la date de début.")
@@ -135,11 +138,20 @@ async def create_challenge(data: ChallengeCreate, request: Request):
         "updated_at": datetime.now(timezone.utc),
     }
     await db.challenges.insert_one(doc)
+    await record_admin_operation_change(
+        request, who, "challenge_reward_created", doc["id"],
+        before={},
+        after={"target": doc["target"], "reward_amount": doc["reward_amount"],
+               "reward_currency": doc["reward_currency"], "active": doc["active"]},
+    )
     return _serialize(doc)
 
 
-@admin.put("/challenges/{challenge_id}")
-async def update_challenge(challenge_id: str, data: ChallengeUpdate, request: Request):
+@admin.put("/challenges/{challenge_id}", dependencies=[Depends(require_admin_operation)])
+async def update_challenge(
+    challenge_id: str, data: ChallengeUpdate, request: Request,
+    who=Depends(require_admin),
+):
     db = request.app.state.db
     existing = await db.challenges.find_one({"id": challenge_id})
     if not existing:
@@ -178,15 +190,30 @@ async def update_challenge(challenge_id: str, data: ChallengeUpdate, request: Re
 
     await db.challenges.update_one({"id": challenge_id}, {"$set": updates})
     doc = await db.challenges.find_one({"id": challenge_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, who, "challenge_reward_updated", challenge_id,
+        before={key: existing.get(key) for key in ("target", "reward_amount", "reward_currency", "active")},
+        after={key: (doc or {}).get(key) for key in ("target", "reward_amount", "reward_currency", "active")},
+    )
     return _serialize(doc)
 
 
-@admin.delete("/challenges/{challenge_id}")
-async def delete_challenge(challenge_id: str, request: Request):
+@admin.delete("/challenges/{challenge_id}", dependencies=[Depends(require_admin_operation)])
+async def delete_challenge(
+    challenge_id: str, request: Request, who=Depends(require_admin),
+):
     db = request.app.state.db
+    previous = await db.challenges.find_one(
+        {"id": challenge_id}, {"_id": 0, "target": 1, "reward_amount": 1,
+                               "reward_currency": 1, "active": 1},
+    ) or {}
     r = await db.challenges.delete_one({"id": challenge_id})
     if r.deleted_count == 0:
         raise HTTPException(404, "Challenge introuvable.")
+    await record_admin_operation_change(
+        request, who, "challenge_reward_deleted", challenge_id,
+        before=previous, after={"deleted": True},
+    )
     return {"ok": True}
 
 

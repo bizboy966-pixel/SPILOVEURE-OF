@@ -3796,7 +3796,13 @@ function PaymentGatewaysCard() {
   const [secretInput, setSecretInput] = useState("");
   const [health, setHealth] = useState<any>(null);
   const [healthLoading, setHealthLoading] = useState(false);
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string> | null>(null);
+  const [revealingSecrets, setRevealingSecrets] = useState(false);
+  const revealTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [matrix, setMatrix] = useState<any>({});
+  useEffect(() => () => {
+    if (revealTimeout.current) clearTimeout(revealTimeout.current);
+  }, []);
   const toggleCountry = async (gw: "ashtec", code: string) => {
     const cur = matrix[gw] || {};
     const next = { ...matrix, [gw]: { ...cur, [code]: !cur[code] } };
@@ -3822,6 +3828,27 @@ function PaymentGatewaysCard() {
       setHealth({ ok: false, step: "network", error: e?.detail || "Impossible de contacter le serveur." });
     } finally {
       setHealthLoading(false);
+    }
+  };
+
+  const revealSecrets = async () => {
+    setRevealingSecrets(true);
+    try {
+      const result = await api.post<Record<string, string>>(
+        "/admin/payment-gateways/secrets/reveal", {},
+      );
+      setRevealedSecrets(result);
+      if (revealTimeout.current) clearTimeout(revealTimeout.current);
+      revealTimeout.current = setTimeout(() => {
+        setRevealedSecrets(null);
+        revealTimeout.current = null;
+      }, 30_000);
+    } catch (e: any) {
+      if (typeof window !== "undefined") {
+        window.alert(`❌ ${e?.detail || "Impossible de révéler les identifiants prestataire."}`);
+      }
+    } finally {
+      setRevealingSecrets(false);
     }
   };
 
@@ -3895,6 +3922,33 @@ function PaymentGatewaysCard() {
               autoCapitalize="none"
               testID="ashtec-key-input"
             />
+            {revealedSecrets && (
+              <View style={{ padding: 9, marginTop: 7, borderRadius: 9, backgroundColor: "#FFF4E8" }} testID="ashtec-revealed-secrets">
+                {(["ashtec_api_key", "ashtec_user_id", "ashtec_webhook_secret"] as const).map((key) => (
+                  <Text key={key} selectable style={{ fontFamily: "monospace", color: theme.colors.textPrimary, fontSize: 11, marginBottom: 4 }}>
+                    {key.replace("ashtec_", "")} : {revealedSecrets[key] || "non configuré"}
+                  </Text>
+                ))}
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 10 }}>Masquage automatique après 30 secondes.</Text>
+              </View>
+            )}
+            <TouchableOpacity
+              onPress={() => {
+                if (revealedSecrets) {
+                  if (revealTimeout.current) clearTimeout(revealTimeout.current);
+                  revealTimeout.current = null;
+                  setRevealedSecrets(null);
+                } else void revealSecrets();
+              }}
+              disabled={revealingSecrets}
+              style={{ marginTop: 7, padding: 8, borderRadius: 9, backgroundColor: "#EEF2FF", alignItems: "center" }}
+              accessibilityRole="button"
+              testID="payment-gateway-reveal-secrets"
+            >
+              <Text style={{ color: theme.colors.primary, fontWeight: "800", fontSize: 11 }}>
+                {revealingSecrets ? "Vérification…" : revealedSecrets ? "Masquer les identifiants" : "Révéler les identifiants après vérification"}
+              </Text>
+            </TouchableOpacity>
             {keyInput ? (
               <TouchableOpacity
                 style={{ marginTop: 6, padding: 8, borderRadius: 10, backgroundColor: theme.colors.primary, alignItems: "center" }}
@@ -4549,7 +4603,13 @@ function BizTransPayCard({ onSaved }: { onSaved?: () => void }) {
   const [refundInput, setRefundInput] = useState("");
   const [cryptoPayoutDiagnostic, setCryptoPayoutDiagnostic] = useState<any>(null);
   const [checkingCryptoPayout, setCheckingCryptoPayout] = useState(false);
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string> | null>(null);
+  const [revealingSecrets, setRevealingSecrets] = useState(false);
+  const revealTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => () => {
+    if (revealTimeout.current) clearTimeout(revealTimeout.current);
+  }, []);
   const load = async () => {
     try {
       const r = await api.get<any>("/admin/payment-gateways");
@@ -4570,6 +4630,27 @@ function BizTransPayCard({ onSaved }: { onSaved?: () => void }) {
       const msg = e?.detail ? (typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail)) : "Échec";
       if (typeof window !== "undefined") window.alert("❌ " + msg);
     } finally { setSaving(false); }
+  };
+
+  const revealSecrets = async () => {
+    setRevealingSecrets(true);
+    try {
+      const result = await api.post<Record<string, string>>(
+        "/admin/payment-gateways/secrets/reveal", {},
+      );
+      setRevealedSecrets(result);
+      if (revealTimeout.current) clearTimeout(revealTimeout.current);
+      revealTimeout.current = setTimeout(() => {
+        setRevealedSecrets(null);
+        revealTimeout.current = null;
+      }, 30_000);
+    } catch (e: any) {
+      if (typeof window !== "undefined") {
+        window.alert(`❌ ${e?.detail || "Impossible de révéler les identifiants Biz-transPay."}`);
+      }
+    } finally {
+      setRevealingSecrets(false);
+    }
   };
 
   const checkCryptoPayout = async () => {
@@ -4767,6 +4848,33 @@ function BizTransPayCard({ onSaved }: { onSaved?: () => void }) {
         <Text style={{ fontSize: 12, color: theme.colors.textSecondary, marginTop: 4 }}>
           Secret webhook (HMAC-SHA256) : <Text style={{ fontFamily: "monospace", color: theme.colors.textPrimary }}>{cfg.webhook_secret_masked || "— non configuré —"}</Text>
         </Text>
+        {revealedSecrets && (
+          <View style={{ padding: 9, marginTop: 8, borderRadius: 9, backgroundColor: "#FFF4E8" }} testID="biztranspay-revealed-secrets">
+            {(["biztranspay_public_key", "biztranspay_secret_key", "biztranspay_webhook_secret"] as const).map((key) => (
+              <Text key={key} selectable style={{ fontFamily: "monospace", color: theme.colors.textPrimary, fontSize: 11, marginBottom: 4 }}>
+                {key.replace("biztranspay_", "")} : {revealedSecrets[key] || "non configuré"}
+              </Text>
+            ))}
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 10 }}>Masquage automatique après 30 secondes.</Text>
+          </View>
+        )}
+        <TouchableOpacity
+          onPress={() => {
+            if (revealedSecrets) {
+              if (revealTimeout.current) clearTimeout(revealTimeout.current);
+              revealTimeout.current = null;
+              setRevealedSecrets(null);
+            } else void revealSecrets();
+          }}
+          disabled={revealingSecrets}
+          style={{ marginTop: 8, padding: 8, borderRadius: 9, backgroundColor: "#EEF2FF", alignItems: "center" }}
+          accessibilityRole="button"
+          testID="biztranspay-reveal-secrets"
+        >
+          <Text style={{ color: theme.colors.primary, fontWeight: "800", fontSize: 11 }}>
+            {revealingSecrets ? "Vérification…" : revealedSecrets ? "Masquer les identifiants" : "Révéler les identifiants après vérification"}
+          </Text>
+        </TouchableOpacity>
 
         {showKeys && (
           <View style={{ marginTop: 10, gap: 8 }}>

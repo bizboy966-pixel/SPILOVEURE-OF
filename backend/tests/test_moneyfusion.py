@@ -1,6 +1,7 @@
 """MoneyFusion contract/security tests. All persistence and HTTP are isolated."""
 import asyncio
 import logging
+import time
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from mongomock_motor import AsyncMongoMockClient
 
 import moneyfusion as mf
+import admin_two_factor as admin_mfa
 from auth import create_access_token
 from payment_router import _provider_ready, toggle_country, toggle_operator
 
@@ -32,14 +34,33 @@ def run(coro):
     return asyncio.run(coro)
 
 
+_operation_clock = int(time.time())
+_operation_secret = ""
+
+
 def headers(uid="admin", role="admin", scope=None):
-    return {"Authorization": "Bearer " + create_access_token(uid, role, scope)}
+    result = {"Authorization": "Bearer " + create_access_token(uid, role, scope)}
+    if role == "admin":
+        global _operation_clock
+        _operation_clock += 30
+        result["X-Admin-Step-Up"] = admin_mfa.create_step_up_token(uid, 0)
+        result["X-Admin-Operation-TOTP"] = admin_mfa._totp_at(
+            _operation_secret, _operation_clock,
+        )
+    return result
 
 
 @pytest.fixture
 def env(monkeypatch):
+    global _operation_clock, _operation_secret
     monkeypatch.setenv("SESSION_SECRET", "unit-tests-only-encryption-key-with-no-real-value")
     monkeypatch.setenv("PUBLIC_APP_URL", "https://example.invalid")
+    strong_secret = "unit-test-admin-signing-secret-long-enough-123"
+    monkeypatch.setattr(admin_mfa, "JWT_SECRET", strong_secret)
+    monkeypatch.setattr(admin_mfa, "JWT_ALGORITHM", "HS256")
+    _operation_clock = int(time.time())
+    _operation_secret = admin_mfa.generate_totp_secret()
+    monkeypatch.setattr(admin_mfa, "time", SimpleNamespace(time=lambda: _operation_clock))
     db = AsyncMongoMockClient(tz_aware=True).moneyfusion_test
     app = FastAPI()
     app.state.db = db
@@ -54,6 +75,10 @@ def env(monkeypatch):
                 "auth_flow_version": 2 if uid == "member" else 1,
                 "balance_profit": 100, "total_withdrawn": 0,
             })
+        await db.admin_mfa.insert_one({
+            "user_id": "admin", "totp_enabled": True,
+            "totp_secret_enc": admin_mfa.encrypt_totp_secret(_operation_secret),
+        })
         await db.payments.create_index("moneyfusion_active_key", unique=True, sparse=True)
         await db.moneyfusion_payouts.create_index("wd_id", unique=True)
         await db.moneyfusion_payouts.create_index("tokenPay", unique=True, sparse=True)
@@ -184,6 +209,37 @@ def test_credentials_encrypted_masked_and_blank_keeps_them(env):
                               headers=headers())
     assert response.status_code == 200
     assert run(mf.load_credentials(env.db))["payout_private_key"] == "unit-test-private-key-not-real"
+
+
+def test_moneyfusion_admin_writes_need_per_operation_totp_and_secret_reveal_is_separate(env):
+    denied_headers = headers()
+    denied_headers.pop("X-Admin-Operation-TOTP")
+    denied = env.client.put(
+        "/api/admin/payment-gateways/moneyfusion",
+        json={"payin_api_url": "https://pay.moneyfusion.net/merchant/unit-test/pay"},
+        headers=denied_headers,
+    )
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "ADMIN_OPERATION_TOTP_REQUIRED"
+    assert run(env.db.app_settings.count_documents({"key": "moneyfusion_credentials"})) == 0
+
+    result = configure(env)
+    assert "unit-test-private-key-not-real" not in str(result)
+    ordinary = env.client.get(
+        "/api/admin/payment-gateways/moneyfusion", headers=headers(),
+    )
+    assert ordinary.status_code == 200
+    assert "unit-test-private-key-not-real" not in ordinary.text
+
+    revealed = env.client.post(
+        "/api/admin/payment-gateways/moneyfusion/secrets/reveal",
+        json={}, headers=headers(),
+    )
+    assert revealed.status_code == 200
+    assert revealed.json()["payout_private_key"] == "unit-test-private-key-not-real"
+    audit = run(env.db.admin_security_audit.find({}).to_list(None))
+    assert any(row["totp_result"] == "valid" for row in audit)
+    assert all("unit-test-private-key-not-real" not in str(row) for row in audit)
 
 
 @pytest.mark.parametrize("url", [

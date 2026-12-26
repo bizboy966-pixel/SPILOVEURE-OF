@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
 from finance_tracking import credit_profit_balance
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 
 DEFAULT_SETTINGS = {
     "enabled": True,
@@ -417,7 +418,7 @@ async def admin_get_settings(request: Request, _=Depends(require_admin)):
     return await _load_settings(db)
 
 
-@admin.put("/lottery/settings")
+@admin.put("/lottery/settings", dependencies=[Depends(require_admin_operation)])
 async def admin_update_settings(body: SettingsIn, request: Request, who=Depends(require_admin)):
     db = request.app.state.db
     cur = await _load_settings(db)
@@ -432,6 +433,10 @@ async def admin_update_settings(body: SettingsIn, request: Request, who=Depends(
     new["updated_by"] = who.get("username")
     await db.lottery_settings.update_one(
         {"key": "config"}, {"$set": {"key": "config", **new}}, upsert=True,
+    )
+    await record_admin_operation_change(
+        request, who, "lottery_settings_updated", "lottery_settings",
+        before=cur, after=new,
     )
     return new
 
@@ -451,7 +456,7 @@ async def admin_list_draws(request: Request, _=Depends(require_admin)):
     return items
 
 
-@admin.post("/lottery/draws")
+@admin.post("/lottery/draws", dependencies=[Depends(require_admin_operation)])
 async def admin_create_draw(body: DrawCreateIn, request: Request, who=Depends(require_admin)):
     """Create a Jackpot in `open` status immediately — no duration at this step.
     The duration is supplied later via `POST /admin/lottery/draws/{id}/launch`.
@@ -487,10 +492,19 @@ async def admin_create_draw(body: DrawCreateIn, request: Request, who=Depends(re
         "created_by": who.get("username"),
     }
     await db.lottery_draws.insert_one(dict(doc))
+    await record_admin_operation_change(
+        request, who, "lottery_draw_created", doc["id"],
+        before={},
+        after={"entry_amount": doc["entry_amount"], "winners_count": doc["winners_count"],
+               "prizes": doc["prizes"], "status": doc["status"]},
+    )
     return _serialize_draw(doc)
 
 
-@admin.post("/lottery/draws/{draw_id}/select-winners")
+@admin.post(
+    "/lottery/draws/{draw_id}/select-winners",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_select_winners(
     draw_id: str, body: dict, request: Request, who=Depends(require_admin)
 ):
@@ -578,10 +592,18 @@ async def admin_select_winners(
         }},
     )
     new_doc = await db.lottery_draws.find_one({"id": draw_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, who, "lottery_winners_selected", draw_id,
+        before={"winners": d.get("preset_winners") or []},
+        after={"winners": enriched},
+    )
     return _serialize_draw(new_doc)
 
 
-@admin.post("/lottery/draws/{draw_id}/launch")
+@admin.post(
+    "/lottery/draws/{draw_id}/launch",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_launch_draw(
     draw_id: str, body: LaunchIn, request: Request, who=Depends(require_admin)
 ):
@@ -642,11 +664,20 @@ async def admin_launch_draw(
         }},
     )
     new_doc = await db.lottery_draws.find_one({"id": draw_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, who, "lottery_draw_launched", draw_id,
+        before={"status": d.get("status"), "entry_amount": d.get("entry_amount"),
+                "prizes": d.get("prizes")},
+        after={"status": "running", "duration_minutes": int(body.duration_minutes),
+               "ends_at": ends_at},
+    )
     return _serialize_draw(new_doc)
 
 
-@admin.put("/lottery/draws/{draw_id}")
-async def admin_update_draw(draw_id: str, body: DrawUpdateIn, request: Request, _=Depends(require_admin)):
+@admin.put("/lottery/draws/{draw_id}", dependencies=[Depends(require_admin_operation)])
+async def admin_update_draw(
+    draw_id: str, body: DrawUpdateIn, request: Request, who=Depends(require_admin),
+):
     db = request.app.state.db
     d = await db.lottery_draws.find_one({"id": draw_id}, {"_id": 0})
     if not d:
@@ -682,11 +713,17 @@ async def admin_update_draw(draw_id: str, body: DrawUpdateIn, request: Request, 
         upd["status"] = body.status
     await db.lottery_draws.update_one({"id": draw_id}, {"$set": upd})
     new_doc = await db.lottery_draws.find_one({"id": draw_id}, {"_id": 0})
+    await record_admin_operation_change(
+        request, who,
+        "lottery_draw_updated", draw_id,
+        before={key: d.get(key) for key in ("entry_amount", "winners_count", "prizes", "status")},
+        after={key: (new_doc or {}).get(key) for key in ("entry_amount", "winners_count", "prizes", "status")},
+    )
     return _serialize_draw(new_doc)
 
 
-@admin.delete("/lottery/draws/{draw_id}")
-async def admin_delete_draw(draw_id: str, request: Request, _=Depends(require_admin)):
+@admin.delete("/lottery/draws/{draw_id}", dependencies=[Depends(require_admin_operation)])
+async def admin_delete_draw(draw_id: str, request: Request, who=Depends(require_admin)):
     """Hard delete a non-announced draw (refunds all participants if any)."""
     db = request.app.state.db
     d = await db.lottery_draws.find_one({"id": draw_id}, {"_id": 0})
@@ -695,15 +732,26 @@ async def admin_delete_draw(draw_id: str, request: Request, _=Depends(require_ad
     if d["status"] == "announced":
         raise HTTPException(400, "Impossible de supprimer un tirage déjà annoncé.")
     # Refund participants on the original wallet (best-effort)
+    refunded_total = 0.0
+    participant_count = 0
     async for p in db.lottery_participants.find({"draw_id": draw_id}, {"_id": 0}):
+        participant_count += 1
         amt = float(p.get("paid_amount") or 0)
         if amt > 0:
+            refunded_total += amt
             target = "balance_recharge" if p.get("debited_from") == "balance_recharge" else "balance_profit"
             await db.users.update_one(
                 {"id": p["user_id"]}, {"$inc": {target: amt}}
             )
     await db.lottery_participants.delete_many({"draw_id": draw_id})
     await db.lottery_draws.delete_one({"id": draw_id})
+    await record_admin_operation_change(
+        request, who, "lottery_draw_deleted_and_refunded", draw_id,
+        before={"status": d.get("status"), "entry_amount": d.get("entry_amount"),
+                "prizes": d.get("prizes"), "participant_count": participant_count},
+        after={"deleted": True, "refund_total": refunded_total,
+               "refund_count": participant_count},
+    )
     return {"ok": True, "refunded": True}
 
 
@@ -718,7 +766,10 @@ async def admin_list_participants(draw_id: str, request: Request, _=Depends(requ
     return items
 
 
-@admin.post("/lottery/draws/{draw_id}/announce")
+@admin.post(
+    "/lottery/draws/{draw_id}/announce",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def admin_announce_draw(
     draw_id: str, body: dict, request: Request, who=Depends(require_admin)
 ):
@@ -807,6 +858,12 @@ async def admin_announce_draw(
             "announced_by": who.get("username"),
             "results_visible_until": visible_until,
         }},
+    )
+    await record_admin_operation_change(
+        request, who, "lottery_winners_paid", draw_id,
+        before={"status": d.get("status"), "winners": d.get("winners") or []},
+        after={"status": "announced", "winners": enriched,
+               "paid_total": sum(float(win["prize"]) for win in enriched)},
     )
     return {"ok": True, "winners": enriched, "results_visible_until": visible_until.isoformat()}
 

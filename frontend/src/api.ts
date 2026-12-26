@@ -25,6 +25,8 @@ let _adminStepUpToken: string | null = null;
 let _adminStepUpExpiresAt = 0;
 type AdminStepUpRequiredHandler = () => void;
 let _onAdminStepUpRequired: AdminStepUpRequiredHandler | null = null;
+type AdminOperationTotpPrompt = (message: string) => Promise<string | null>;
+let _adminOperationTotpPrompt: AdminOperationTotpPrompt | null = null;
 
 export function setAdminStepUpToken(token: string | null, expiresInSeconds = 0) {
   _adminStepUpToken = token;
@@ -40,6 +42,15 @@ export function getAdminStepUpToken(): string | null {
 
 export function setAdminStepUpRequiredHandler(handler: AdminStepUpRequiredHandler | null) {
   _onAdminStepUpRequired = handler;
+}
+
+export function setAdminOperationTotpPrompt(handler: AdminOperationTotpPrompt | null) {
+  _adminOperationTotpPrompt = handler;
+}
+
+async function promptForAdminOperationTotp(message: string): Promise<string | null> {
+  if (!_adminOperationTotpPrompt) return null;
+  return _adminOperationTotpPrompt(message);
 }
 
 function isAdminRequest(path: string): boolean {
@@ -152,14 +163,22 @@ async function readOfflinePublicResponse(key: string): Promise<unknown | null> {
 
 async function request<T = any>(
   path: string,
-  opts: RequestInit & { auth?: boolean; pwdConfirm?: string } = {}
+  opts: RequestInit & {
+    auth?: boolean;
+    pwdConfirm?: string;
+    adminOperationTotp?: string;
+    adminOperationRetried?: boolean;
+  } = {}
 ): Promise<T> {
   if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
     assertIsolatedTestRequest(getApiBaseUrl(), path, opts.method || "GET");
   }
   const isChat = path.startsWith("/messenger/");
   const isIdentity = path.startsWith("/identity/");
-  const { auth = !isChat, pwdConfirm, headers, ...rest } = opts;
+  const {
+    auth = !isChat, pwdConfirm, headers, adminOperationTotp,
+    adminOperationRetried, ...rest
+  } = opts;
   const offlinePublicKey = Platform.OS === "web" &&
     (rest.method || "GET").toUpperCase() === "GET" &&
     !auth &&
@@ -170,6 +189,7 @@ async function request<T = any>(
     "Content-Type": "application/json",
     ...(headers as any),
   };
+  if (adminOperationTotp) h["X-Admin-Operation-TOTP"] = adminOperationTotp;
   if (Platform.OS === "android" || Platform.OS === "ios") {
     h["X-SPV-App-Platform"] = Platform.OS;
   }
@@ -222,6 +242,21 @@ async function request<T = any>(
     data = text ? JSON.parse(text) : null;
   } catch {
     data = text;
+  }
+  if (
+    res.status === 403 &&
+    data?.detail === "ADMIN_OPERATION_TOTP_REQUIRED" &&
+    !adminOperationRetried
+  ) {
+    const code = await promptForAdminOperationTotp(
+      "Cette action sensible nécessite un nouveau code de votre application Authenticator."
+    );
+    if (!code) throw { detail: "La vérification TOTP a été annulée.", status: 403 };
+    return request<T>(path, {
+      ...opts,
+      adminOperationTotp: code,
+      adminOperationRetried: true,
+    });
   }
   if (!res.ok) {
     let message: string = "Erreur serveur";

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, require_admin
+from admin_two_factor import require_admin_operation, record_admin_operation_change
 from finance_tracking import BUCKET_FIELDS, allocate_profit_debit, ensure_user_tracking
 from feature_flags import is_enabled
 from wallet_exchange_math import calculate_exchange_amount
@@ -596,7 +597,10 @@ async def admin_wallet_fees(request: Request, _=Depends(require_admin)):
     ]}
 
 
-@router.put("/api/admin/wallet-fees/{route_id}")
+@router.put(
+    "/api/admin/wallet-fees/{route_id}",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def update_wallet_fee(
     route_id: str, data: FeeUpdateIn, request: Request, actor=Depends(require_admin),
 ):
@@ -604,6 +608,7 @@ async def update_wallet_fee(
     route = next((r for r in await _catalog_rows(db) if r["route_id"] == route_id), None)
     if not route:
         raise HTTPException(404, "Cette route n’existe plus dans le catalogue fournisseur.")
+    previous = await db.wallet_fee_schedules.find_one({"route_id": route_id}, {"_id": 0}) or {}
     now = _now()
     await db.wallet_fee_schedules.update_one(
         {"route_id": route_id},
@@ -628,6 +633,16 @@ async def update_wallet_fee(
         },
         "created_at": now,
     })
+    await record_admin_operation_change(
+        request, actor, "wallet_fee_updated", route_id,
+        before={key: previous.get(key) for key in (
+            "enabled", "rate_percent", "fixed_amount",
+        )},
+        after={
+            "enabled": bool(data.enabled), "rate_percent": float(data.rate_percent),
+            "fixed_amount": float(data.fixed_amount),
+        },
+    )
     return {"ok": True, "route_id": route_id, "enabled": bool(data.enabled),
             "rate_percent": float(data.rate_percent), "fixed_amount": float(data.fixed_amount)}
 
@@ -1708,7 +1723,10 @@ async def admin_wallet_exchange_rates(request: Request, _=Depends(require_admin)
     return {"assets": [_exchange_asset_row(asset, saved.get(WALLET_EXCHANGE_ASSET))]}
 
 
-@router.put("/api/admin/wallet-exchange/rates/{asset_code}")
+@router.put(
+    "/api/admin/wallet-exchange/rates/{asset_code}",
+    dependencies=[Depends(require_admin_operation)],
+)
 async def update_wallet_exchange_rate(
     asset_code: str, data: ExchangeRateUpdateIn, request: Request,
     actor=Depends(require_admin),
@@ -1725,6 +1743,7 @@ async def update_wallet_exchange_rate(
         raise HTTPException(400, "Le taux XOF vers USDT.BEP20 doit être supérieur à zéro.")
     if data.sell_enabled and data.xof_per_unit_sell <= 0:
         raise HTTPException(400, "Le taux USDT.BEP20 vers XOF doit être supérieur à zéro.")
+    previous = await db.wallet_exchange_rates.find_one({"asset_code": code}, {"_id": 0}) or {}
     now = _now()
     row = {
         "asset_code": code,
@@ -1751,6 +1770,18 @@ async def update_wallet_exchange_rate(
         },
         "created_at": now,
     })
+    await record_admin_operation_change(
+        request, actor, "wallet_exchange_rate_updated", code,
+        before={key: previous.get(key) for key in (
+            "buy_enabled", "xof_per_unit_buy", "sell_enabled", "xof_per_unit_sell",
+        )},
+        after={
+            "buy_enabled": row["buy_enabled"],
+            "xof_per_unit_buy": row["xof_per_unit_buy"],
+            "sell_enabled": row["sell_enabled"],
+            "xof_per_unit_sell": row["xof_per_unit_sell"],
+        },
+    )
     return {"ok": True, **row}
 
 

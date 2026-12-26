@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -41,8 +41,15 @@ export default function MoneyFusionSettings({
   const [payoutEnabled, setPayoutEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [revealedSecrets, setRevealedSecrets] = useState<{ payin_api_url?: string; payout_private_key?: string } | null>(null);
+  const [revealing, setRevealing] = useState(false);
+  const revealTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => () => {
+    if (revealTimeout.current) clearTimeout(revealTimeout.current);
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -110,6 +117,27 @@ export default function MoneyFusionSettings({
     }
   };
 
+  const revealSecrets = async () => {
+    setRevealing(true);
+    setError("");
+    setMessage("");
+    try {
+      const secrets = await api.post<{ payin_api_url?: string; payout_private_key?: string }>(
+        "/admin/payment-gateways/moneyfusion/secrets/reveal", {},
+      );
+      setRevealedSecrets(secrets);
+      if (revealTimeout.current) clearTimeout(revealTimeout.current);
+      revealTimeout.current = setTimeout(() => {
+        setRevealedSecrets(null);
+        revealTimeout.current = null;
+      }, 30_000);
+    } catch (e: any) {
+      setError(e?.detail || "Impossible de révéler les identifiants MoneyFusion.");
+    } finally {
+      setRevealing(false);
+    }
+  };
+
   if (!config && !loadError) {
     return <Card style={styles.loading}><ActivityIndicator color={palette.teal} /><Text style={styles.muted}>Chargement des réglages MoneyFusion…</Text></Card>;
   }
@@ -126,6 +154,31 @@ export default function MoneyFusionSettings({
   return (
     <Card style={styles.card} testID="moneyfusion-settings">
       <Heading />
+
+      <View style={styles.revealRow}>
+        <Text style={styles.hint}>Identifiants masqués dans les réponses habituelles.</Text>
+        <ActionButton
+          label={revealing ? "Vérification…" : revealedSecrets ? "Masquer" : "Révéler"}
+          icon={revealedSecrets ? "eye-off-outline" : "eye-outline"}
+          onPress={() => {
+            if (revealedSecrets) {
+              if (revealTimeout.current) clearTimeout(revealTimeout.current);
+              revealTimeout.current = null;
+              setRevealedSecrets(null);
+            } else {
+              void revealSecrets();
+            }
+          }}
+          disabled={revealing}
+        />
+      </View>
+      {revealedSecrets ? (
+        <View style={styles.revealedBox} testID="moneyfusion-revealed-secrets">
+          <Text selectable style={styles.revealedText}>URL API : {revealedSecrets.payin_api_url || "non configurée"}</Text>
+          <Text selectable style={styles.revealedText}>Clé privée : {revealedSecrets.payout_private_key || "non configurée"}</Text>
+          <Text style={styles.hint}>Masquage automatique après 30 secondes.</Text>
+        </View>
+      ) : null}
 
       {(error || message) ? (
         <View accessibilityRole={error ? "alert" : undefined} accessibilityLiveRegion="polite" style={[styles.notice, error ? styles.errorNotice : styles.successNotice]}>
@@ -249,6 +302,9 @@ const styles = StyleSheet.create({
   noticeText: { flex: 1, fontSize: 12, lineHeight: 18, fontWeight: "700" },
   error: { color: "#8B332B", fontSize: 13, lineHeight: 19, marginVertical: 10 },
   catalogBox: { flexDirection: "row", alignItems: "center", gap: 8, padding: 11, backgroundColor: "#EEF5F1", borderRadius: 12, marginTop: 13 },
+  revealRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginVertical: 8 },
+  revealedBox: { padding: 10, borderRadius: 10, backgroundColor: "#FFF4E8", marginBottom: 10 },
+  revealedText: { color: "#183B43", fontSize: 11, fontFamily: "monospace", marginBottom: 5 },
   catalogTitle: { color: palette.ink, fontWeight: "800", fontSize: 12 },
   actionButton: { borderWidth: 1, borderColor: "#A7C9BF", borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#fff" },
   actionText: { color: palette.teal, fontWeight: "800", fontSize: 11 },
