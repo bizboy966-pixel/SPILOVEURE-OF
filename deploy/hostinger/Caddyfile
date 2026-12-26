@@ -2,7 +2,9 @@
 	encode gzip
 
 	handle /api/* {
-		reverse_proxy backend:8001
+		reverse_proxy backend:8001 {
+			header_up Host {http.request.host}
+		}
 	}
 
 @android_public path /telecharger /telecharger/ /sitemap-android.xml /robots.txt

@@ -29,7 +29,7 @@ import { Button } from "@/src/components/Button";
 import { Input } from "@/src/components/Input";
 import { MediaViewer } from "@/src/components/MediaViewer";
 import { MediaUploader } from "@/src/components/MediaUploader";
-import { api } from "@/src/api";
+import { api, getApiBaseUrl } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { useFeatures } from "@/src/features";
 import { theme } from "@/src/theme";
@@ -3128,7 +3128,7 @@ export default function AdminHome() {
                       form.append("title", avTitle.trim());
                       form.append("description", avDesc.trim());
                       form.append("file", f);
-                      const base = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+                      const base = getApiBaseUrl();
                       const token = (typeof window !== "undefined")
                         ? JSON.parse(window.localStorage.getItem("auth_token") || '""')
                         : "";

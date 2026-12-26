@@ -1,9 +1,21 @@
 import { storage } from "@/src/utils/storage";
 import { assertIsolatedTestRequest } from "@/src/testBuildSafety";
 import { Platform } from "react-native";
+import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 import { sendMultipartUpload } from "./multipartUpload";
 
-const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+const CONFIGURED_BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+
+export function getApiBaseUrl(): string {
+  if (
+    Platform.OS === "web" &&
+    typeof window !== "undefined" &&
+    isAdminConsoleHost(window.location.hostname)
+  ) {
+    return window.location.origin;
+  }
+  return CONFIGURED_BASE;
+}
 
 // In-memory token cache — set synchronously by signIn/signUp/AuthProvider on boot.
 // Eliminates the race condition where AsyncStorage (IndexedDB on web) hasn't
@@ -143,7 +155,7 @@ async function request<T = any>(
   opts: RequestInit & { auth?: boolean; pwdConfirm?: string } = {}
 ): Promise<T> {
   if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
-    assertIsolatedTestRequest(BASE, path, opts.method || "GET");
+    assertIsolatedTestRequest(getApiBaseUrl(), path, opts.method || "GET");
   }
   const isChat = path.startsWith("/messenger/");
   const isIdentity = path.startsWith("/identity/");
@@ -188,7 +200,7 @@ async function request<T = any>(
   if (pwdConfirm) h["X-Password-Confirm"] = pwdConfirm;
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api${path}`, {
+    res = await fetch(`${getApiBaseUrl()}/api${path}`, {
       ...rest,
       credentials: isChat || rest.credentials ? "include" : undefined,
       headers: h,
@@ -277,7 +289,7 @@ async function uploadChunkRequest<T>(
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<T> {
   if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
-    assertIsolatedTestRequest(BASE, path, "PUT");
+    assertIsolatedTestRequest(getApiBaseUrl(), path, "PUT");
   }
   let token = _authToken;
   if (!token) {
@@ -299,7 +311,7 @@ async function uploadChunkRequest<T>(
 
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `${BASE}/api${path}`);
+    xhr.open("PUT", `${getApiBaseUrl()}/api${path}`);
     xhr.timeout = 180_000;
     Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
     xhr.upload.onprogress = (event) => {
@@ -357,7 +369,7 @@ export const api = {
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<T> => {
     if (process.env.EXPO_PUBLIC_TEST_BUILD === "1") {
-      assertIsolatedTestRequest(BASE, p, "POST");
+      assertIsolatedTestRequest(getApiBaseUrl(), p, "POST");
     }
     const fd = new FormData();
     // @ts-ignore — File on web also has .name
@@ -375,7 +387,7 @@ export const api = {
     if (adminStepUpToken) headers["X-Admin-Step-Up"] = adminStepUpToken;
     if (onProgress) {
       try {
-        return await sendMultipartUpload<T>(`${BASE}/api${p}`, fd, headers, isChat, onProgress);
+        return await sendMultipartUpload<T>(`${getApiBaseUrl()}/api${p}`, fd, headers, isChat, onProgress);
       } catch (error: any) {
         const message = error?.detail || error?.message;
         if (isChat && error?.status === 401) reportChatUnauthorized();
@@ -386,7 +398,7 @@ export const api = {
         throw error;
       }
     }
-    const res = await fetch(`${BASE}/api${p}`, { method: "POST", headers, body: fd as any, ...(isChat ? { credentials: "include" as RequestCredentials } : {}) });
+    const res = await fetch(`${getApiBaseUrl()}/api${p}`, { method: "POST", headers, body: fd as any, ...(isChat ? { credentials: "include" as RequestCredentials } : {}) });
     const text = await res.text();
     let data: any = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -415,7 +427,7 @@ export const api = {
 export function resolveMediaUrl(url: string | undefined | null): string {
   if (!url) return "";
   if (/^https?:\/\//i.test(url)) return url;
-  if (url.startsWith("/api/")) return `${BASE}${url}`;
+  if (url.startsWith("/api/")) return `${getApiBaseUrl()}${url}`;
   return url;
 }
 

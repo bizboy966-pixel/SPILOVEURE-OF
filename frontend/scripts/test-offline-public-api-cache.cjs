@@ -16,6 +16,12 @@ const storage = {
   },
 };
 let network = async () => new Response(JSON.stringify({ countries: ["TG"] }), { status: 200 });
+const browserWindow = {
+  location: {
+    hostname: "spiloveure.org",
+    origin: "https://spiloveure.org",
+  },
+};
 const source = fs.readFileSync(path.join(__dirname, "../src/api.ts"), "utf8");
 const javascript = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -33,9 +39,13 @@ const context = vm.createContext({
   Promise,
   fetch: (...args) => network(...args),
   Response,
+  window: browserWindow,
   require(name) {
     if (name === "@/src/utils/storage") return { storage };
     if (name === "@/src/testBuildSafety") return { assertIsolatedTestRequest() {} };
+    if (name === "@/src/adminConsoleHost") {
+      return { isAdminConsoleHost: host => host === "adminbiz.spiloveure.org" };
+    }
     if (name === "react-native") return { Platform: { OS: "web" } };
     if (name === "./multipartUpload") return { sendMultipartUpload: async () => { throw new Error("Not used by this test"); } };
     throw new Error(`Unexpected import: ${name}`);
@@ -45,6 +55,13 @@ vm.runInContext(javascript, context);
 
 (async () => {
   const api = compiledModule.exports.api;
+  assert.equal(compiledModule.exports.getApiBaseUrl(), "");
+  browserWindow.location.hostname = "adminbiz.spiloveure.org";
+  browserWindow.location.origin = "https://adminbiz.spiloveure.org";
+  assert.equal(compiledModule.exports.getApiBaseUrl(), "https://adminbiz.spiloveure.org");
+  browserWindow.location.hostname = "spiloveure.org";
+  browserWindow.location.origin = "https://spiloveure.org";
+
   const first = await api.get("/config", { auth: false });
   assert.deepEqual(first, { countries: ["TG"] });
 

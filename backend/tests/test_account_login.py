@@ -55,6 +55,70 @@ def test_old_email_login_payload_and_existing_password_still_work(identity_app):
     assert result.status_code == 200 and result.json()["user"]["id"] == "legacy"
 
 
+def test_admin_login_and_existing_session_are_limited_to_admin_subdomain(identity_app):
+    run(identity_app[0].state.db.users.insert_one({
+        "id": "console-admin", "username": "ConsoleAdmin",
+        "email": "console-admin@example.com", "phone": "+22890000009",
+        "country": "TG", "status": "active", "max_level": 0, "role": "admin",
+        "password_hash": hash_password("ConsolePassword9!"),
+    }))
+    credentials = {"identifier": "ConsoleAdmin", "password": "ConsolePassword9!"}
+    main_headers = {
+        "host": "spiloveure.org",
+        "origin": "https://spiloveure.org",
+    }
+    admin_headers = {
+        "host": "adminbiz.spiloveure.org",
+        "origin": "https://adminbiz.spiloveure.org",
+    }
+
+    main_login = identity_app[1].post(
+        "/api/auth/login", json=credentials, headers=main_headers,
+    )
+    assert main_login.status_code == 403
+    assert "adminbiz.spiloveure.org" in main_login.json()["detail"]
+
+    mismatched_origin_login = identity_app[1].post(
+        "/api/auth/login",
+        json=credentials,
+        headers={
+            "host": "adminbiz.spiloveure.org",
+            "origin": "https://spiloveure.org",
+        },
+    )
+    assert mismatched_origin_login.status_code == 403
+
+    admin_login = identity_app[1].post(
+        "/api/auth/login", json=credentials, headers=admin_headers,
+    )
+    assert admin_login.status_code == 200
+    token = admin_login.json()["access_token"]
+    assert admin_login.json()["user"]["role"] == "admin"
+
+    main_session = identity_app[1].get(
+        "/api/auth/me",
+        headers={
+            **main_headers,
+            "authorization": f"Bearer {token}",
+        },
+    )
+    assert main_session.status_code == 401
+
+
+def test_regular_accounts_can_still_sign_in_on_primary_domain(identity_app):
+    register(identity_app)
+    result = identity_app[1].post(
+        "/api/auth/login",
+        json={"identifier": "NewMember", "password": "SignupPassword9!"},
+        headers={
+            "host": "spiloveure.org",
+            "origin": "https://spiloveure.org",
+        },
+    )
+    assert result.status_code == 200
+    assert result.json()["user"]["role"] == "user"
+
+
 @pytest.mark.parametrize("identifier", ["NewMember", "new@example.com", "+22891111111", ".*", "missing"])
 def test_wrong_credentials_do_not_start_a_session(identity_app, identifier):
     register(identity_app)

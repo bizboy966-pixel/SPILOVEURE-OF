@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Platform, StyleSheet, Text, TextInput, Toucha
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api } from "@/src/api";
+import { api, getApiBaseUrl } from "@/src/api";
 import { useChat } from "@/src/chat/ChatContext";
 import { useI18n } from "@/src/i18n";
 import { canUseWebPush, setupWebPush } from "@/src/lib/firebase";
@@ -260,7 +260,7 @@ export default function ChatPushBootstrap() {
       try {
         const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
         if (disposed || pausedForBackground) return;
-        const base = (process.env.EXPO_PUBLIC_BACKEND_URL || window.location.origin).replace(/^http/, "ws").replace(/\/$/, "");
+        const base = (getApiBaseUrl() || window.location.origin).replace(/^http/, "ws").replace(/\/$/, "");
         socket = new WebSocket(`${base}/api/messenger/ws?ticket=${encodeURIComponent(ticket)}`);
         socket.onopen = () => { attempts = 0; };
         socket.onmessage = event => {

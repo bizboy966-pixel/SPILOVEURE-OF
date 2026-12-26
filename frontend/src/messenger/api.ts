@@ -1,4 +1,4 @@
-import { api, reportChatUnauthorized } from "@/src/api";
+import { api, getApiBaseUrl, reportChatUnauthorized } from "@/src/api";
 import { getPersistentMediaUrl, saveMediaBlob } from "./mediaCache";
 import {
   galleryScopeEnabled,
@@ -429,7 +429,7 @@ export async function protectedFileUrl(
   };
 
   const run = async (): Promise<string> => {
-    const base = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/+$/, "");
+    const base = getApiBaseUrl().replace(/\/+$/, "");
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeout = controller ? setTimeout(() => controller.abort(), 30_000) : null;
     try {
