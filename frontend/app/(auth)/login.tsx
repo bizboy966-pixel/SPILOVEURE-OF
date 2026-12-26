@@ -14,6 +14,7 @@ import { api } from "@/src/api";
 import { armWelcomeSplash } from "@/src/components/WelcomeSplash";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
+import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 
 export default function Login() {
   const { t } = useI18n();
@@ -35,7 +36,8 @@ export default function Login() {
       await signIn(email.trim(), password);
       await api.get("/auth/me");
       armWelcomeSplash();
-      router.replace("/(app)/dashboard");
+      const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+      router.replace((isAdminConsoleHost(hostname) ? "/admin-entry" : "/(app)/dashboard") as any);
     } catch (e: any) {
       const detail = typeof e?.detail === "string" ? e.detail.trim() : "";
       setErr(

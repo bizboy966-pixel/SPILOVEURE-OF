@@ -20,6 +20,7 @@ import { OfflinePublicContentSync } from "@/src/components/OfflinePublicContentS
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 import { initializePwaInstallEvents } from "@/src/pwaInstall";
+import { isAdminConsoleHost, isAllowedAdminConsoleRoute } from "@/src/adminConsoleHost";
 
 SplashScreen.preventAutoHideAsync();
 const CLIENT_BUILD_ID = process.env.EXPO_PUBLIC_BUILD_ID || "";
@@ -29,6 +30,14 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments() as string[];
   const isMessengerRoute = segments[segments.length - 1] === "messenger";
+  const segmentPath = segments.join("/");
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" ||
+        !isAdminConsoleHost(window.location.hostname)) return;
+    if (isAllowedAdminConsoleRoute(segments)) return;
+    router.replace("/admin-entry" as any);
+  }, [router, segmentPath]);
 
   useEffect(() => {
     if (

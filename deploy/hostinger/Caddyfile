@@ -1,4 +1,4 @@
-{$DOMAIN} {
+{$DOMAIN}, adminbiz.spiloveure.org {
 	encode gzip
 
 	handle /api/* {
