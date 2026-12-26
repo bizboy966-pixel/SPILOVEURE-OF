@@ -1,4 +1,4 @@
-import { Stack, useRouter, useSegments } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { BackHandler, Platform } from "react-native";
@@ -21,6 +21,7 @@ import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigatio
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 import { initializePwaInstallEvents } from "@/src/pwaInstall";
 import { isAdminConsoleHost, isAllowedAdminConsoleRoute } from "@/src/adminConsoleHost";
+import { getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 SplashScreen.preventAutoHideAsync();
 const CLIENT_BUILD_ID = process.env.EXPO_PUBLIC_BUILD_ID || "";
@@ -29,11 +30,26 @@ export default function RootLayout() {
   const [loaded, error] = useIconFonts();
   const router = useRouter();
   const segments = useSegments() as string[];
+  const routeParams = useLocalSearchParams();
+  const routeSource = Array.isArray(routeParams.source) ? routeParams.source[0] : routeParams.source;
+  const routeReturnTo = Array.isArray(routeParams.returnTo) ? routeParams.returnTo[0] : routeParams.returnTo;
   const isMessengerRoute = segments[segments.length - 1] === "messenger";
   const segmentPath = segments.join("/");
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const targetHost = getUserSubdomainHostForRoute(segments, {
+      source: routeSource,
+      returnTo: routeReturnTo,
+    });
+    const redirectUrl = targetHost
+      ? getUserSubdomainRedirectUrl(window.location.href, targetHost)
+      : null;
+    if (redirectUrl) {
+      window.location.replace(redirectUrl);
+      return;
+    }
+
     const onAdminConsole = isAdminConsoleHost(window.location.hostname);
     if (segments[0] === "(admin)" && !onAdminConsole) {
       router.replace("/(auth)/login" as any);
@@ -42,7 +58,7 @@ export default function RootLayout() {
     if (!onAdminConsole) return;
     if (isAllowedAdminConsoleRoute(segments)) return;
     router.replace("/admin-entry" as any);
-  }, [router, segmentPath]);
+  }, [router, segmentPath, routeSource, routeReturnTo]);
 
   useEffect(() => {
     if (

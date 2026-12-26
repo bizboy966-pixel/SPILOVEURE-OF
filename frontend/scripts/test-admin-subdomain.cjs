@@ -25,13 +25,34 @@ const compiledSubdomains = ts.transpileModule(subdomainSource, {
 }).outputText;
 const subdomainModule = { exports: {} };
 new Function("exports", "module", compiledSubdomains)(subdomainModule.exports, subdomainModule);
-const { getUserSubdomainDestination } = subdomainModule.exports;
+const {
+  getUserSubdomainDestination,
+  getUserSubdomainHostForRoute,
+  getUserSubdomainRedirectUrl,
+} = subdomainModule.exports;
 assert.equal(getUserSubdomainDestination("chat.spiloveure.org"), "/messenger");
 assert.equal(getUserSubdomainDestination("CHAT.SPILOVEURE.ORG."), "/messenger");
 assert.equal(getUserSubdomainDestination("retrait.spiloveure.org"), "/(app)/withdrawal");
 assert.equal(getUserSubdomainDestination("adminbiz.spiloveure.org"), null);
 assert.equal(getUserSubdomainDestination("spiloveure.org"), null);
 assert.equal(getUserSubdomainDestination("chat.spiloveure.org.attacker.test"), null);
+assert.equal(getUserSubdomainHostForRoute(["(app)", "messenger"]), "chat.spiloveure.org");
+assert.equal(getUserSubdomainHostForRoute(["(auth)", "verify-email"], { returnTo: "/messenger" }), "chat.spiloveure.org");
+assert.equal(getUserSubdomainHostForRoute(["(auth)", "account-access"], { source: "chat" }), "chat.spiloveure.org");
+assert.equal(getUserSubdomainHostForRoute(["(app)", "withdrawal"]), "retrait.spiloveure.org");
+assert.equal(getUserSubdomainHostForRoute(["(app)", "dashboard"]), null);
+assert.equal(
+  getUserSubdomainRedirectUrl("https://spiloveure.org/withdrawal?tab=history", "retrait.spiloveure.org"),
+  "https://retrait.spiloveure.org/withdrawal?tab=history",
+);
+assert.equal(
+  getUserSubdomainRedirectUrl("https://preview.example.test/messenger", "chat.spiloveure.org"),
+  null,
+);
+assert.equal(
+  getUserSubdomainRedirectUrl("https://spiloveure.org/dashboard", "chat.spiloveure.org", "/messenger?conversation=c1"),
+  "https://chat.spiloveure.org/messenger?conversation=c1",
+);
 
 for (const segments of [
   ["admin-entry"],
@@ -52,6 +73,7 @@ for (const segments of [
 }
 
 const rootLayout = read("frontend/app/_layout.tsx");
+const appLayout = read("frontend/app/(app)/_layout.tsx");
 const index = read("frontend/app/index.tsx");
 const login = read("frontend/app/(auth)/login.tsx");
 const adminEntry = read("frontend/app/admin-entry.tsx");
@@ -68,6 +90,11 @@ const messenger = read("backend/messenger.py");
 
 assert.match(rootLayout, /isAdminConsoleHost\(window\.location\.hostname\)/);
 assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments\)/);
+assert.match(rootLayout, /getUserSubdomainHostForRoute\(segments/);
+assert.match(rootLayout, /getUserSubdomainRedirectUrl\(window\.location\.href/);
+assert.match(appLayout, /getUserSubdomainHostForRoute\(segments/);
+assert.match(appLayout, /window\.location\.replace\(subdomainRedirectUrl\)/);
+assert.match(appLayout, /<ActivityIndicator size="large"/);
 assert.match(rootLayout, /router\.replace\("\/admin-entry"/);
 assert.match(index, /isAdminConsoleHost\(hostname\)/);
 assert.match(index, /router\.replace\("\/admin-entry"/);
@@ -82,6 +109,7 @@ assert.match(api, /getUserSubdomainDestination\(hostname\)/);
 assert.match(api, /return window\.location\.origin/);
 assert.match(api, /export function getApiBaseUrl/);
 assert.match(bottomNav, /getApiBaseUrl\(\)/);
+assert.match(bottomNav, /getUserSubdomainRedirectUrl\(window\.location\.href, CHAT_SUBDOMAIN_HOST, route\)/);
 assert.doesNotMatch(bottomNav, /process\.env\.EXPO_PUBLIC_BACKEND_URL/);
 assert.doesNotMatch(sideMenu, /AdminTwoFactorGate|menu-admin-level-trigger/);
 assert.match(rootLayout, /segments\[0\] === "\(admin\)" && !onAdminConsole/);

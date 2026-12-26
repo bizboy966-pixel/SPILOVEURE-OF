@@ -1,6 +1,6 @@
-import { Stack, useRouter, useSegments } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter, useSegments } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { ActivityIndicator, Platform, View } from "react-native";
 import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { CommunityPopup } from "@/src/components/CommunityPopup";
@@ -14,6 +14,7 @@ import { ActivationProvider } from "@/src/components/ActivationGuard";
 import { NavigationTransitionProvider } from "@/src/messenger/NavigationTransition";
 import { api } from "@/src/api";
 import { BottomNavClearanceProvider } from "@/src/components/BottomNavClearance";
+import { getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 /**
  * v27c (2026-02-14) — activation flow rétabli.
@@ -42,6 +43,9 @@ export default function AppLayout() {
   const { lang, setLang, ready: languageReady, hasLocalPreference } = useI18n();
   const router = useRouter();
   const segments = useSegments() as string[];
+  const routeParams = useLocalSearchParams();
+  const routeSource = Array.isArray(routeParams.source) ? routeParams.source[0] : routeParams.source;
+  const routeReturnTo = Array.isArray(routeParams.returnTo) ? routeParams.returnTo[0] : routeParams.returnTo;
   const [communityDone, setCommunityDone] = useState(false);
   const [announcementsDone, setAnnouncementsDone] = useState(false);
   const [payChatStatus, setPayChatStatus] = useState<"idle" | "checking" | "done">("idle");
@@ -73,6 +77,17 @@ export default function AppLayout() {
   const currentSeg = inAppGroup ? (segments[1] || "") : "";
   const isMessenger = currentSeg === "messenger";
   const isDashboard = inAppGroup && currentSeg === "dashboard";
+  const subdomainTargetHost = Platform.OS === "web" && typeof window !== "undefined"
+    ? getUserSubdomainHostForRoute(segments, { source: routeSource, returnTo: routeReturnTo })
+    : null;
+  const subdomainRedirectUrl = subdomainTargetHost && typeof window !== "undefined"
+    ? getUserSubdomainRedirectUrl(window.location.href, subdomainTargetHost)
+    : null;
+
+  useEffect(() => {
+    if (!subdomainRedirectUrl || typeof window === "undefined") return;
+    window.location.replace(subdomainRedirectUrl);
+  }, [subdomainRedirectUrl]);
 
   // Reset only when the authenticated identity changes. Refreshing user data
   // or moving between screens must not reopen the announcement queue.
@@ -124,6 +139,13 @@ export default function AppLayout() {
   // While we're about to bounce, render an empty screen so the target
   // page never has a chance to mount + call its API + spin. This kills
   // the "click, enter, exit" flash the user reported.
+  if (subdomainRedirectUrl) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#F6F8FB" }}>
+        <ActivityIndicator size="large" color="#1769e8" />
+      </View>
+    );
+  }
   if (shouldBounceToPay || (inAppGroup && needsAccountAccess && !isMessenger)) {
     return <View style={{ flex: 1, backgroundColor: "#fff" }} />;
   }

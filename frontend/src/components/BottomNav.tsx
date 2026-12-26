@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "expo-router";
 import { theme } from "../theme";
 import { api, getApiBaseUrl } from "../api";
 import { useActivationGuard } from "./ActivationGuard";
+import { CHAT_SUBDOMAIN_HOST, getUserSubdomainRedirectUrl } from "../siteSubdomainRouting";
 import { useAuth } from "../auth";
 import { useNavigationTransition } from "../messenger/NavigationTransition";
 import { messengerApi } from "../messenger/api";
@@ -315,6 +316,13 @@ export const BottomNav: React.FC<{
 
   const goto = (route: string) => {
     if (route.includes("/messenger")) {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        const chatUrl = getUserSubdomainRedirectUrl(window.location.href, CHAT_SUBDOMAIN_HOST, route);
+        if (chatUrl) {
+          window.location.assign(chatUrl);
+          return;
+        }
+      }
       if (chatUser && (!user || chatUser.id === user.id)) {
         void clearChatLogoutMarker();
         navTransition.toChat(() => router.push("/messenger" as any));

@@ -32,6 +32,7 @@ export function messengerProfileRouteFromUrl(value: string): string | null {
     currentOrigin,
     "https://spiloveure.org",
     "https://www.spiloveure.org",
+    "https://chat.spiloveure.org",
   ]);
   if (!allowedOrigins.has(parsed.origin) || parsed.pathname.replace(/\/+$/, "") !== "/messenger") return null;
 
