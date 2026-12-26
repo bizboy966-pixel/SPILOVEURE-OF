@@ -18,6 +18,7 @@ import { UnreadRing } from "@/src/components/UnreadRing";
 import { ActivityStatsSection } from "@/src/components/ActivityStatsSection";
 import { useAuth } from "@/src/auth";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { theme } from "@/src/theme";
 import { formatFCFA } from "@/src/utils/format";
 import { useServiceBadges } from "@/src/hooks/useServiceBadges";
@@ -118,6 +119,8 @@ export default function Dashboard() {
   useFocusEffect(useCallback(() => {
     void load();
   }, [load]));
+
+  useLiveRefresh(() => Promise.all([load(), refresh()]));
 
   useEffect(() => {
     if (!user?.id) { setChatEmailUnverified(false); return; }

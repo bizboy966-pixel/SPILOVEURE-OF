@@ -97,6 +97,27 @@ export function peek<T = any>(path: string): T | null {
   return (_snapshots.get(path) as T | undefined) ?? null;
 }
 
+// After an action, reload what screens have already shown so that the next one
+// opens with up-to-date figures instead of waiting.
+const _publicSnapshots = new Set<string>();
+let _revalidateTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Listed screen data only: some other GET routes query payment providers.
+const REVALIDATE_PATHS = [
+  "/dashboard", "/wallet", "/withdrawals/mine?refresh_provider=false", "/transactions",
+  "/team/direct", "/team/indirect", "/me/notifications?limit=100",
+];
+
+function revalidateSnapshots() {
+  clearTimeout(_revalidateTimer);
+  _revalidateTimer = setTimeout(() => {
+    for (const path of REVALIDATE_PATHS) {
+      if (!_snapshots.has(path)) continue;
+      request(path, { method: "GET", auth: !_publicSnapshots.has(path) }).catch(() => {});
+    }
+  }, 50);
+}
+
 export function setAuthToken(token: string | null) {
   if (token !== _authToken) _snapshots.clear();
   _authToken = token;
@@ -324,9 +345,12 @@ async function request<T = any>(
   if (method === "GET") {
     if (!isChat && !isIdentity && !isAdminRequest(path) && authAtStart === _authToken) {
       _snapshots.set(path, data);
+      if (!auth) _publicSnapshots.add(path);
     }
   } else if (!isChat && path !== "/ads/mark-seen") {
-    _snapshots.clear();
+    // A stored provider result would hide the action: drop it, reload the rest.
+    _snapshots.delete("/withdrawals/mine");
+    revalidateSnapshots();
   }
   if (offlinePublicKey) {
     const serialized = JSON.stringify({ version: 1, savedAt: Date.now(), data });

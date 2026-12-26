@@ -10,6 +10,7 @@ import { useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { theme } from "@/src/theme";
 
 type Member = {
@@ -69,6 +70,11 @@ export default function EquipePage() {
       setRefreshing(false);
     }
   }, []);
+
+  useLiveRefresh(() => Promise.all([
+    api.get<Bucket>("/team/direct").then(setDirect),
+    api.get<Bucket>("/team/indirect").then(setIndirect),
+  ]), 15000);
 
   useEffect(() => { load(); }, [load]);
 

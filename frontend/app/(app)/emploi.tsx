@@ -7,6 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api, peek, resolveMediaUrl } from "../../src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 
 /**
@@ -83,6 +84,9 @@ export default function EmploiScreen() {
       setRefreshing(false);
     }
   }, []);
+
+  useLiveRefresh(() => api.get<Job[]>("/jobs")
+    .then((jobs) => setItems(Array.isArray(jobs) ? jobs : [])), 15000);
 
   useEffect(() => {
     load();

@@ -15,6 +15,7 @@ import { LinearGradient } from "expo-linear-gradient";
 
 import { Card } from "@/src/components/Card";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
 
@@ -174,6 +175,8 @@ export default function TeamDirect() {
       setLoading(false);
     }
   }, []);
+
+  useLiveRefresh(() => api.get<TreeNode>("/team/tree?max_depth=4").then(setRoot), 15000);
 
   useEffect(() => {
     load();

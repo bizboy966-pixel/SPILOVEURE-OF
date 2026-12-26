@@ -8,6 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "@/src/theme";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { BottomNav } from "@/src/components/BottomNav";
 import { useI18n } from "@/src/i18n";
 import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
@@ -54,6 +55,9 @@ export default function NotificationsScreen() {
       setItems(r.items || []);
     } catch {}
   }, []);
+  useLiveRefresh(() => api.get<{ items: Notif[] }>("/me/notifications?limit=100")
+    .then((r) => setItems(r.items || [])));
+
   useEffect(() => { load(); }, [load]);
 
   const markAll = async () => {

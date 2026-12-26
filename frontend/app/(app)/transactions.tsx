@@ -7,6 +7,7 @@ import { useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { theme } from "@/src/theme";
 import { formatFCFA } from "@/src/utils/format";
 import { useI18n } from "@/src/i18n";
@@ -75,6 +76,8 @@ export default function Transactions() {
   useEffect(() => {
     (async () => { await load(); setLoading(false); })();
   }, [load]);
+
+  useLiveRefresh(load);
 
   const onRefresh = async () => {
     setRefreshing(true);

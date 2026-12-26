@@ -21,6 +21,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api, peek } from "../../src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 import { LinkifiedText } from "@/src/components/LinkifiedText";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
@@ -91,6 +92,8 @@ function AdsScreenInner() {
     } catch {}
     finally { setLoading(false); }
   }, []);
+
+  useLiveRefresh(() => api.get<{ items: Ad[] }>("/ads").then((r) => setAds(r.items || [])), 15000);
 
   useEffect(() => { load(); }, [load]);
 

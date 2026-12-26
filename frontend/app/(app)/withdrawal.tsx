@@ -10,6 +10,7 @@ import { Input } from "@/src/components/Input";
 import { Button } from "@/src/components/Button";
 import { PasswordConfirmModal } from "@/src/components/PasswordConfirmModal";
 import { api, peek } from "@/src/api";
+import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
 import { useAuth } from "@/src/auth";
 import { theme } from "@/src/theme";
 import { formatFCFA, formatDateTime } from "@/src/utils/format";
@@ -91,6 +92,16 @@ export default function Withdrawal() {
     }, 15000);
     return () => clearInterval(timer);
   }, [load, refreshHistory]));
+
+  // Never touches the selected method or what the member is typing.
+  useLiveRefresh(() => Promise.all([
+    api.get<any>("/wallet").then(setWallet),
+    refreshHistory(),
+    api.get<any>("/settings/withdrawal", { auth: false }).then(setWdSettings),
+    api.get<{ crypto_balance?: number }>("/wallet-exchange/catalog")
+      .then((exchange) => setCryptoWithdrawalBalance(Number(exchange?.crypto_balance || 0))),
+    refresh(),
+  ]));
 
   const walletProfiles = wallet?.profiles || {};
   const activeWallet = walletProfiles[selectedMethod]
