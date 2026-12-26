@@ -8,3 +8,7 @@ Le geste caché sur le niveau du profil ne sert qu’à afficher la vérificatio
 **Why:** masquer un lien ne protège ni l’URL admin ni ses API; le panneau contient des opérations sensibles.
 
 **How to apply:** conserver le contrôle côté serveur sur chaque route admin, garder le jeton renforcé en mémoire seulement et ne pas exposer le secret TOTP dans les profils ou réponses utilisateur. La clé de chiffrement est dérivée du `JWT_SECRET`; une rotation de ce secret rend les graines TOTP existantes illisibles et doit être accompagnée d’une procédure de réinscription.
+
+**How to apply:** ne pas ajouter de protection d’accès supplémentaire au sous-domaine admin avant que l’utilisateur ait lui-même précisé la mesure souhaitée.
+
+**Why:** l’utilisateur a demandé à choisir lui-même les protections à implanter avant toute modification.
