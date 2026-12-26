@@ -8,6 +8,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from admin_console import ADMIN_CONSOLE_ONLY_MESSAGE, is_admin_console_request
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
@@ -84,6 +85,8 @@ async def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expirée.")
     if user.get("status") == "banned":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Compte banni.")
+    if user.get("role") == "admin" and not is_admin_console_request(request):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, ADMIN_CONSOLE_ONLY_MESSAGE)
     from identity_policy import main_ready, onboarding_path_allowed
     scope = payload.get("scope")
     onboarding = scope == "onboarding"

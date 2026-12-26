@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal, Dimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "@/src/theme";
-import { api } from "@/src/api";
+import { api, getApiBaseUrl } from "@/src/api";
 import { Card } from "@/src/components/Card";
 
 const fmt = (v: any) => `${Math.round(Number(v) || 0).toLocaleString("fr-FR")} FCFA`;
@@ -252,7 +252,7 @@ export default function AdminLottery() {
   };
 
   const exportCsv = async (d: any) => {
-    const apiUrl = (process.env.EXPO_PUBLIC_BACKEND_URL || process.env.REACT_APP_BACKEND_URL || "");
+    const apiUrl = getApiBaseUrl();
     if (typeof window !== "undefined") {
       window.open(`${apiUrl}/api/admin/lottery/draws/${d.id}/export.csv`, "_blank");
     }

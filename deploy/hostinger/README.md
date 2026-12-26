@@ -4,6 +4,10 @@
 `web` (Caddy : site + HTTPS automatique + `/api` → backend). `adminbiz.spiloveure.org`
 sert le même bundle Web mais n’autorise que le panneau administrateur et ses écrans
 de connexion/vérification.
+Les appels API depuis ce sous-domaine restent sur la même origine. Le backend
+refuse la connexion du compte admin depuis `spiloveure.org` et bloque aussi les
+requêtes authentifiées du compte admin reçues sur le domaine principal. Les autres
+comptes continuent d’utiliser le domaine principal.
 
 ## 1. Récupérer le code
 ```bash
@@ -57,8 +61,8 @@ Ajouter l’origine exacte `https://adminbiz.spiloveure.org` à la liste existan
 de `CORS_ORIGINS` dans `backend.env`, sans supprimer les autres origines encore
 utilisées. Par exemple, si seuls les deux domaines de production sont actifs :
 `CORS_ORIGINS=https://spiloveure.org,https://adminbiz.spiloveure.org`.
-Ne pas utiliser de joker ; le rôle admin et la validation TOTP côté serveur
-restent obligatoires.
+Ne pas utiliser de joker ; le contrôle du domaine, le rôle admin et la validation
+TOTP côté serveur restent obligatoires.
 
 ```bash
 cd /opt/spiloveure && git pull && cd deploy/hostinger

@@ -33,8 +33,13 @@ export default function RootLayout() {
   const segmentPath = segments.join("/");
 
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined" ||
-        !isAdminConsoleHost(window.location.hostname)) return;
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onAdminConsole = isAdminConsoleHost(window.location.hostname);
+    if (segments[0] === "(admin)" && !onAdminConsole) {
+      router.replace("/(auth)/login" as any);
+      return;
+    }
+    if (!onAdminConsole) return;
     if (isAllowedAdminConsoleRoute(segments)) return;
     router.replace("/admin-entry" as any);
   }, [router, segmentPath]);

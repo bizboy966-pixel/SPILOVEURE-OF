@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
-import { api, reportChatUnauthorized } from "@/src/api";
+import { api, getApiBaseUrl, reportChatUnauthorized } from "@/src/api";
 import { messengerApi, messengerErrorMessage } from "./api";
 import type { Conversation, ReadReceipts } from "./types";
 import {
@@ -248,7 +248,7 @@ export function useConversations(currentUserId?: string) {
       try {
         const { ticket } = await api.post<{ ticket: string }>("/messenger/socket-ticket");
         if (stopped) return;
-        const base = process.env.EXPO_PUBLIC_BACKEND_URL || (typeof window !== "undefined" ? window.location.origin : "");
+        const base = getApiBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "");
         if (!base) throw new Error("Adresse du serveur Chat non configurée.");
         const wsBase = base.replace(/^http/, "ws").replace(/\/$/, "");
         socket = new WebSocket(`${wsBase}/api/messenger/ws?ticket=${encodeURIComponent(ticket)}`);
