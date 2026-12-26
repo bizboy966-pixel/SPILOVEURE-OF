@@ -28,7 +28,6 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
 
   const items: { icon: keyof typeof Ionicons.glyphMap; label: string; path: string; testID: string; color: string }[] = [
     { icon: "home", label: "menu.dashboard", path: "/(app)/dashboard", testID: "menu-dashboard", color: "#3B82F6" },
-    { icon: "people", label: "menu.team", path: "/(app)/equipe", testID: "menu-team", color: "#22C55E" },
     { icon: "list", label: "menu.team_details", path: "/(app)/team-details", testID: "menu-team-details", color: theme.colors.warning },
     { icon: "person", label: "menu.profile", path: "/(app)/profile", testID: "menu-profile", color: "#0EA5E9" },
     { icon: "wallet", label: "menu.withdrawal_wallet", path: "/(app)/wallet", testID: "menu-wallet", color: "#A855F7" },

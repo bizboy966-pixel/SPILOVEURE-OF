@@ -437,5 +437,5 @@ const styles = StyleSheet.create({
 const TEAM_TREE_ENABLED = false;
 
 export default function TeamTreeRoute() {
-  return TEAM_TREE_ENABLED ? <TeamDirect /> : <Redirect href="/(app)/equipe" />;
+  return TEAM_TREE_ENABLED ? <TeamDirect /> : <Redirect href="/(app)/team-details" />;
 }

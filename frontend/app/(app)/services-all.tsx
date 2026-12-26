@@ -40,7 +40,7 @@ const MAIN: Service[] = [
 
 const EXTRA: Service[] = [
   { key: "coupons",     label: "Coupon",        icon: "ticket",       color: "#F59E0B", bg: "#FEF3C7", route: "/(app)/coupons" },
-  { key: "team",        label: "Mon équipe",    icon: "people",       color: "#10B981", bg: "#D1FAE5", route: "/(app)/equipe" },
+  { key: "team",        label: "Détails d'équipe",   icon: "people",       color: "#10B981", bg: "#D1FAE5", route: "/(app)/team-details" },
   { key: "community",   label: "Communauté",    icon: "chatbubbles",  color: "#EC4899", bg: "#FCE7F3", route: "/(app)/community" },
 ];
 

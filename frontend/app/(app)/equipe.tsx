@@ -1,5 +1,6 @@
-import { TeamLevels } from "@/src/components/team/TeamLevels";
+import { Redirect } from "expo-router";
 
+// The "Équipe" page was removed; old links land on the team details.
 export default function EquipePage() {
-  return <TeamLevels />;
+  return <Redirect href="/(app)/team-details" />;
 }

@@ -174,5 +174,5 @@ const styles = StyleSheet.create({
 const MATRICES_ENABLED = false;
 
 export default function MatricesRoute() {
-  return MATRICES_ENABLED ? <Matrices /> : <Redirect href="/(app)/equipe" />;
+  return MATRICES_ENABLED ? <Matrices /> : <Redirect href="/(app)/team-details" />;
 }
