@@ -468,7 +468,7 @@ export default function ActivationAshtec() {
                 🎉 Votre compte est activé !
               </Text>
               <Text style={[styles.hint, { textAlign: "center", color: "#047857" }]}>
-                Vous êtes maintenant placé au Niveau 1 dans la matrice.{"\n"}
+                Votre compte est maintenant activé.{"\n"}
                 Redirection vers le dashboard…
               </Text>
             </View>

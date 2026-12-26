@@ -115,7 +115,7 @@ export default function AppLayout() {
     if (!user?.id || !isActivated || user.role === "admin") return;
     const timer = setTimeout(() => {
       for (const path of [
-        "/wallet", "/withdrawals/mine?refresh_provider=false", "/team/direct", "/team/indirect", "/transactions",
+        "/wallet", "/withdrawals/mine?refresh_provider=false", "/team/levels", "/transactions",
       ]) api.get(path).catch(() => {});
     }, 1500);
     return () => clearTimeout(timer);

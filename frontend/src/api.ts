@@ -105,7 +105,7 @@ let _revalidateTimer: ReturnType<typeof setTimeout> | undefined;
 // Listed screen data only: some other GET routes query payment providers.
 const REVALIDATE_PATHS = [
   "/dashboard", "/wallet", "/withdrawals/mine?refresh_provider=false", "/transactions",
-  "/team/direct", "/team/indirect", "/me/notifications?limit=100",
+  "/team/levels", "/me/notifications?limit=100",
 ];
 
 function revalidateSnapshots() {

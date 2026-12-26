@@ -48,3 +48,4 @@
 - [Dégagement de la navigation flottante](floating-navigation-clearance.md) — la fin de chaque page doit pouvoir défiler entièrement au-dessus de la barre fixe.
 - [Chargement des discussions](chat-list-loading.md) — montrer le cache immédiatement, puis synchroniser les pages sans bloquer l’ouverture sur l’historique complet.
 - [Connexion partagée entre sous-domaines](shared-subdomain-session.md) — une seule connexion hors admin ; mots de passe saisis sur le domaine principal.
+- [Parrainage linéaire à 3 niveaux](linear-referral-plan.md) — remplace le binaire/12 niveaux ; réserve bloquée ; contacts masqués.

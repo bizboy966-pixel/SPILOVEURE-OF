@@ -505,6 +505,9 @@ async def request_activation(data: ActivationRequestIn, request: Request, user=D
     db = request.app.state.db
     if data.level < 1 or data.level > 12:
         raise HTTPException(400, "Niveau invalide.")
+    if data.level >= 2:
+        from matrix import PAID_LEVELS_STOPPED
+        raise HTTPException(400, PAID_LEVELS_STOPPED)
     expected = user.get("max_level", 0) + 1
     if data.level != expected:
         raise HTTPException(400, f"Vous devez d'abord activer le niveau {expected}.")
@@ -576,6 +579,12 @@ async def matrix_tree(request: Request, level: int = 1, user=Depends(get_current
     return {"root": user, "layers": layers, "level": level}
 
 
+@api.get("/team/levels")
+async def team_levels_view(request: Request, user=Depends(get_current_user)):
+    from team_levels import team_by_level
+    return {"levels": await team_by_level(request.app.state.db, user["id"])}
+
+
 @api.get("/team/details")
 async def team_details(
     request: Request,
@@ -608,14 +617,13 @@ async def team_details(
     if search:
         q["$or"] = [
             {"username": {"$regex": search, "$options": "i"}},
-            {"phone": {"$regex": search, "$options": "i"}},
-            {"email": {"$regex": search, "$options": "i"}},
         ]
     cursor = db.users.find(q, {"_id": 0, "password_hash": 0})
     order = -1 if sort == "newest" else 1
     cursor = cursor.sort("created_at", order)
     members = await cursor.to_list(5000)
-    return members
+    from team_levels import public_member
+    return [public_member(member) for member in members]
 
 
 @api.get("/team/tree")
@@ -718,12 +726,14 @@ async def team_level(request: Request, level: int = Query(..., ge=1, le=12), use
     ).to_list(10000)
     for p in placements:
         spill_map[p["user_id"]] = {"is_spillover": p.get("is_spillover"), "leg": p.get("leg")}
+    from team_levels import public_member
     out = []
     for uid in current:
         u = by_id.get(uid)
         if not u:
             continue
         s = spill_map.get(uid, {})
+        u = public_member(u)
         u["is_spillover"] = bool(s.get("is_spillover"))
         u["leg"] = s.get("leg")
         out.append(u)
@@ -740,6 +750,8 @@ async def team_direct(request: Request, user=Depends(get_current_user)):
     ).sort("created_at", -1).to_list(1000)
     direct_active = sum(1 for u in items if u.get("status") == "active")
     direct_inactive = len(items) - direct_active
+    from team_levels import public_member
+    items = [public_member(item) for item in items]
     return {"members": items, "active": direct_active, "inactive": direct_inactive, "total": len(items)}
 
 
@@ -805,6 +817,11 @@ async def team_indirect(request: Request, user=Depends(get_current_user)):
         if meta:
             u["placement_level"] = meta["placement_level"]
             u["placed_at"] = meta["placed_at"]
+        from team_levels import public_member
+        u = public_member(u)
+        if meta:
+            u["placement_level"] = meta["placement_level"]
+            u["placed_at"] = meta["placed_at"]
         members.append(u)
 
     active = sum(1 for u in members if u.get("status") == "active")
@@ -821,18 +838,6 @@ async def team_indirect(request: Request, user=Depends(get_current_user)):
 @api.get("/dashboard")
 async def dashboard(request: Request, user=Depends(get_current_user)):
     db = request.app.state.db
-    # Safety-net auto-upgrade: rerun the cascade every time the user opens
-    # their dashboard so no eligible level-up ever stays pending because a
-    # past commission event missed the trigger (spec 2026-02 point 4).
-    try:
-        for _ in range(12):
-            promoted = await try_auto_upgrade(db, user["id"])
-            if not promoted:
-                break
-        # Refresh user document after possible upgrade.
-        user = await db.users.find_one({"id": user["id"]}, {"_id": 0}) or user
-    except Exception:
-        pass
     direct_count = await db.users.count_documents({"sponsor_id": user["id"]})
     direct_active = await db.users.count_documents({"sponsor_id": user["id"], "status": "active"})
     spillover_count = await db.matrix_placements.count_documents({"parent_id": user["id"], "is_spillover": True})
@@ -5825,6 +5830,35 @@ async def admin_update_crypto_payment(
         after=payload,
     )
     return {"ok": True, "settings": payload}
+
+
+@admin_router.get("/settings/commissions")
+async def admin_get_commissions(request: Request):
+    from referral_commissions import POOL_FCFA, get_commission_amounts
+    amounts = await get_commission_amounts(request.app.state.db)
+    return {**{f"level{level}": amount for level, amount in amounts.items()}, "pool": POOL_FCFA}
+
+
+@admin_router.put("/settings/commissions", dependencies=[Depends(require_admin_operation)])
+async def admin_update_commissions(request: Request, data: dict, admin=Depends(require_admin)):
+    from referral_commissions import SETTINGS_KEY, get_commission_amounts, validate_amounts
+    db = request.app.state.db
+    try:
+        value = validate_amounts(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    previous = {f"level{k}": v for k, v in (await get_commission_amounts(db)).items()}
+    await db.app_settings.update_one(
+        {"key": SETTINGS_KEY},
+        {"$set": {"value": value, "updated_at": datetime.now(timezone.utc),
+                  "updated_by": admin.get("username")}},
+        upsert=True,
+    )
+    await record_admin_operation_change(
+        request, admin, "referral_commissions_updated", SETTINGS_KEY,
+        before=previous, after=value,
+    )
+    return value
 
 
 @admin_router.get("/settings/withdrawal")

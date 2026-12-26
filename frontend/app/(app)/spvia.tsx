@@ -9,7 +9,7 @@ export default function SpviaScreen() {
       iconColor="#7B61FF"
       iconBg="#EDE9FE"
       testID="spvia-soon"
-      description="Votre assistant IA SPV est actuellement en cours de développement. Il pourra bientôt analyser votre matrice et vous conseiller."
+      description="Votre assistant IA SPV est actuellement en cours de développement. Il pourra bientôt analyser votre équipe et vous conseiller."
     />
   );
 }

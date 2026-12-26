@@ -38,6 +38,7 @@ import MoneyFusionSettings from "@/src/components/MoneyFusionSettings";
 import AdminTelegramBotSettings from "@/src/components/AdminTelegramBotSettings";
 import { AdminHeader, AdminMenuModal } from "@/src/components/admin/AdminChrome";
 import { loadAdminFinancialStatistics } from "@/src/utils/adminFinancialStatistics";
+import { ReferralCommissionsCard } from "@/src/components/admin/ReferralCommissionsCard";
 
 type Tab = "dashboard" | "statistics" | "users" | "admins" | "activations" | "withdrawals" | "announcements" | "payment" | "providers" | "fees" | "rates" | "challenges" | "ads" | "special_tasks" | "marketplace" | "features" | "versions" | "activation_videos";
 
@@ -635,6 +636,7 @@ export default function AdminHome() {
         contentContainerStyle={{ padding: 16, paddingBottom: 60, width: "100%", maxWidth: 1280, alignSelf: "center" }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
+        {tab === "dashboard" && <ReferralCommissionsCard />}
         {tab === "dashboard" && stats && (
           <>
             <View style={styles.statGrid}>

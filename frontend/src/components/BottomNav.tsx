@@ -60,7 +60,6 @@ const PLUS_MENU: { key: string; icon: any; label: string; route?: string }[] = [
   { key: "formations", icon: "school", label: "Formations", route: "/(app)/formations" },
   { key: "ebooks", icon: "book", label: "E-books", route: "/(app)/ebooks" },
   { key: "lottery", icon: "gift", label: "Jackpot", route: "/(app)/lottery" },
-  { key: "matrices", icon: "grid", label: "Matrices", route: "/(app)/matrices" },
   { key: "team", icon: "people", label: "Équipe", route: "/(app)/equipe" },
   { key: "support", icon: "headset", label: "Support" },
 ];

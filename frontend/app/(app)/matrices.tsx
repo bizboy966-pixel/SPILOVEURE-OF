@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { FlatList, StyleSheet, Text, View, TouchableOpacity, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { Card } from "@/src/components/Card";
@@ -13,7 +13,7 @@ import { useAuth } from "@/src/auth";
 import { theme } from "@/src/theme";
 import { formatFCFA } from "@/src/utils/format";
 
-export default function Matrices() {
+function Matrices() {
   const router = useRouter();
   const { user, refresh } = useAuth();
   const [levels, setLevels] = useState<any[]>([]);
@@ -169,3 +169,10 @@ const styles = StyleSheet.create({
   btnLocked: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 6, paddingVertical: 12, borderRadius: 14, backgroundColor: theme.colors.surfaceSecondary },
   btnLockedT: { color: theme.colors.textSecondary, fontWeight: "600" },
 });
+
+// Paid levels and matrices are stopped; the screen is kept for later.
+const MATRICES_ENABLED = false;
+
+export default function MatricesRoute() {
+  return MATRICES_ENABLED ? <Matrices /> : <Redirect href="/(app)/equipe" />;
+}

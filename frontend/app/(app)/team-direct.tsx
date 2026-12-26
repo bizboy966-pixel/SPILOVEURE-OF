@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { Card } from "@/src/components/Card";
@@ -157,7 +157,7 @@ function computeStats(root?: TreeNode): TreeStats {
 // ---------------------------------------------------------------------------
 // Screen
 // ---------------------------------------------------------------------------
-export default function TeamDirect() {
+function TeamDirect() {
   const { t } = useI18n();
   const router = useRouter();
   const [root, setRoot] = useState<TreeNode | null>(() => peek("/team/tree?max_depth=4"));
@@ -432,3 +432,10 @@ const styles = StyleSheet.create({
   badgeTxt: { fontSize: 9, fontWeight: "700", color: theme.colors.textPrimary },
   legTag: { fontSize: 9, color: theme.colors.textSecondary, marginTop: 2 },
 });
+
+// The team tree is switched off for now; the screen is kept for later.
+const TEAM_TREE_ENABLED = false;
+
+export default function TeamTreeRoute() {
+  return TEAM_TREE_ENABLED ? <TeamDirect /> : <Redirect href="/(app)/equipe" />;
+}

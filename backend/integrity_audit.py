@@ -182,7 +182,7 @@ async def audit_orphan_commissions(request: Request, _=Depends(require_admin)):
 
     async for c in db.commissions.find(
         {"kind": {"$in": list(MLM_KINDS)}},
-        {"_id": 0, "id": 1, "user_id": 1, "from_user_id": 1, "level": 1, "kind": 1, "amount": 1, "created_at": 1},
+        {"_id": 0, "id": 1, "user_id": 1, "from_user_id": 1, "level": 1, "kind": 1, "amount": 1, "created_at": 1, "plan": 1},
     ):
         total_scanned += 1
         issues = []
@@ -197,7 +197,10 @@ async def audit_orphan_commissions(request: Request, _=Depends(require_admin)):
             if not from_u:
                 issues.append("from_user_id does not exist")
             else:
-                if int(from_u.get("max_level") or 0) < level:
+                # In the linear plan `level` is the referral depth; the buyer
+                # only needs to be activated.
+                required = 1 if c.get("plan") == "linear3" else level
+                if int(from_u.get("max_level") or 0) < required:
                     issues.append(
                         f"from_user has max_level={from_u.get('max_level')} < commission.level={level}"
                     )

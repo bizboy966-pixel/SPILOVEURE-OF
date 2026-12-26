@@ -14,7 +14,7 @@ export default function Root({ children }: PropsWithChildren) {
         />
 
         <title>SPILOVEURE — Connecter · Collaborer · Prospérer</title>
-        <meta name="description" content="SPILOVEURE — Plateforme d'affiliation à matrice binaire. Un réseau, des ambitions, un avenir." />
+        <meta name="description" content="SPILOVEURE — Plateforme d'affiliation à 3 niveaux. Un réseau, des ambitions, un avenir." />
         <meta name="theme-color" content="#0B1220" />
         <meta name="application-name" content="SPILOVEURE" />
         <meta name="apple-mobile-web-app-title" content="SPILOVEURE" />

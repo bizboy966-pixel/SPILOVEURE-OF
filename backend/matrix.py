@@ -7,8 +7,11 @@ from typing import Optional
 
 from levels import LEVELS_BY_NUM
 from finance_tracking import ensure_user_tracking
+from referral_commissions import PLAN, get_commission_amounts, sponsor_chain
 
 log = logging.getLogger("matrix")
+
+PAID_LEVELS_STOPPED = "Les niveaux payants 2 à 12 sont arrêtés : une seule activation suffit."
 
 
 async def place_in_matrix(db, user_id: str, sponsor_id: Optional[str], level: int) -> dict:
@@ -116,155 +119,70 @@ async def _walk_up_matrix_tree(db, user_id: Optional[str], hops: int) -> Optiona
 
 
 async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str], parent_id: Optional[str], level: int, is_spillover: bool) -> list:
-    """Credit level-N commission per SPILOVEURE compensation plan.
+    """Pay the three-level linear referral commission for an activation.
 
-    ⚠️ Spec finale 2026-08-27 : le Spillover N'INTERVIENT QUE sur l'événement
-    d'inscription/placement L1. Pour tous les niveaux ≥ 2, la commission va
-    intégralement à l'ancêtre de génération N — c.-à-d. la personne exactement
-    N sauts en amont dans l'arbre binaire (chaîne `parent_id` du placement L1
-    de l'activateur), quel que soit le mode d'arrivée du membre.
-
-    ▸ Level 1 (placement initial du nouveau membre) :
-        - Non-spillover : 100 % → direct sponsor (arg `sponsor_id`).
-        - Spillover (parent_id ≠ sponsor_id) : 50 % → sponsor, 50 % → parent
-          (bénéficiaire du spillover). C'est le SEUL moment où le split
-          50/50 s'applique.
-
-    ▸ Level ≥ 2 (upgrade) :
-        - 100 % → ancêtre à `level` sauts au-dessus dans l'arbre L1.
-        - Aucun split spillover. Le spillover n'est plus regardé.
-        - Si l'ancêtre n'existe pas (racine atteinte) → aucune commission.
-
-    ▸ Guards §10 (recipient existe + max_level ≥ N) — inchangés.
-    ▸ Reserve/profit split 50/50 côté crédit — inchangé.
+    Only the activation (level 1) pays. The amounts go up the sponsor chain;
+    matrix placement and spillover play no part. A sponsor who is not activated
+    earns nothing and that share stays with the platform. Everything paid is
+    withdrawable: no upgrade reserve is taken.
     """
-    lv = LEVELS_BY_NUM.get(level)
-    if not lv:
+    if level != 1 or not sponsor_id:
         return []
-    commission = lv["commission_per_invite"]
-
+    amounts = await get_commission_amounts(db)
     credits: list[dict] = []
 
-    if level == 1:
-        # Placement initial — spillover 50/50 possible ici SEULEMENT.
-        if not sponsor_id:
-            return []
-        is_spill = bool(is_spillover and parent_id and parent_id != sponsor_id)
-        if is_spill:
-            half = commission // 2
-            other_half = commission - half
-            recipients = [
-                (sponsor_id, half, "spillover_sponsor"),
-                (parent_id, other_half, "spillover_beneficiary"),
-            ]
-        else:
-            recipients = [(sponsor_id, commission, "direct")]
-    else:
-        # Level ≥ 2 : ancêtre par génération dans l'arbre L1, jamais de split.
-        ancestor = await _walk_up_matrix_tree(db, new_user_id, level)
-        if not ancestor:
+    for depth, user_id in enumerate(await sponsor_chain(db, new_user_id, sponsor_id), start=1):
+        amount = amounts[depth]
+        if amount <= 0:
+            continue
+        recipient = await db.users.find_one({"id": user_id}, {"_id": 0, "max_level": 1})
+        if not recipient or recipient.get("max_level", 0) < 1:
             log.warning(
-                f"distribute_commission L{level}: L1 tree too shallow from "
-                f"activator={new_user_id}; commission of {commission} dropped "
-                f"(no ancestor at depth {level})."
-            )
-            return []
-        recipients = [(ancestor, commission, "direct")]
-
-    for user_id, amount, kind in recipients:
-        recipient = await db.users.find_one(
-            {"id": user_id},
-            {"_id": 0, "max_level": 1, "balance_upgrade": 1},
-        )
-        # Guard: must be at level N (spec §10).
-        if not recipient or recipient.get("max_level", 0) < level:
-            log.warning(
-                f"distribute_commission L{level}: recipient={user_id} kind={kind} "
-                f"skipped (max_level={recipient.get('max_level', 0) if recipient else 'N/A'} "
-                f"< {level}); {amount} FCFA burned per spec §10."
+                f"distribute_commission: recipient={user_id} depth={depth} not activated; "
+                f"{amount} FCFA not paid."
             )
             continue
-
-        # ── Reserve/profit split ────────────────────────────────────────
-        # Spec 2026-02: only DIRECT commissions and the SPILLOVER-BENEFICIARY
-        # share feed the upgrade reserve. The SPILLOVER-SPONSOR share (paid
-        # when a sponsor invites a downline placed via spillover, from the
-        # 3rd direct invitee onwards) goes 100 % to profit — no split.
-        current_max = recipient.get("max_level", 0) or 0
-        current_upgrade = recipient.get("balance_upgrade", 0) or 0
-        if kind == "spillover_sponsor":
-            upgrade_share = 0
-        elif current_max >= 12:
-            upgrade_share = 0  # top level — no further upgrade path.
-        else:
-            next_price = LEVELS_BY_NUM[current_max + 1]["price"]
-            need = max(0, next_price - current_upgrade)
-            half_amount = amount // 2
-            upgrade_share = min(half_amount, need)
-        profit_share = amount - upgrade_share
 
         commission_doc = {
             "id": str(uuid.uuid4()),
             "user_id": user_id, "from_user_id": new_user_id,
-            "level": level, "kind": kind,
+            "level": depth, "kind": "direct", "plan": PLAN,
             "amount": amount,
-            "upgrade_share": upgrade_share,
-            "profit_share": profit_share,
+            "upgrade_share": 0,
+            "profit_share": amount,
             "created_at": datetime.now(timezone.utc),
         }
+        kind = commission_doc["kind"]
+        # Dashboard tiles: level 1 is "Vente directe", levels 2 and 3 "Équipe".
+        counter = "commission_direct" if depth == 1 else "commission_spillover"
         await db.commissions.insert_one(commission_doc)
-        # v27v (2026-02-24) — fine-grained counters :
-        #   • direct                → commission_direct
-        #   • spillover_sponsor     → commission_spillover_sponsor
-        #   • spillover_beneficiary → commission_spillover_beneficiary
-        #   • generation (L≥2)      → commission_generation
-        # Ancienne clé fusionnée `commission_spillover` gardée pour rétro-
-        # compatibilité côté frontend.
-        counter_field = {
-            "direct":                  "commission_direct",
-            "spillover_sponsor":       "commission_spillover_sponsor",
-            "spillover_beneficiary":   "commission_spillover_beneficiary",
-        }.get(kind, "commission_generation")
-        legacy_bump: dict = {}
-        if kind in ("spillover_sponsor", "spillover_beneficiary"):
-            # keep legacy total for old dashboards / API consumers.
-            legacy_bump = {"commission_spillover": amount}
         await ensure_user_tracking(db, user_id)
         await db.users.update_one(
             {"id": user_id},
             {"$inc": {
-                "balance_profit": profit_share,
-                "balance_tracking_referral": profit_share,
-                "balance_upgrade": upgrade_share,
-                f"earnings_per_level.{level}": amount,
+                "balance_profit": amount,
+                "balance_tracking_referral": amount,
+                f"earnings_per_level.{depth}": amount,
                 "total_earned": amount,
-                counter_field: amount,
-                **legacy_bump,
+                counter: amount,
             }},
         )
-        log.info(
-            "commission user=%s from=%s level=%s kind=%s amount=%s "
-            "profit=%s upgrade=%s",
-            user_id, new_user_id, level, kind, amount, profit_share, upgrade_share,
-        )
+        log.info("commission user=%s from=%s depth=%s amount=%s", user_id, new_user_id, depth, amount)
         credits.append(commission_doc)
 
         # 🔔 Push notification to the recipient (fire-and-forget).
         try:
             from push_helper import push_to_user
-            from levels import LEVELS_BY_NUM as _LVL
-            src_name = _LVL.get(level, {}).get("name", f"Niveau {level}")
             source_user = await db.users.find_one(
                 {"id": new_user_id}, {"_id": 0, "username": 1}
             )
             source_username = (source_user or {}).get("username")
             source_label = f"@{source_username}" if source_username else "un membre du réseau"
-            is_direct_sale = level == 1 and kind in ("direct", "spillover_sponsor")
-            sale_label = "Vente directe" if is_direct_sale else f"Vente niveau {level}"
+            sale_label = "Vente directe" if depth == 1 else f"Vente niveau {depth}"
             notif_title = f"💰 {sale_label}"
             notif_body = (
                 f"Vous venez de recevoir {int(amount):,} FCFA grâce à la vente de "
-                f"{source_label} — {src_name}."
+                f"{source_label}."
                 .replace(",", " ")
             )
             try:
@@ -276,11 +194,10 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
                     "title": notif_title,
                     "body": notif_body,
                     "meta": {
-                        "level": level,
+                        "level": depth,
                         "amount": int(amount),
                         "commission_kind": kind,
                         "from_user_id": new_user_id,
-                        "source_name": src_name,
                         "source_username": source_username,
                     },
                     "read": False,
@@ -293,75 +210,18 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
                 title=notif_title,
                 body=notif_body,
                 link="/(app)/withdrawal",
-                data={"kind": "commission", "level": str(level), "amount": str(int(amount))},
+                data={"kind": "commission", "level": str(depth), "amount": str(int(amount))},
                 tag=f"commission-{commission_doc['id']}",
             )
         except Exception:
             pass
 
-        # Trigger auto-upgrade cascade if the recipient now has enough reserve.
-        try:
-            for _ in range(12):
-                upgraded_to = await try_auto_upgrade(db, user_id)
-                if not upgraded_to:
-                    break
-                log.info(f"Auto-upgrade: user {user_id} → level {upgraded_to}")
-                # 🔔 Notify user of level-up (persistent + push).
-                try:
-                    lvl_title = "🎉 Félicitations — Niveau supérieur !"
-                    lvl_body = f"Votre compte vient de passer automatiquement au Niveau {upgraded_to}."
-                    try:
-                        await db.notifications.insert_one({
-                            "id": str(uuid.uuid4()),
-                            "user_id": user_id,
-                            "kind": "level_up",
-                            "title": lvl_title,
-                            "body": lvl_body,
-                            "meta": {"level": upgraded_to},
-                            "read": False,
-                            "created_at": datetime.now(timezone.utc),
-                        })
-                    except Exception as e:
-                        log.warning(f"notification insert failed for level_up {user_id}→{upgraded_to}: {e}")
-                    from push_helper import push_to_user as _pu
-                    await _pu(
-                        db, user_id,
-                        title=lvl_title,
-                        body=lvl_body,
-                        link="/(app)/dashboard",
-                        data={"kind": "level_up", "level": str(upgraded_to)},
-                        tag=f"levelup-{user_id}-{upgraded_to}",
-                    )
-                except Exception:
-                    pass
-        except Exception as e:
-            log.exception(f"try_auto_upgrade failed for {user_id}: {e}")
-
     return credits
 
 
 async def try_auto_upgrade(db, user_id: str) -> Optional[int]:
-    """If user has enough in balance_upgrade, auto-activate next level.
-
-    v27v (2026-02-24) — conforme spec SPILOVEURE §5 & §27 : l'upgrade doit
-    se déclencher DÈS QUE la réserve est complète, sans condition sur le
-    nombre de descendants matriciels. La condition `descendants >=
-    invites_required` a été supprimée : elle empêchait à tort un utilisateur
-    ayant rempli sa réserve avec une seule commission de passer au niveau
-    suivant automatiquement (blocage jusqu'à ce qu'il ait ses 2 filleuls).
-    """
-    user = await db.users.find_one({"id": user_id}, {"_id": 0})
-    if not user:
-        return None
-    cur = user.get("max_level", 0)
-    if cur >= 12:
-        return None
-    next_lv = LEVELS_BY_NUM[cur + 1]
-    if user.get("balance_upgrade", 0) < next_lv["price"]:
-        return None
-    # v27v — la condition descendants >= invites_required a été supprimée.
-    # Activate next level immediately once the reserve is funded.
-    return await activate_level(db, user_id, next_lv["level"], source="auto_upgrade")
+    """Paid levels 2 to 12 are stopped: the reserve already set aside stays put."""
+    return None
 
 
 async def _count_descendants(db, root_user_id: str, level: int) -> int:
@@ -405,6 +265,11 @@ async def activate_level(db, user_id: str, level: int, source: str = "manual") -
     }
     if source not in ALLOWED_SOURCES:
         raise ValueError(f"Source d'activation invalide : {source!r}. Activation refusée.")
+    if level >= 2 and source in ALLOWED_SOURCES:
+        existing = await db.users.find_one({"id": user_id}, {"_id": 0, "max_level": 1})
+        if existing and existing.get("max_level", 0) >= level:
+            return level
+        raise ValueError(PAID_LEVELS_STOPPED)
     user = await db.users.find_one({"id": user_id}, {"_id": 0})
     if not user:
         raise ValueError("Utilisateur introuvable")
