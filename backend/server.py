@@ -359,7 +359,7 @@ async def get_sponsor(username: str, request: Request):
     db = request.app.state.db
     sp = await db.users.find_one({"username": username}, {"_id": 0, "username": 1, "id": 1, "max_level": 1})
     if not sp:
-        raise HTTPException(404, "Parrain introuvable.")
+        raise HTTPException(404, "Vendeur introuvable.")
     return sp
 
 
@@ -1827,7 +1827,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
         kind = c.get("kind") or "direct"
         level = c.get("level")
         # User-facing label — strip all MLM jargon (Spillover / Parrain / Bénéficiaire).
-        # "Vente directe" = revenue earned from a user who registered with
+        # "Vente niveau 1" = revenue earned from a user who registered with
         # the recipient's OWN referral link, regardless of the activation level or
         # the matrix spillover placement. The sponsor relationship is defined by
         # `users.sponsor_id` (immutable).
@@ -1848,7 +1848,7 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
         elif kind == "lottery_loss":
             label = "Perte Loterie"
         elif is_direct_sponsor:
-            label = "Vente directe"
+            label = "Vente niveau 1"
         elif level:
             label = f"Vente niveau {level}"
         else:
@@ -4532,10 +4532,10 @@ async def admin_user_action(user_id: str, data: AdminUserActionIn, request: Requ
         updates["password_hash"] = hash_password(data.new_password)
     elif action == "change_sponsor":
         if not data.new_sponsor_username:
-            raise HTTPException(400, "Nouveau parrain requis.")
+            raise HTTPException(400, "Nouveau vendeur requis.")
         sp = await db.users.find_one({"username": data.new_sponsor_username})
         if not sp:
-            raise HTTPException(400, "Parrain introuvable.")
+            raise HTTPException(400, "Vendeur introuvable.")
         updates["sponsor_id"] = sp["id"]
         updates["sponsor_username"] = sp["username"]
     elif action == "credit_wallet":

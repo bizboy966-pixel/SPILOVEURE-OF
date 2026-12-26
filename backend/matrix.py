@@ -153,7 +153,7 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
             "created_at": datetime.now(timezone.utc),
         }
         kind = commission_doc["kind"]
-        # Dashboard tiles: level 1 is "Vente directe", levels 2 and 3 "Équipe".
+        # Dashboard tiles: level 1, then levels 2 and 3.
         counter = "commission_direct" if depth == 1 else "commission_spillover"
         await db.commissions.insert_one(commission_doc)
         await ensure_user_tracking(db, user_id)
@@ -178,7 +178,7 @@ async def distribute_commission(db, new_user_id: str, sponsor_id: Optional[str],
             )
             source_username = (source_user or {}).get("username")
             source_label = f"@{source_username}" if source_username else "un membre du réseau"
-            sale_label = "Vente directe" if depth == 1 else f"Vente niveau {depth}"
+            sale_label = f"Vente niveau {depth}"
             notif_title = f"💰 {sale_label}"
             notif_body = (
                 f"Vous venez de recevoir {int(amount):,} FCFA grâce à la vente de "

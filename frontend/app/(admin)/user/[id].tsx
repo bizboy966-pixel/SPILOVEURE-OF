@@ -268,7 +268,7 @@ export default function ManageUser() {
           <KV k="Téléphone" v={u.phone} />
           <KV k="Pays" v={u.country} />
           <KV k="Langue" v={u.preferred_language === "en" ? "🇬🇧 English" : "🇫🇷 Français"} />
-          <KV k="Parrain" v={u.sponsor_username || "—"} />
+          <KV k="Vendeur" v={u.sponsor_username || "—"} />
           <KV k="Inscription" v={formatDateTime(u.created_at)} />
           <KV k="Solde profit" v={formatFCFA(u.balance_profit)} />
           <KV k="Réserve mise à niveau" v={formatFCFA(u.balance_upgrade)} />
@@ -429,9 +429,9 @@ export default function ManageUser() {
         {section === "network" && (
           <>
             <Card style={{ marginTop: 12 }}>
-              <Text style={styles.sectionTitle}>Modifier le parrain</Text>
-              <Input label="Nouveau parrain (username)" value={newSponsor} onChangeText={setNewSponsor} autoCapitalize="none" testID="net-new-sponsor" />
-              <Button title="Changer le parrain" onPress={() => doAction({ action: "change_sponsor", new_sponsor_username: newSponsor }, "Parrain modifié")} testID="net-change-sponsor" />
+              <Text style={styles.sectionTitle}>Modifier le vendeur</Text>
+              <Input label="Nouveau vendeur (username)" value={newSponsor} onChangeText={setNewSponsor} autoCapitalize="none" testID="net-new-sponsor" />
+              <Button title="Changer le vendeur" onPress={() => doAction({ action: "change_sponsor", new_sponsor_username: newSponsor }, "Vendeur modifié")} testID="net-change-sponsor" />
             </Card>
             <Card style={{ marginTop: 12 }}>
               <Text style={styles.sectionTitle}>Déplacer dans la matrice</Text>

@@ -41,7 +41,7 @@ async def test_activity_stats_shows_direct_and_level_sales_labels():
         _Request(db), date="2026-02-04", user={"id": "owner"},
     )
 
-    assert result["transactions"]["parrainage"][0]["label"] == "Vente directe"
+    assert result["transactions"]["parrainage"][0]["label"] == "Vente niveau 1"
     assert result["transactions"]["parrainage"][0]["from_username"] == "direct_user"
     assert result["transactions"]["equipe"][0]["label"] == "Vente niveau 2"
     assert result["transactions"]["equipe"][0]["from_username"] == "team_user"
@@ -73,7 +73,7 @@ async def test_transaction_history_uses_sales_labels_and_keeps_source_username()
 
     labels_by_source = {item["from_username"]: item["label"] for item in sales}
     assert labels_by_source == {
-        "direct_user": "Vente directe",
+        "direct_user": "Vente niveau 1",
         "team_user": "Vente niveau 2",
     }
 
@@ -99,11 +99,11 @@ async def test_level_one_notification_uses_sales_copy_and_source_username(monkey
     )
 
     notification = await db.notifications.find_one({"user_id": "seller"})
-    assert notification["title"] == "💰 Vente directe"
+    assert notification["title"] == "💰 Vente niveau 1"
     assert "@buyer" in notification["body"]
     sale_pushes = [
         call.kwargs for call in push.await_args_list
-        if "Vente directe" in call.kwargs.get("title", "")
+        if "Vente niveau 1" in call.kwargs.get("title", "")
     ]
     assert len(sale_pushes) == 1
     assert "@buyer" in sale_pushes[0]["body"]

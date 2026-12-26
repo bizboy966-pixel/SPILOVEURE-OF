@@ -105,7 +105,7 @@ async def test_two_parrainage_commissions_sum_correctly(db):
     assert day["totals"]["parrainage"] == 2000
     assert len(day["transactions"]["parrainage"]) == 2
     for tx in day["transactions"]["parrainage"]:
-        assert tx["label"] == "Vente directe"
+        assert tx["label"] == "Vente niveau 1"
 
 
 @pytest.mark.asyncio

@@ -46,7 +46,7 @@ export function ReferralCommissionsCard() {
 
   return (
     <View style={styles.card} testID="admin-commissions">
-      <Text style={styles.title}>Commissions de parrainage</Text>
+      <Text style={styles.title}>Commissions de vente</Text>
       <View style={styles.row}>
         {LEVELS.map((key, index) => (
           <View key={key} style={styles.field}>

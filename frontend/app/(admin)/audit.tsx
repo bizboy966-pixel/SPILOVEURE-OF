@@ -160,7 +160,7 @@ export default function AdminAudit() {
                 {f.activation_reference ? (
                   <Text style={styles.findingLine}>Référence : <Text style={styles.mono}>{f.activation_reference}</Text></Text>
                 ) : null}
-                <Text style={styles.findingLine}>Parrain : @{f.sponsor_username || "—"}</Text>
+                <Text style={styles.findingLine}>Vendeur : @{f.sponsor_username || "—"}</Text>
                 <Text style={styles.findingLine}>Créé le : {(f.user_created_at || "").slice(0, 19).replace("T", " ")}</Text>
                 <TouchableOpacity
                   style={styles.traceBtn}
@@ -317,7 +317,7 @@ export default function AdminAudit() {
                 <Text style={styles.findingLine}>ID : <Text style={styles.mono}>{traceData.user.id}</Text></Text>
                 <Text style={styles.findingLine}>Email : {traceData.user.email}</Text>
                 <Text style={styles.findingLine}>Niveau max : <Text style={{ fontWeight: "800" }}>{traceData.user.max_level}</Text> • Statut : {traceData.user.status}</Text>
-                <Text style={styles.findingLine}>Parrain : @{traceData.user.sponsor_username || "—"}</Text>
+                <Text style={styles.findingLine}>Vendeur : @{traceData.user.sponsor_username || "—"}</Text>
                 <Text style={styles.findingLine}>Solde profit : {fmt(traceData.user.balance_profit)} • Upgrade : {fmt(traceData.user.balance_upgrade)}</Text>
               </Card>
 

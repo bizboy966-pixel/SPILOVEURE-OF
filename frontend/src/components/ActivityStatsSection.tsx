@@ -64,8 +64,8 @@ const PERIOD_LABELS: { key: Period; label: string }[] = [
 const CATEGORY_META: {
   key: keyof DayDetail["totals"]; label: string; icon: any; color: string; bg: string;
 }[] = [
-  { key: "parrainage", label: "Ventes directes",                 icon: "person-add",  color: "#10B981", bg: "#D1FAE5" },
-  { key: "equipe",     label: "Ventes d'équipe",                 icon: "git-network", color: "#3B82F6", bg: "#DBEAFE" },
+  { key: "parrainage", label: "Ventes niveau 1",                 icon: "person-add",  color: "#10B981", bg: "#D1FAE5" },
+  { key: "equipe",     label: "Ventes niveaux 2 et 3",                icon: "git-network", color: "#3B82F6", bg: "#DBEAFE" },
   { key: "ads",        label: "Publicités",                      icon: "megaphone",   color: "#F59E0B", bg: "#FEF3C7" },
   { key: "missions",   label: "Missions",                        icon: "trophy",      color: "#EC4899", bg: "#FCE7F3" },
   { key: "taches",     label: "Tâches",                          icon: "checkbox",    color: "#8B5CF6", bg: "#F3E8FF" },
@@ -363,8 +363,8 @@ export function ActivityStatsSection({ stats }: Props = {}) {
                     {txs.slice(0, 4).map((tx, i) => {
                       const name = tx.from_username || tx.platform || tx.label;
                       const sub =
-                        c.key === "parrainage" ? "Vente directe" :
-                        c.key === "equipe" ? (tx.level ? `Vente niveau ${tx.level}` : "Ventes d'équipe") :
+                        c.key === "parrainage" ? "Vente niveau 1" :
+                        c.key === "equipe" ? (tx.level ? `Vente niveau ${tx.level}` : "Ventes niveaux 2 et 3") :
                         c.key === "ads" ? "Gain publicité" :
                         c.key === "missions" ? "Mission validée" :
                         "Récompense";
@@ -542,8 +542,8 @@ function TxnRow({ txn, category, color }: { txn: Txn; category: string; color: s
     txn.platform ? txn.platform.charAt(0).toUpperCase() + txn.platform.slice(1) :
     txn.label;
   const subLabel =
-    category === "parrainage" ? "Vente directe" :
-    category === "equipe" ? (txn.level ? `Vente niveau ${txn.level}` : "Ventes d'équipe") :
+    category === "parrainage" ? "Vente niveau 1" :
+    category === "equipe" ? (txn.level ? `Vente niveau ${txn.level}` : "Ventes niveaux 2 et 3") :
     category === "ads" ? "Gain publicité" :
     category === "missions" ? "Mission validée" :
     "Récompense";

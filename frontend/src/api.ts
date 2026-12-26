@@ -517,7 +517,7 @@ function translateField(loc: string): string {
     password_confirm: "Confirmation du mot de passe",
     phone: "Téléphone",
     country: "Pays",
-    sponsor_username: "Parrain",
+    sponsor_username: "Vendeur",
     accept_terms: "Conditions",
     amount: "Montant",
     full_name: "Nom complet",

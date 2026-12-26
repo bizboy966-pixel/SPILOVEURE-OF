@@ -58,7 +58,7 @@ export function TeamLevels({ details = false }: { details?: boolean }) {
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.title}>{details ? "Détails d’équipe" : "Mon équipe"}</Text>
-        <Text style={styles.subtitle}>Parrainage sur 3 niveaux</Text>
+        <Text style={styles.subtitle}>Vente à 3 niveaux</Text>
       </LinearGradient>
 
       <ScrollView

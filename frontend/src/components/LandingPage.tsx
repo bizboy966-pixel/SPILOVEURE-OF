@@ -329,7 +329,7 @@ function HeroPreview({ t }: { t: (k: string) => string }) {
           <View style={previewStyles.row}>
             <View style={previewStyles.chip}>
               <Ionicons name="people" size={14} color="#1B5BFF" />
-              <Text style={previewStyles.chipText}>+126 filleuls</Text>
+              <Text style={previewStyles.chipText}>+126 ventes</Text>
             </View>
             <View style={[previewStyles.chip, { backgroundColor: "#D1FAE5" }]}>
               <Ionicons name="trending-up" size={14} color="#10B981" />

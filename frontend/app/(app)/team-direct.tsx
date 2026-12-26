@@ -290,7 +290,7 @@ function TeamDirect() {
                         fontSize: 13,
                       }}
                     >
-                      Aucun filleul placé dans votre matrice.{"\n"}Partagez
+                      Aucun client placé dans votre matrice.{"\n"}Partagez
                       votre lien d'invitation pour la remplir !
                     </Text>
                   </View>

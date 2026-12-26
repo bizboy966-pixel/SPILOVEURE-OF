@@ -342,11 +342,11 @@ async def activity_day(
         kind = (doc.get("kind") or "").strip()
         level = doc.get("level")
         if kind in _PARRAINAGE_KINDS and (level is None or level == 1):
-            label = "Vente directe"
+            label = "Vente niveau 1"
         elif kind == "lottery_win":
             label = "Gain Loterie"
         elif cat == "equipe":
-            label = f"Vente niveau {level}" if level else "Ventes d'équipe"
+            label = f"Vente niveau {level}" if level else "Ventes niveaux 2 et 3"
         else:
             label = {
                 "paid_task": "Tâche rémunérée",

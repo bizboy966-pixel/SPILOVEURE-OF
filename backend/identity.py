@@ -100,7 +100,7 @@ async def register_account(data, request):
 @router.get("/registration-sponsor")
 async def resolve_registration_sponsor(request: Request, ref: str | None = None):
     if ref and len(ref) > 100:
-        raise HTTPException(400, "Code parrain invalide.")
+        raise HTTPException(400, "Code vendeur invalide.")
     sponsor = await registration_sponsor(request.app.state.db, ref)
     return {"username": sponsor["username"], "source": "invitation" if (ref or "").strip() else "official"}
 

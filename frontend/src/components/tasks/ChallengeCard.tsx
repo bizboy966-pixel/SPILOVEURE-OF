@@ -34,7 +34,7 @@ export const ChallengeCard: React.FC<{ data: CurrentChallenge }> = ({ data }) =>
         </View>
       </View>
       <Text style={styles.desc}>
-        Invitez {c.target} filleuls directs qui activent leur compte entre le {fmt(c.start_at)} et le {fmt(c.end_at)}.
+        Réalisez {c.target} ventes de niveau 1 (comptes activés) entre le {fmt(c.start_at)} et le {fmt(c.end_at)}.
       </Text>
       <Text style={styles.cond}>Seules les activations réalisées pendant la période du challenge sont comptabilisées.</Text>
       <View style={styles.row}>
@@ -46,7 +46,7 @@ export const ChallengeCard: React.FC<{ data: CurrentChallenge }> = ({ data }) =>
         <Text style={styles.val} testID="challenge-deadline">{fmt(c.end_at)}</Text>
       </View>
       <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
-      <Text style={styles.progress} testID="challenge-progress">{data.progress} / {c.target} filleuls activés</Text>
+      <Text style={styles.progress} testID="challenge-progress">{data.progress} / {c.target} ventes activées</Text>
       {data.completed ? (
         <Text style={styles.note}>Bravo ! Contactez le service client pour recevoir votre récompense.</Text>
       ) : null}

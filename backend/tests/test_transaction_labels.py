@@ -1,7 +1,7 @@
 """Regression tests for the user-facing labels of transaction history commissions.
 
 Rule (2026-07-07):
-    - "Vente directe" = earnings where the from_user was sponsored (via
+    - "Vente niveau 1" = earnings where the from_user was sponsored (via
       `users.sponsor_id`) by the recipient, regardless of activation level or
       matrix spillover placement.
     - "Vente niveau X" = earnings where the recipient is NOT the
@@ -65,7 +65,7 @@ async def run_tests():
         await db[coll].delete_many({})
 
     print("=" * 70)
-    print("TEST 1: direct referral (any kind at L1) → 'Vente directe'")
+    print("TEST 1: direct referral (any kind at L1) → 'Vente niveau 1'")
     print("=" * 70)
     sponsor_id = await _seed_user(db, "sponsor1")
     new_uid = await _seed_user(db, "new1", sponsor_id=sponsor_id)
@@ -73,7 +73,7 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, new_uid, level=1, kind="spillover_sponsor")
     history = await _build_transaction_history(db, sponsor_id)
     labels = _mlm_labels(history)
-    assert labels == ["Vente directe", "Vente directe"], labels
+    assert labels == ["Vente niveau 1", "Vente niveau 1"], labels
     assert not any(j in l for l in labels for j in ("Spillover", "Parrain", "Bénéficiaire"))
     print("  ✅ PASS")
 
@@ -92,7 +92,7 @@ async def run_tests():
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)
-    print("TEST 3: deleted from_user, level=1 fallback → 'Vente directe'")
+    print("TEST 3: deleted from_user, level=1 fallback → 'Vente niveau 1'")
     print("=" * 70)
     sponsor_id = await _seed_user(db, "sponsor3")
     ghost_uid = str(uuid.uuid4())  # not in db.users
@@ -101,7 +101,7 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, ghost_uid, level=3, kind="spillover_beneficiary")
     history = await _build_transaction_history(db, sponsor_id)
     labels = sorted(_mlm_labels(history))
-    assert labels == ["Vente directe", "Vente directe", "Vente niveau 3"], labels
+    assert labels == ["Vente niveau 1", "Vente niveau 1", "Vente niveau 3"], labels
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)

@@ -264,7 +264,7 @@ export default function Register() {
             </View>
 
             <Input
-              label="Parrain"
+              label="Vendeur"
               icon="lock-closed"
               placeholder={t("auth.sponsor_check_placeholder")}
               value={sponsorValid ? sponsor : ""}

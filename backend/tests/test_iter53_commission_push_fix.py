@@ -77,7 +77,7 @@ async def test_commission_doc_has_id_uuid_field(db):
         assert call_kwargs.get("tag") == f"commission-{credit['id']}", \
             f"unexpected tag: {call_kwargs.get('tag')}"
         assert call_kwargs.get("title", "").startswith("💰")
-        assert "Vente directe" in call_kwargs.get("title", "")
+        assert "Vente niveau 1" in call_kwargs.get("title", "")
         assert f"@{invitee_id}" in call_kwargs.get("body", "")
     finally:
         # Cleanup

@@ -38,10 +38,10 @@ export const SupportGroupPopup: React.FC<{ enabled: boolean }> = ({ enabled }) =
           <View style={styles.iconWrap}><Ionicons name="people" size={30} color="#16A34A" /></View>
           <Text style={styles.title}>Groupe d'accompagnement</Text>
           {inv.leader_username ? (
-            <Text style={styles.leader} testID="support-group-popup-leader">Proposé par votre parrain {inv.leader_username}</Text>
+            <Text style={styles.leader} testID="support-group-popup-leader">Proposé par votre vendeur {inv.leader_username}</Text>
           ) : null}
           <Text style={styles.desc}>
-            Rejoignez le groupe de votre parrain pour recevoir conseils, accompagnement et informations utiles pour développer votre réseau.
+            Rejoignez le groupe de votre vendeur pour recevoir conseils, accompagnement et informations utiles pour développer votre réseau.
           </Text>
           <TouchableOpacity style={styles.join} onPress={join} testID="support-group-popup-join">
             <Ionicons name="enter-outline" size={18} color="#fff" />

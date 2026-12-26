@@ -11,16 +11,16 @@ async def registration_sponsor(db, supplied: str | None):
         sponsor = await db.users.find_one({"username": username})
         if not sponsor:
             # Never silently replace a mistyped or obsolete invitation.
-            raise HTTPException(400, "Parrain introuvable. Vérifiez votre lien de parrainage.")
+            raise HTTPException(400, "Vendeur introuvable. Vérifiez votre lien de vente.")
         return sponsor
     # ADMIN_EMAIL is the authoritative identity used at server startup.
     email = os.environ.get("ADMIN_EMAIL", "").strip()
     if not email:
-        raise HTTPException(503, "Le parrain officiel n’est pas configuré. Contactez l’administration.")
+        raise HTTPException(503, "Le vendeur officiel n’est pas configuré. Contactez l’administration.")
     sponsor = await db.users.find_one({
         "email": {"$regex": "^" + re.escape(email) + "$", "$options": "i"},
         "role": "admin", "status": "active",
     })
     if not sponsor:
-        raise HTTPException(503, "Le parrain officiel est indisponible. Contactez l’administration.")
+        raise HTTPException(503, "Le vendeur officiel est indisponible. Contactez l’administration.")
     return sponsor

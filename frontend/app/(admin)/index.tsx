@@ -921,7 +921,7 @@ export default function AdminHome() {
                     </View>
                     <Text style={styles.userMeta}>ID: {String(u.id).substring(0, 13)}…</Text>
                     <Text style={styles.userMeta}>{u.email} • {u.phone}</Text>
-                    <Text style={styles.userMeta}>Parrain: {u.sponsor_username || "—"} • Pays: {u.country}</Text>
+                    <Text style={styles.userMeta}>Vendeur: {u.sponsor_username || "—"} • Pays: {u.country}</Text>
                     <Text style={styles.userMeta}>Inscrit le: {formatDateTime(u.created_at)}</Text>
                     <Text style={styles.userMeta}>Statut: <Text style={{ fontWeight: "700", color: u.status === "active" ? theme.colors.success : u.status === "banned" ? theme.colors.danger : theme.colors.warning }}>{u.status?.toUpperCase()}</Text> • Solde profit: {formatFCFA(u.balance_profit)}</Text>
                   </View>
