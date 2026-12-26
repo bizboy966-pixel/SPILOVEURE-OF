@@ -6,7 +6,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { theme } from "@/src/theme";
 import { formatFCFA } from "@/src/utils/format";
 import { useI18n } from "@/src/i18n";
@@ -60,8 +60,8 @@ function formatAmount(value: number, currency: string) {
 export default function Transactions() {
   const router = useRouter();
   const { t, lang } = useI18n();
-  const [items, setItems] = useState<Tx[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<Tx[]>(() => peek<Tx[]>("/transactions") || []);
+  const [loading, setLoading] = useState(() => !peek("/transactions"));
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -73,7 +73,7 @@ export default function Transactions() {
   }, []);
 
   useEffect(() => {
-    (async () => { setLoading(true); await load(); setLoading(false); })();
+    (async () => { await load(); setLoading(false); })();
   }, [load]);
 
   const onRefresh = async () => {

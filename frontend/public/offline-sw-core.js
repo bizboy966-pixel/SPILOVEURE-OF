@@ -15,6 +15,14 @@ function isCacheableShellUrl(url) {
   return /^\/(offline-sw-core\.js|manifest(?:-support)?\.webmanifest|favicon\.ico|apple-touch-icon\.png|icon-(?:192|512)(?:-maskable)?\.png)$/.test(url.pathname);
 }
 
+// Files whose name carries a content hash never change: serve them from the
+// device without waiting for the network.
+function isHashedAssetUrl(url) {
+  if (url.origin !== self.location.origin) return false;
+  if (!/^\/(_expo\/static|assets)\//.test(url.pathname)) return false;
+  return /[.-][0-9a-f]{32}\.[a-z0-9]+$/i.test(url.pathname);
+}
+
 function isAppNavigation(request, url) {
   if (request.mode !== "navigate" || url.origin !== self.location.origin) return false;
   if (/^\/(api|uploads|telecharger|download|firebase-messaging-sw\.js|sw\.js)(\/|$)/.test(url.pathname)) return false;
@@ -98,6 +106,25 @@ self.addEventListener("fetch", (event) => {
           "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Connexion nécessaire</title><body><main><h1>Connexion nécessaire</h1><p>Cette page n’a pas encore été chargée. Connectez-vous à Internet puis réessayez.</p></main></body></html>",
           { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } },
         );
+      }
+    })());
+    return;
+  }
+
+  if (isHashedAssetUrl(url)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(STATIC_CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      try {
+        const response = await fetch(request);
+        // A missing file is answered with the HTML page: never keep that.
+        if (!/text\/html/i.test(response.headers.get("content-type") || "")) {
+          await storeShellResponse(request, response);
+        }
+        return response;
+      } catch {
+        return new Response("", { status: 504, statusText: "Network error" });
       }
     })());
     return;

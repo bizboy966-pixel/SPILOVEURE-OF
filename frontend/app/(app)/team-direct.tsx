@@ -14,7 +14,7 @@ import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { Card } from "@/src/components/Card";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
 
@@ -159,8 +159,8 @@ function computeStats(root?: TreeNode): TreeStats {
 export default function TeamDirect() {
   const { t } = useI18n();
   const router = useRouter();
-  const [root, setRoot] = useState<TreeNode | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [root, setRoot] = useState<TreeNode | null>(() => peek("/team/tree?max_depth=4"));
+  const [loading, setLoading] = useState(() => !peek("/team/tree?max_depth=4"));
   const [refreshing, setRefreshing] = useState(false);
   const [depth, setDepth] = useState(3); // visual depth toggle (2..4)
 

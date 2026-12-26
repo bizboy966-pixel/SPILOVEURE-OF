@@ -1,5 +1,5 @@
 {$DOMAIN}, adminbiz.spiloveure.org, chat.spiloveure.org, retrait.spiloveure.org {
-	encode gzip
+	encode zstd gzip
 
 	handle /api/* {
 		reverse_proxy backend:8001 {
@@ -17,7 +17,10 @@ reverse_proxy backend:8001
 		@app_navigation path_regexp app_navigation ^/[^.]*$
 		@entry_html path /index.html
 		@runtime_files path /sw.js /firebase-messaging-sw.js /offline-sw-core.js /build-info.json
-		@expo_assets path /_expo/static/*
+		@expo_assets {
+			path /_expo/static/* /assets/*
+			file
+		}
 		header @app_navigation Cache-Control "no-store, no-cache, must-revalidate"
 		header @entry_html Cache-Control "no-store, no-cache, must-revalidate"
 		header @runtime_files Cache-Control "no-store, no-cache, must-revalidate"

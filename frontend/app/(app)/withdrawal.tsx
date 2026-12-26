@@ -9,7 +9,7 @@ import { Card } from "@/src/components/Card";
 import { Input } from "@/src/components/Input";
 import { Button } from "@/src/components/Button";
 import { PasswordConfirmModal } from "@/src/components/PasswordConfirmModal";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { theme } from "@/src/theme";
 import { formatFCFA, formatDateTime } from "@/src/utils/format";
@@ -30,16 +30,18 @@ export default function Withdrawal() {
   const router = useRouter();
   const { user, refresh } = useAuth();
   const { t, lang } = useI18n();
-  const [wallet, setWallet] = useState<any>(null);
-  const [selectedMethod, setSelectedMethod] = useState<"mobile" | "crypto">("mobile");
-  const [cryptoWithdrawalBalance, setCryptoWithdrawalBalance] = useState(0);
+  const [wallet, setWallet] = useState<any>(() => peek("/wallet"));
+  const [selectedMethod, setSelectedMethod] = useState<"mobile" | "crypto">(() => peek("/wallet")?.method === "crypto" ? "crypto" : "mobile");
+  const [cryptoWithdrawalBalance, setCryptoWithdrawalBalance] = useState(
+    () => Number(peek("/wallet-exchange/catalog")?.crypto_balance || 0),
+  );
   const [amount, setAmount] = useState("");
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<any[]>(() => peek<any[]>("/withdrawals/mine") || peek<any[]>("/withdrawals/mine?refresh_provider=false") || []);
   const [refreshing, setRefreshing] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const cryptoRequestId = useRef("");
   const hasPendingHistory = useRef(false);
-  const [wdSettings, setWdSettings] = useState<{ fee_percent: number; fee_flat: number; min_amount: number; max_amount: number | null; enabled: boolean; allowed_days?: number[]; open_time?: string; close_time?: string; timezone?: string; crypto_fee_percent?: number; crypto_fee_flat?: number; crypto_min_amount?: number; crypto_payout_available?: boolean; crypto_payout_unavailable_reason?: string }>({
+  const [wdSettings, setWdSettings] = useState<{ fee_percent: number; fee_flat: number; min_amount: number; max_amount: number | null; enabled: boolean; allowed_days?: number[]; open_time?: string; close_time?: string; timezone?: string; crypto_fee_percent?: number; crypto_fee_flat?: number; crypto_min_amount?: number; crypto_payout_available?: boolean; crypto_payout_unavailable_reason?: string }>(() => peek("/settings/withdrawal") || {
     fee_percent: 0, fee_flat: 0, min_amount: 0, max_amount: null, enabled: true,
     crypto_fee_percent: 0, crypto_fee_flat: 0, crypto_min_amount: 0,
     crypto_payout_available: false,
@@ -47,27 +49,29 @@ export default function Withdrawal() {
     allowed_days: [0,1,2,3,4,5,6], open_time: "07:00", close_time: "20:00", timezone: "Africa/Lome",
   });
 
-  const load = useCallback(async () => {
-    try {
-      const w = await api.get<any>("/wallet");
-      setWallet(w);
-      setSelectedMethod(w?.method === "crypto" ? "crypto" : "mobile");
-      const h = await api.get<any[]>("/withdrawals/mine");
-      const rows = Array.isArray(h) ? h : [];
-      setHistory(rows);
-      hasPendingHistory.current = rows.some((item) =>
-        !["completed", "rejected", "validated", "failed"].includes(String(item.status || "").toLowerCase()),
-      );
-      const s = await api.get<any>("/settings/withdrawal", { auth: false });
-      setWdSettings(s);
-      try {
-        const exchange = await api.get<{ crypto_balance?: number }>("/wallet-exchange/catalog");
-        setCryptoWithdrawalBalance(Number(exchange?.crypto_balance || 0));
-      } catch {
-        setCryptoWithdrawalBalance(0);
-      }
-    } catch {}
+  const applyHistory = useCallback((h: unknown) => {
+    const rows = Array.isArray(h) ? h : [];
+    setHistory(rows);
+    hasPendingHistory.current = rows.some((item) =>
+      !["completed", "rejected", "validated", "failed"].includes(String(item.status || "").toLowerCase()),
+    );
   }, []);
+
+  const load = useCallback(async () => {
+    await Promise.all([
+      api.get<any>("/wallet").then((w) => {
+        setWallet(w);
+        setSelectedMethod(w?.method === "crypto" ? "crypto" : "mobile");
+      }).catch(() => {}),
+      // Show the stored history first; the slower provider status check follows.
+      api.get<any[]>("/withdrawals/mine?refresh_provider=false").then(applyHistory).catch(() => {})
+        .then(() => api.get<any[]>("/withdrawals/mine")).then(applyHistory).catch(() => {}),
+      api.get<any>("/settings/withdrawal", { auth: false }).then(setWdSettings).catch(() => {}),
+      api.get<{ crypto_balance?: number }>("/wallet-exchange/catalog")
+        .then((exchange) => setCryptoWithdrawalBalance(Number(exchange?.crypto_balance || 0)))
+        .catch(() => setCryptoWithdrawalBalance(0)),
+    ]);
+  }, [applyHistory]);
 
   const refreshHistory = useCallback(async () => {
     try {

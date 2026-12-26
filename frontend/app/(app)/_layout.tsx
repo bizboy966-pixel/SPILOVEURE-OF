@@ -110,6 +110,17 @@ export default function AppLayout() {
   const shouldBounceToPay = inAppGroup &&
     !loading && !!user && isPending && !isMessenger && !PENDING_ALLOWED_SEGMENTS.has(currentSeg);
 
+  // Load the most visited pages ahead of the first tap.
+  useEffect(() => {
+    if (!user?.id || !isActivated || user.role === "admin") return;
+    const timer = setTimeout(() => {
+      for (const path of [
+        "/wallet", "/withdrawals/mine?refresh_provider=false", "/team/direct", "/team/indirect", "/transactions",
+      ]) api.get(path).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [user?.id, user?.role, isActivated]);
+
   useEffect(() => {
     if (!languageReady || loading || hasLocalPreference) return;
     const pref = user?.preferred_language;

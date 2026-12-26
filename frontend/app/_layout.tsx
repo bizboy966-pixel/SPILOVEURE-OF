@@ -9,7 +9,6 @@ import { KeyboardProvider } from "@/src/components/KeyboardProvider";
 import { AuthProvider } from "@/src/auth";
 import { I18nProvider } from "@/src/i18n";
 import { FeaturesProvider } from "@/src/features";
-import { AnimatedSplash } from "@/src/components/AnimatedSplash";
 import { WelcomeSplash } from "@/src/components/WelcomeSplash";
 import { GlobalFonts } from "@/src/components/GlobalFonts";
 import { ChatProvider } from "@/src/chat/ChatContext";
@@ -227,7 +226,6 @@ export default function RootLayout() {
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#F8FAFC" } }}>
               <Stack.Screen name="index" options={{ contentStyle: { backgroundColor: "#022BA3" } }} />
             </Stack>
-            <AnimatedSplash />
             <WelcomeSplash />
             <OfflineStatus />
             {process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1" && <ChatPushBootstrap />}

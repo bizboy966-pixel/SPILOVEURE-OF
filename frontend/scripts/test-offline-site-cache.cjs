@@ -142,6 +142,13 @@ function navigationRequest(url) {
     fetchRequests.some((request) => request.pathname === "/_expo/static/js/web/app.js" && request.cache === "no-store"),
     "online app bundles should bypass the browser HTTP cache",
   );
+  const hashed = `${origin}/_expo/static/js/web/entry-${"a".repeat(32)}.js`;
+  await dispatch("fetch", serviceEvent(new Request(hashed)));
+  const before = fetchCount;
+  response = await dispatch("fetch", serviceEvent(new Request(hashed)));
+  assert.equal(response.status, 200);
+  assert.equal(fetchCount, before, "a hashed bundle must not be downloaded twice");
+
   online = false;
   response = await dispatch("fetch", serviceEvent(navigationRequest(`${origin}/another-route`)));
   assert.equal(await response.text(), "shell-v2", "a network visit should replace the old shell");

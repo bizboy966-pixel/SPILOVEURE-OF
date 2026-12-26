@@ -89,7 +89,16 @@ function getClientDeviceName(): Promise<string | null> {
   return clientDeviceNamePromise;
 }
 
+// Last GET responses, kept in memory only (never written to the device) so a
+// screen visited again can paint at once while it reloads.
+const _snapshots = new Map<string, unknown>();
+
+export function peek<T = any>(path: string): T | null {
+  return (_snapshots.get(path) as T | undefined) ?? null;
+}
+
 export function setAuthToken(token: string | null) {
+  if (token !== _authToken) _snapshots.clear();
   _authToken = token;
   if (!token) setAdminStepUpToken(null);
 }
@@ -218,6 +227,7 @@ async function request<T = any>(
   const adminStepUpToken = isAdminRequest(path) ? getAdminStepUpToken() : null;
   if (adminStepUpToken) h["X-Admin-Step-Up"] = adminStepUpToken;
   if (pwdConfirm) h["X-Password-Confirm"] = pwdConfirm;
+  const authAtStart = _authToken;
   let res: Response;
   try {
     res = await fetch(`${getApiBaseUrl()}/api${path}`, {
@@ -287,6 +297,7 @@ async function request<T = any>(
     // dead-end that Challenge Performance was hitting.
     if (!isChat && !isIdentity && res.status === 401 && AUTH_ERROR_STRINGS.has(message)) {
       _authToken = null;
+      _snapshots.clear();
       if (_onUnauthorized) {
         try { _onUnauthorized(message); } catch { /* ignore handler bugs */ }
       }
@@ -308,6 +319,14 @@ async function request<T = any>(
     }
     const err: ApiError = { detail: message, status: res.status };
     throw err;
+  }
+  const method = (rest.method || "GET").toUpperCase();
+  if (method === "GET") {
+    if (!isChat && !isIdentity && !isAdminRequest(path) && authAtStart === _authToken) {
+      _snapshots.set(path, data);
+    }
+  } else if (!isChat && path !== "/ads/mark-seen") {
+    _snapshots.clear();
   }
   if (offlinePublicKey) {
     const serialized = JSON.stringify({ version: 1, savedAt: Date.now(), data });

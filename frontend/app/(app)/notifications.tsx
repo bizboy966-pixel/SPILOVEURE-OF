@@ -7,7 +7,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "@/src/theme";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { BottomNav } from "@/src/components/BottomNav";
 import { useI18n } from "@/src/i18n";
 import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance";
@@ -45,7 +45,7 @@ export default function NotificationsScreen() {
   const { t, lang } = useI18n();
   const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
-  const [items, setItems] = useState<Notif[]>([]);
+  const [items, setItems] = useState<Notif[]>(() => peek<{ items: Notif[] }>("/me/notifications?limit=100")?.items || []);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {

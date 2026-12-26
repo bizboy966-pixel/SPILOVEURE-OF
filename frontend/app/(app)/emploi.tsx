@@ -6,7 +6,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "../../src/theme";
-import { api, resolveMediaUrl } from "../../src/api";
+import { api, peek, resolveMediaUrl } from "../../src/api";
 import { MediaLightbox, useMediaLightbox } from "@/src/components/MediaLightbox";
 
 /**
@@ -62,9 +62,9 @@ function contactHref(contact: string): { url: string; icon: any; label: string }
 
 export default function EmploiScreen() {
   const router = useRouter();
-  const [items, setItems] = useState<Job[]>([]);
-  const [countries, setCountries] = useState<Country[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<Job[]>(() => peek<Job[]>("/jobs") || []);
+  const [countries, setCountries] = useState<Country[]>(() => peek("/config")?.countries || []);
+  const [loading, setLoading] = useState(() => !peek("/jobs"));
   const [refreshing, setRefreshing] = useState(false);
   const lightbox = useMediaLightbox();
 

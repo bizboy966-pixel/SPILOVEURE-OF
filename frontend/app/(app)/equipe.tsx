@@ -9,7 +9,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { theme } from "@/src/theme";
 
 type Member = {
@@ -48,8 +48,8 @@ const getActivationDate = (m: Member): string => {
 export default function EquipePage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("direct");
-  const [direct, setDirect] = useState<Bucket | null>(null);
-  const [indirect, setIndirect] = useState<Bucket | null>(null);
+  const [direct, setDirect] = useState<Bucket | null>(() => peek("/team/direct"));
+  const [indirect, setIndirect] = useState<Bucket | null>(() => peek("/team/indirect"));
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
