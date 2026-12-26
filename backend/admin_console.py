@@ -7,9 +7,9 @@ from fastapi import Request
 
 ADMIN_CONSOLE_HOSTNAME = "adminbiz.spiloveure.org"
 ADMIN_CONSOLE_ORIGIN = f"https://{ADMIN_CONSOLE_HOSTNAME}"
-ADMIN_CONSOLE_ONLY_MESSAGE = (
-    "Connectez-vous au compte administrateur depuis adminbiz.spiloveure.org."
-)
+# Shown to anyone trying an administrator account elsewhere: never name the
+# console address here.
+ADMIN_CONSOLE_ONLY_MESSAGE = "Connexion ici."
 _LOCAL_TEST_HOSTS = {"testserver", "localhost", "127.0.0.1"}
 
 

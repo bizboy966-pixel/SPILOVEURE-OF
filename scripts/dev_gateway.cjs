@@ -141,6 +141,8 @@ function configuredGatewayHosts() {
     "127.0.0.1",
     ...(process.env.REPLIT_DEV_DOMAIN || "").split(","),
     ...(process.env.REPLIT_DOMAINS || "").split(","),
+    // The preview can also be opened through this project's Expo address.
+    ...(process.env.REPLIT_EXPO_DEV_DOMAIN || "").split(","),
   ].map(value => value.trim().toLowerCase()).filter(Boolean));
 }
 
