@@ -1,11 +1,13 @@
 """Monthly promoter salary for direct, paid Level 1 activations."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
+import math
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,7 +18,10 @@ from finance_tracking import PROMOTER_SALARY_FIELD, ensure_user_tracking
 
 log = logging.getLogger("promoter_salary")
 
-UNIT_AMOUNT_XOF = 150
+DEFAULT_UNIT_AMOUNT_XOF = 150
+DEFAULT_MIN_REFERRALS = 10
+MAX_MONTHLY_REFERRALS = 100_000
+MAX_UNIT_AMOUNT_XOF = 1_000_000
 MONTH_TIMEZONE = ZoneInfo("Africa/Lome")
 PAID_ACTIVATION_SOURCES = {
     "ashtecpay", "sendavapay", "izichange", "biztranspay", "moneyfusion",
@@ -60,6 +65,53 @@ def _period_label(key: str) -> str:
 
 def _closed_period(key: str, now: datetime) -> bool:
     return key < period_key_for(now)
+
+
+def _normalize_datetime(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _month_close_at(value: datetime) -> datetime:
+    local = _normalize_datetime(value).astimezone(MONTH_TIMEZONE)
+    next_year = local.year + (1 if local.month == 12 else 0)
+    next_month = 1 if local.month == 12 else local.month + 1
+    return datetime(next_year, next_month, 1, tzinfo=MONTH_TIMEZONE).astimezone(timezone.utc)
+
+
+def _recent_period_keys(value: datetime, months: int = 12) -> list[str]:
+    local = _normalize_datetime(value).astimezone(MONTH_TIMEZONE)
+    keys = []
+    for offset in range(months):
+        month_index = local.year * 12 + local.month - 1 - offset
+        year, month_zero_based = divmod(month_index, 12)
+        keys.append(f"{year:04d}-{month_zero_based + 1:02d}")
+    return keys
+
+
+async def get_program_settings(db) -> dict:
+    doc = await db.app_settings.find_one(
+        {"_id": "promoter_salary"},
+        {"_id": 0, "unit_amount_xof": 1, "minimum_referrals": 1,
+         "updated_at": 1, "updated_by": 1},
+    ) or {}
+    try:
+        amount = int(doc.get("unit_amount_xof", DEFAULT_UNIT_AMOUNT_XOF))
+        if not 1 <= amount <= MAX_UNIT_AMOUNT_XOF:
+            raise ValueError
+    except (TypeError, ValueError):
+        amount = DEFAULT_UNIT_AMOUNT_XOF
+    try:
+        minimum = int(doc.get("minimum_referrals", DEFAULT_MIN_REFERRALS))
+        if not 1 <= minimum <= MAX_MONTHLY_REFERRALS:
+            raise ValueError
+    except (TypeError, ValueError):
+        minimum = DEFAULT_MIN_REFERRALS
+    return {
+        "unit_amount_xof": amount,
+        "minimum_referrals": minimum,
+        "updated_at": doc.get("updated_at"),
+        "updated_by": doc.get("updated_by"),
+    }
 
 
 async def initialize_indexes(db) -> None:
@@ -219,7 +271,6 @@ async def record_paid_level1_sale(
             "source": source,
             "enabled_at_sale": True,
             "period_key": key,
-            "unit_amount": UNIT_AMOUNT_XOF,
             "created_at": now,
         })
     except DuplicateKeyError:
@@ -248,41 +299,43 @@ async def _valid_sales_from(db, candidates: list[dict]) -> list[dict]:
         sale.get("activation_reference") for sale in candidates if sale.get("activation_reference")
     })
 
-    active_members = {
-        member["id"] async for member in db.users.find(
-            {"id": {"$in": member_ids}, "max_level": {"$gte": 1}},
-            {"_id": 0, "id": 1},
-        )
-    }
+    member_query = db.users.find(
+        {"id": {"$in": member_ids}, "max_level": {"$gte": 1}},
+        {"_id": 0, "id": 1},
+    ).to_list(None)
+    payment_query = db.payments.find(
+        {"$or": [
+            {"reference": {"$in": payment_refs}},
+            {"transaction_id": {"$in": payment_refs}},
+            {"id": {"$in": payment_refs}},
+        ]},
+        {"_id": 0, "reference": 1, "transaction_id": 1, "id": 1, "status": 1},
+    ).to_list(None) if payment_refs else asyncio.sleep(0, result=[])
+    activation_query = db.activations.find(
+        {"$or": [
+            {"id": {"$in": activation_refs}},
+            {"transaction_ref": {"$in": activation_refs}},
+        ]},
+        {"_id": 0, "id": 1, "transaction_ref": 1, "status": 1},
+    ).to_list(None) if activation_refs else asyncio.sleep(0, result=[])
+    member_rows, payment_rows, activation_rows = await asyncio.gather(
+        member_query, payment_query, activation_query,
+    )
+    active_members = {member["id"] for member in member_rows}
     payment_statuses: dict[str, str] = {}
-    if payment_refs:
-        async for payment in db.payments.find(
-            {"$or": [
-                {"reference": {"$in": payment_refs}},
-                {"transaction_id": {"$in": payment_refs}},
-                {"id": {"$in": payment_refs}},
-            ]},
-            {"_id": 0, "reference": 1, "transaction_id": 1, "id": 1, "status": 1},
-        ):
-            status = str(payment.get("status") or "").lower()
-            for key in ("reference", "transaction_id", "id"):
-                ref = payment.get(key)
-                if ref:
-                    payment_statuses[str(ref)] = status
+    for payment in payment_rows:
+        status = str(payment.get("status") or "").lower()
+        for key in ("reference", "transaction_id", "id"):
+            ref = payment.get(key)
+            if ref:
+                payment_statuses[str(ref)] = status
     activation_statuses: dict[str, str] = {}
-    if activation_refs:
-        async for activation in db.activations.find(
-            {"$or": [
-                {"id": {"$in": activation_refs}},
-                {"transaction_ref": {"$in": activation_refs}},
-            ]},
-            {"_id": 0, "id": 1, "transaction_ref": 1, "status": 1},
-        ):
-            status = str(activation.get("status") or "").lower()
-            for key in ("id", "transaction_ref"):
-                ref = activation.get(key)
-                if ref:
-                    activation_statuses[str(ref)] = status
+    for activation in activation_rows:
+        status = str(activation.get("status") or "").lower()
+        for key in ("id", "transaction_ref"):
+            ref = activation.get(key)
+            if ref:
+                activation_statuses[str(ref)] = status
 
     valid = []
     for sale in candidates:
@@ -327,48 +380,91 @@ async def _require_enabled(db, user_id: str) -> dict:
 
 async def overview(db, user_id: str, now: datetime | None = None) -> dict:
     await _require_enabled(db, user_id)
-    now = now or _now()
+    now = _normalize_datetime(now or _now())
     current_key = period_key_for(now)
-    raw_sales = await db.promoter_salary_sales.find(
-        {"promoter_user_id": user_id}, {"_id": 0},
-    ).sort("created_at", 1).to_list(None)
-    valid_by_period: dict[str, list[dict]] = {}
-    for sale in await _valid_sales_from(db, raw_sales):
-        valid_by_period.setdefault(sale["period_key"], []).append(sale)
-    period_keys = {row["period_key"] for row in raw_sales if row.get("period_key")}
-    period_keys.add(current_key)
-    settlements = await db.promoter_salary_periods.find(
-        {"user_id": user_id}, {"_id": 0, "period_key": 1, "status": 1,
-                               "amount": 1, "sales_count": 1, "verified_at": 1,
-                               "credited_at": 1, "transaction_ref": 1},
-    ).to_list(None)
-    settlement_by_key = {item["period_key"]: item for item in settlements}
+    settings, period_docs = await asyncio.gather(
+        get_program_settings(db),
+        db.promoter_salary_periods.find(
+            {"user_id": user_id},
+            {"_id": 0, "period_key": 1, "status": 1, "amount": 1,
+             "sales_count": 1, "unit_amount_xof": 1, "minimum_referrals": 1,
+             "verified_at": 1, "credited_at": 1, "transaction_ref": 1},
+        ).to_list(None),
+    )
+    period_by_key = {
+        item["period_key"]: item for item in period_docs if item.get("period_key")
+    }
+    period_keys = set(_recent_period_keys(now)) | set(period_by_key) | {current_key}
+    keys_requiring_sales = [
+        key for key in period_keys
+        if key in period_by_key and (
+            period_by_key[key].get("status") != "paid"
+            or "sales_count" not in period_by_key[key]
+            or "amount" not in period_by_key[key]
+        )
+    ]
+    sales_batches = await asyncio.gather(*[
+        _valid_sales(db, user_id, key) for key in keys_requiring_sales
+    ]) if keys_requiring_sales else []
+    valid_counts = {
+        key: len(sales) for key, sales in zip(keys_requiring_sales, sales_batches)
+    }
+    minimum_referrals = settings["minimum_referrals"]
+    unit_amount = settings["unit_amount_xof"]
     periods = []
     for key in sorted(period_keys, reverse=True):
-        sales = valid_by_period.get(key, [])
-        settled = settlement_by_key.get(key) or {}
+        settled = period_by_key.get(key) or {}
+        paid_snapshot = (
+            settled.get("status") == "paid"
+            and "sales_count" in settled
+            and "amount" in settled
+        )
+        sales_count = (
+            int(settled.get("sales_count") or 0) if paid_snapshot
+            else valid_counts.get(key, 0)
+        )
+        eligible = paid_snapshot or sales_count >= minimum_referrals
+        amount = (
+            int(settled.get("amount") or 0) if paid_snapshot
+            else sales_count * unit_amount if eligible else 0
+        )
         closed = _closed_period(key, now)
         status = (
-            "paid" if settled.get("status") == "paid"
+            "paid" if paid_snapshot
             else "current" if key == current_key
+            else "not_eligible" if closed and not eligible
             else "available" if closed
             else "current"
         )
         periods.append({
             "period_key": key,
             "label": _period_label(key),
-            "sales_count": len(sales),
-            "amount": len(sales) * UNIT_AMOUNT_XOF,
+            "sales_count": sales_count,
+            "amount": amount,
             "status": status,
-            "can_verify": closed and len(sales) > 0 and status != "paid",
+            "eligible": eligible,
+            "minimum_referrals": (
+                int(settled.get("minimum_referrals") or minimum_referrals)
+                if paid_snapshot else minimum_referrals
+            ),
+            "unit_amount_xof": (
+                int(settled.get("unit_amount_xof") or unit_amount)
+                if paid_snapshot else unit_amount
+            ),
+            "can_verify": closed and eligible and not paid_snapshot,
             "verified_at": settled.get("verified_at"),
             "credited_at": settled.get("credited_at"),
             "transaction_ref": settled.get("transaction_ref"),
         })
     current = next(item for item in periods if item["period_key"] == current_key)
+    closes_at = _month_close_at(now)
     return {
         "enabled": True,
-        "unit_amount": UNIT_AMOUNT_XOF,
+        "unit_amount": unit_amount,
+        "minimum_referrals": minimum_referrals,
+        "server_now": now,
+        "month_closes_at": closes_at,
+        "seconds_until_close": max(0, math.ceil((closes_at - now).total_seconds())),
         "current_period": current,
         "periods": periods,
     }
@@ -377,19 +473,48 @@ async def overview(db, user_id: str, now: datetime | None = None) -> dict:
 async def period_sales(db, user_id: str, period_key: str) -> dict:
     await _require_enabled(db, user_id)
     _parse_period_key(period_key)
-    sales = await _valid_sales(db, user_id, period_key)
+    settings, settled, sales = await asyncio.gather(
+        get_program_settings(db),
+        db.promoter_salary_periods.find_one(
+            {"user_id": user_id, "period_key": period_key},
+            {"_id": 0, "status": 1, "sales_count": 1, "amount": 1,
+             "unit_amount_xof": 1, "minimum_referrals": 1},
+        ),
+        _valid_sales(db, user_id, period_key),
+    )
+    paid_snapshot = bool(
+        settled and settled.get("status") == "paid"
+        and "sales_count" in settled and "amount" in settled
+    )
+    sales_count = int(settled.get("sales_count") or 0) if paid_snapshot else len(sales)
+    minimum_referrals = (
+        int(settled.get("minimum_referrals") or settings["minimum_referrals"])
+        if paid_snapshot else settings["minimum_referrals"]
+    )
+    unit_amount = (
+        int(settled.get("unit_amount_xof") or settings["unit_amount_xof"])
+        if paid_snapshot else settings["unit_amount_xof"]
+    )
+    eligible = paid_snapshot or sales_count >= minimum_referrals
+    amount = (
+        int(settled.get("amount") or 0) if paid_snapshot
+        else sales_count * unit_amount if eligible else 0
+    )
     return {
         "period_key": period_key,
         "label": _period_label(period_key),
-        "sales_count": len(sales),
-        "amount": len(sales) * UNIT_AMOUNT_XOF,
+        "sales_count": sales_count,
+        "amount": amount,
+        "eligible": eligible,
+        "minimum_referrals": minimum_referrals,
+        "unit_amount_xof": unit_amount,
         "items": [{
             "date": sale.get("created_at"),
             "reference": sale.get("payment_reference")
                 or sale.get("activation_reference")
                 or sale.get("sale_reference"),
             "product": "Activation payée Niveau 1",
-            "amount": UNIT_AMOUNT_XOF,
+            "amount": unit_amount if eligible else 0,
         } for sale in sales],
     }
 
@@ -417,10 +542,17 @@ async def verify_period(db, user_id: str, period_key: str) -> dict:
     now = _now()
     if not _closed_period(period_key, now):
         raise HTTPException(409, "La période mensuelle est encore en cours.")
+    settings = await get_program_settings(db)
     sales = await _valid_sales(db, user_id, period_key)
-    if not sales:
-        raise HTTPException(400, "Aucune vente admissible à vérifier pour cette période.")
-    amount = len(sales) * UNIT_AMOUNT_XOF
+    minimum_referrals = settings["minimum_referrals"]
+    if len(sales) < minimum_referrals:
+        raise HTTPException(
+            400,
+            f"Vous avez {len(sales)} parrainage(s) direct(s) payé(s) pour cette période. "
+            f"Le minimum requis est de {minimum_referrals}.",
+        )
+    unit_amount = settings["unit_amount_xof"]
+    amount = len(sales) * unit_amount
     transaction_ref = "SAL-" + period_key.replace("-", "") + "-" + hashlib.sha256(
         f"{user_id}:{period_key}".encode("utf-8")
     ).hexdigest()[:12].upper()
@@ -473,7 +605,12 @@ async def verify_period(db, user_id: str, period_key: str) -> dict:
     if not already_credited:
         await db.promoter_salary_periods.update_one(
             {**period_doc, "claim_token": claim_token},
-            {"$set": {"sales_count": len(sales), "amount": amount}},
+            {"$set": {
+                "sales_count": len(sales),
+                "amount": amount,
+                "unit_amount_xof": unit_amount,
+                "minimum_referrals": minimum_referrals,
+            }},
         )
         await ensure_user_tracking(db, user_id)
         credited = await db.users.update_one(
@@ -500,6 +637,10 @@ async def verify_period(db, user_id: str, period_key: str) -> dict:
         existing = await db.promoter_salary_periods.find_one(period_doc, {"_id": 0})
         amount = int((existing or {}).get("amount") or amount)
         sales_count = int((existing or {}).get("sales_count") or len(sales))
+        unit_amount = int((existing or {}).get("unit_amount_xof") or unit_amount)
+        minimum_referrals = int(
+            (existing or {}).get("minimum_referrals") or minimum_referrals
+        )
 
     verified_at = _now()
     try:
@@ -509,6 +650,8 @@ async def verify_period(db, user_id: str, period_key: str) -> dict:
                 "status": "paid",
                 "sales_count": sales_count if already_credited else len(sales),
                 "amount": amount,
+                "unit_amount_xof": unit_amount,
+                "minimum_referrals": minimum_referrals,
                 "verified_at": verified_at,
                 "credited_at": verified_at,
                 "transaction_ref": transaction_ref,

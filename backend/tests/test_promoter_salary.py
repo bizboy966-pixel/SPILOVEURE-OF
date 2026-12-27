@@ -146,6 +146,11 @@ async def test_months_remain_available_and_concurrent_verification_credits_once(
     await promoter_salary.set_program_enabled(
         db, "promoter", True, {"id": "admin-1", "username": "admin"},
     )
+    await db.app_settings.update_one(
+        {"_id": "promoter_salary"},
+        {"$set": {"minimum_referrals": 1}},
+        upsert=True,
+    )
     april_now = datetime(2026, 4, 2, 12, tzinfo=timezone.utc)
     monkeypatch.setattr(promoter_salary, "_now", lambda: april_now)
     await add_salary_sale(db, "promoter", "march-member-a", datetime(2026, 3, 10, tzinfo=timezone.utc))
@@ -217,3 +222,86 @@ async def test_sales_are_isolated_by_promoter_and_refunds_are_excluded(db, monke
     with pytest.raises(HTTPException) as error:
         await promoter_salary.overview(db, "promoter-b", now=when)
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_monthly_minimum_gates_salary_and_then_counts_all_paid_sales(db, monkeypatch):
+    await db.users.insert_one(person("promoter", level=1))
+    await promoter_salary.set_program_enabled(
+        db, "promoter", True, {"id": "admin-1", "username": "admin"},
+    )
+    await db.app_settings.update_one(
+        {"_id": "promoter_salary"},
+        {"$set": {"unit_amount_xof": 275, "minimum_referrals": 10}},
+        upsert=True,
+    )
+    april_now = datetime(2026, 4, 15, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(promoter_salary, "_now", lambda: april_now)
+
+    for number in range(9):
+        await add_salary_sale(db, "promoter", f"member-{number}", april_now)
+
+    before_threshold = await promoter_salary.overview(db, "promoter", now=april_now)
+    april = next(period for period in before_threshold["periods"] if period["period_key"] == "2026-04")
+    assert april["sales_count"] == 9
+    assert april["minimum_referrals"] == 10
+    assert april["amount"] == 0
+    assert april["eligible"] is False
+    assert april["can_verify"] is False
+
+    await add_salary_sale(db, "promoter", "member-9", april_now)
+    after_threshold = await promoter_salary.overview(db, "promoter", now=april_now)
+    april = next(period for period in after_threshold["periods"] if period["period_key"] == "2026-04")
+    assert april["sales_count"] == 10
+    assert april["amount"] == 2750
+    assert april["eligible"] is True
+
+    may_now = datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(promoter_salary, "_now", lambda: may_now)
+    result = await promoter_salary.verify_period(db, "promoter", "2026-04")
+    assert result["sales_count"] == 10
+    assert result["amount"] == 2750
+    paid = await db.promoter_salary_periods.find_one(
+        {"user_id": "promoter", "period_key": "2026-04"},
+    )
+    assert paid["unit_amount_xof"] == 275
+    assert paid["minimum_referrals"] == 10
+
+
+@pytest.mark.asyncio
+async def test_month_closes_at_lome_midnight_and_below_minimum_cannot_verify(db, monkeypatch):
+    await db.users.insert_one(person("promoter", level=1))
+    await promoter_salary.set_program_enabled(
+        db, "promoter", True, {"id": "admin-1", "username": "admin"},
+    )
+    await db.app_settings.update_one(
+        {"_id": "promoter_salary"},
+        {"$set": {"minimum_referrals": 2}},
+        upsert=True,
+    )
+    april_now = datetime(2026, 4, 30, 23, 59, 59, 200_000, tzinfo=timezone.utc)
+    monkeypatch.setattr(promoter_salary, "_now", lambda: april_now)
+    await add_salary_sale(db, "promoter", "member-0", april_now)
+
+    summary = await promoter_salary.overview(db, "promoter", now=april_now)
+    assert summary["current_period"]["period_key"] == "2026-04"
+    assert summary["month_closes_at"] == datetime(2026, 5, 1, tzinfo=timezone.utc)
+    assert summary["seconds_until_close"] == 1
+
+    may_now = datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(promoter_salary, "_now", lambda: may_now)
+    with pytest.raises(HTTPException) as error:
+        await promoter_salary.verify_period(db, "promoter", "2026-04")
+    assert error.value.status_code == 400
+    assert "minimum requis est de 2" in error.value.detail
+    closed_summary = await promoter_salary.overview(db, "promoter", now=may_now)
+    april = next(period for period in closed_summary["periods"] if period["period_key"] == "2026-04")
+    assert april["status"] == "not_eligible"
+    assert april["can_verify"] is False
+
+
+@pytest.mark.asyncio
+async def test_salary_defaults_to_ten_direct_referrals_and_150_xof(db):
+    settings = await promoter_salary.get_program_settings(db)
+    assert settings["minimum_referrals"] == 10
+    assert settings["unit_amount_xof"] == 150

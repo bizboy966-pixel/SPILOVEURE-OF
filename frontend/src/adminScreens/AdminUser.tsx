@@ -18,6 +18,7 @@ type Section = "account" | "privileges" | "salary" | "finance" | "network" | "le
 type AdminWalletMethod = "mobile" | "crypto";
 type PayoutCountry = { code: string; name: string; operators: { code: string; name: string }[] };
 type CountryOption = { code: string; name: string; flag?: string };
+type SalaryProgramSettings = { unit_amount_xof: number; minimum_referrals: number };
 
 export default function ManageUser() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -54,6 +55,16 @@ export default function ManageUser() {
   const [walletCountryPickerOpen, setWalletCountryPickerOpen] = useState(false);
   const [walletSaving, setWalletSaving] = useState(false);
   const [salarySaving, setSalarySaving] = useState(false);
+  const [salarySettings, setSalarySettings] = useState<SalaryProgramSettings>({
+    unit_amount_xof: 150,
+    minimum_referrals: 10,
+  });
+  const [salaryUnitDraft, setSalaryUnitDraft] = useState("150");
+  const [salaryMinimumDraft, setSalaryMinimumDraft] = useState("10");
+  const [salarySettingsLoading, setSalarySettingsLoading] = useState(false);
+  const [salarySettingsLoaded, setSalarySettingsLoaded] = useState(false);
+  const [salarySettingsSaving, setSalarySettingsSaving] = useState(false);
+  const [salarySettingsError, setSalarySettingsError] = useState("");
   const [walletCatalogError, setWalletCatalogError] = useState("");
   const toggleExpand = (key: string) =>
     setExpandedWd((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -90,6 +101,29 @@ export default function ManageUser() {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (section !== "salary") return;
+    let active = true;
+    setSalarySettingsLoading(true);
+    setSalarySettingsError("");
+    api.get<SalaryProgramSettings>("/admin/settings/promoter-salary")
+      .then((settings) => {
+        if (!active) return;
+        setSalarySettings(settings);
+        setSalaryUnitDraft(String(settings.unit_amount_xof));
+        setSalaryMinimumDraft(String(settings.minimum_referrals));
+        setSalarySettingsLoaded(true);
+      })
+      .catch((error: any) => {
+        if (!active) return;
+        setSalarySettingsError(error?.detail || "Impossible de charger les règles de salaire.");
+      })
+      .finally(() => {
+        if (active) setSalarySettingsLoading(false);
+      });
+    return () => { active = false; };
+  }, [section]);
 
   useEffect(() => {
     let active = true;
@@ -228,6 +262,43 @@ export default function ManageUser() {
       else Alert.alert("Erreur", message);
     } finally {
       setSalarySaving(false);
+    }
+  };
+
+  const saveSalarySettings = async () => {
+    const unitAmount = Number(salaryUnitDraft);
+    const minimumReferrals = Number(salaryMinimumDraft);
+    if (!Number.isInteger(unitAmount) || unitAmount < 1 || unitAmount > 1_000_000 ||
+        !Number.isInteger(minimumReferrals) || minimumReferrals < 1 || minimumReferrals > 100_000) {
+      const message = "Saisissez un montant entre 1 et 1 000 000 FCFA et un minimum entre 1 et 100 000 parrainages.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(message);
+      else Alert.alert("Valeurs invalides", message);
+      return;
+    }
+    setSalarySettingsSaving(true);
+    try {
+      const code = await requestAdminOperationTotp(
+        "Modifier les règles du salaire promoteur nécessite un nouveau code Authenticator."
+      );
+      if (!code) return;
+      const result = await api.put<{ unit_amount_xof: number; minimum_referrals: number }>(
+        "/admin/settings/promoter-salary",
+        { unit_amount_xof: unitAmount, minimum_referrals: minimumReferrals },
+        { adminOperationTotp: code },
+      );
+      setSalarySettings(result);
+      setSalaryUnitDraft(String(result.unit_amount_xof));
+      setSalaryMinimumDraft(String(result.minimum_referrals));
+      setSalarySettingsLoaded(true);
+      const message = "Les règles globales du salaire promoteur ont été enregistrées.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(message);
+      else Alert.alert("Enregistré", message);
+    } catch (error: any) {
+      const message = error?.detail || "Impossible d’enregistrer les règles de salaire.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(`❌ ${message}`);
+      else Alert.alert("Erreur", message);
+    } finally {
+      setSalarySettingsSaving(false);
     }
   };
 
@@ -396,6 +467,38 @@ export default function ManageUser() {
         {section === "salary" && (
           <>
             <Card style={{ marginTop: 12 }}>
+              <Text style={styles.sectionTitle}>Règles globales du salaire</Text>
+              <Text style={styles.meta}>
+                Le minimum compte les activations payées de Niveau 1 parrainées directement pendant le mois.
+                Une fois le seuil atteint, toutes les ventes payées de ce mois sont prises en compte.
+              </Text>
+              <View style={{ height: 12 }} />
+              <Input
+                label="Minimum de parrainages directs payés par mois"
+                value={salaryMinimumDraft}
+                onChangeText={setSalaryMinimumDraft}
+                keyboardType="numeric"
+                editable={!salarySettingsLoading && !salarySettingsSaving}
+                testID="admin-salary-minimum-referrals"
+              />
+              <Input
+                label="Salaire par activation payée Niveau 1 (FCFA)"
+                value={salaryUnitDraft}
+                onChangeText={setSalaryUnitDraft}
+                keyboardType="numeric"
+                editable={!salarySettingsLoading && !salarySettingsSaving}
+                testID="admin-salary-unit-amount"
+              />
+              {salarySettingsError ? <Text style={styles.errorText}>{salarySettingsError}</Text> : null}
+              <Button
+                title="Enregistrer les règles du salaire"
+                loading={salarySettingsLoading || salarySettingsSaving}
+                disabled={!salarySettingsLoaded || salarySettingsLoading}
+                onPress={saveSalarySettings}
+                testID="admin-salary-settings-save"
+              />
+            </Card>
+            <Card style={{ marginTop: 12 }}>
               <Text style={styles.sectionTitle}>Programme Salaire</Text>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
                 <Text style={styles.meta}>Statut actuel</Text>
@@ -405,7 +508,8 @@ export default function ManageUser() {
                 />
               </View>
               <Text style={styles.meta}>
-                150 FCFA par activation payée de Niveau 1 réalisée par un utilisateur inscrit directement.
+                {formatFCFA(salarySettings.unit_amount_xof)} par activation payée de Niveau 1 réalisée par un utilisateur inscrit directement.
+                Il faut au moins {salarySettings.minimum_referrals} parrainage(s) direct(s) payé(s) dans le mois.
                 Les commissions habituelles restent inchangées.
               </Text>
               {u.promoter_salary_enabled_at ? (
@@ -968,6 +1072,7 @@ const styles = StyleSheet.create({
   tab: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#fff", borderRadius: 24, borderWidth: 1, borderColor: theme.colors.border },
   tabT: { fontWeight: "700", color: theme.colors.textPrimary, fontSize: 12 },
   sectionTitle: { fontWeight: "800", color: theme.colors.textPrimary, marginBottom: 10, fontSize: 16 },
+  errorText: { color: theme.colors.danger, fontSize: 12, marginBottom: 10 },
   kv: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
   kvK: { color: theme.colors.textSecondary, fontSize: 12 },
   kvV: { color: theme.colors.textPrimary, fontWeight: "600", fontSize: 12, maxWidth: "60%" },

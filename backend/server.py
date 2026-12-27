@@ -18,7 +18,7 @@ from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, status,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from cors_policy import cors_origins
 
 ROOT_DIR = Path(__file__).parent
@@ -4483,6 +4483,51 @@ async def admin_user_detail(user_id: str, request: Request):
 
 class AdminPromoterSalaryUpdate(BaseModel):
     enabled: bool
+
+
+class AdminPromoterSalarySettingsUpdate(BaseModel):
+    unit_amount_xof: int = Field(ge=1, le=1_000_000)
+    minimum_referrals: int = Field(ge=1, le=100_000)
+
+
+@admin_router.get("/settings/promoter-salary")
+async def admin_get_promoter_salary_settings(request: Request):
+    from promoter_salary import get_program_settings
+    return await get_program_settings(request.app.state.db)
+
+
+@admin_router.put(
+    "/settings/promoter-salary",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_update_promoter_salary_settings(
+    data: AdminPromoterSalarySettingsUpdate,
+    request: Request,
+    admin=Depends(require_admin),
+):
+    from promoter_salary import get_program_settings
+    db = request.app.state.db
+    previous = await get_program_settings(db)
+    payload = {
+        "unit_amount_xof": data.unit_amount_xof,
+        "minimum_referrals": data.minimum_referrals,
+        "updated_at": datetime.now(timezone.utc),
+        "updated_by": admin.get("username") or "Administrateur",
+    }
+    await db.app_settings.update_one(
+        {"_id": "promoter_salary"},
+        {"$set": payload},
+        upsert=True,
+    )
+    await record_admin_operation_change(
+        request,
+        admin,
+        "promoter_salary_settings_updated",
+        "promoter_salary",
+        before=previous,
+        after=payload,
+    )
+    return {"ok": True, **payload}
 
 
 @admin_router.put(

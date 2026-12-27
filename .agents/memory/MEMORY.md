@@ -32,6 +32,7 @@
 - [Dates MongoDB et fuseaux horaires](mongodb-datetime-comparisons.md) — normaliser les dates relues sans fuseau avant toute comparaison avec une date UTC.
 - [Cache hors ligne du site](offline-site-content.md) — garder hors ligne uniquement les contenus non sensibles; exclure les données personnelles et financières.
 - [Statistiques financières admin](finance-statistics-policy.md) — séparer les nouveaux crédits; ancien solde d’abord puis prorata; bénéfice de 500 XOF par première activation payée L1.
+- [Salaire mensuel des promoteurs](promoter-monthly-salary.md) — seuil initial de 10 activations directes payées par mois; chaque vente compte après atteinte du seuil.
 - [Recadrage des vidéos du Chat](chat-video-editing.md) — réencoder les vidéos recadrées, mais conserver l’original intact en HD sans modification.
 - [Confidentialité et sécurité du Chat](privacy-security-policy.md) — pas de clés d’accès; double authentification désactivée par défaut; visibilité avec exceptions.
 - [Emplacement du cache média Chat](chat-media-storage-location.md) — le choix téléphone/SD s’applique aux nouveaux médias; ne pas déplacer l’ancien cache automatiquement.

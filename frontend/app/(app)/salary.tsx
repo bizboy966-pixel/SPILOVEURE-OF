@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TouchableOpacity, View,
@@ -21,8 +21,11 @@ type SalaryPeriod = {
   label: string;
   sales_count: number;
   amount: number;
-  status: "current" | "available" | "paid";
+  status: "current" | "available" | "not_eligible" | "paid";
   can_verify: boolean;
+  eligible: boolean;
+  minimum_referrals: number;
+  unit_amount_xof: number;
   verified_at?: string | null;
   credited_at?: string | null;
   transaction_ref?: string | null;
@@ -30,6 +33,9 @@ type SalaryPeriod = {
 type SalaryOverview = {
   enabled: boolean;
   unit_amount: number;
+  minimum_referrals: number;
+  month_closes_at: string;
+  seconds_until_close: number;
   current_period: SalaryPeriod;
   periods: SalaryPeriod[];
 };
@@ -44,6 +50,8 @@ type SalarySales = {
   label: string;
   sales_count: number;
   amount: number;
+  eligible: boolean;
+  minimum_referrals: number;
   items: SalarySale[];
 };
 
@@ -60,6 +68,9 @@ export default function PromoterSalaryScreen() {
   const [sales, setSales] = useState<SalarySales | null>(null);
   const [salesLoading, setSalesLoading] = useState(false);
   const [error, setError] = useState("");
+  const [overviewReceivedAt, setOverviewReceivedAt] = useState<number | null>(null);
+  const [clockTick, setClockTick] = useState(Date.now());
+  const rolledPeriodRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (user && !user.promoter_salary_enabled) {
@@ -75,6 +86,9 @@ export default function PromoterSalaryScreen() {
     try {
       const data = await api.get<SalaryOverview>("/promoter-salary");
       setOverview(data);
+      const receivedAt = Date.now();
+      setOverviewReceivedAt(receivedAt);
+      setClockTick(receivedAt);
     } catch (e: any) {
       setError(e?.detail || t("salary.error"));
     } finally {
@@ -84,6 +98,21 @@ export default function PromoterSalaryScreen() {
   }, [user?.promoter_salary_enabled, t]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setClockTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const periodKey = overview?.current_period.period_key;
+    if (!periodKey || overviewReceivedAt === null) return;
+    const remaining = overview.seconds_until_close -
+      Math.floor((Date.now() - overviewReceivedAt) / 1000);
+    if (remaining > 0 || rolledPeriodRef.current === periodKey) return;
+    rolledPeriodRef.current = periodKey;
+    void load(true);
+  }, [overview, overviewReceivedAt, clockTick, load]);
 
   const openSales = async (periodKey: string) => {
     setSalesPeriod(periodKey);
@@ -139,14 +168,16 @@ export default function PromoterSalaryScreen() {
 
   const statusText = (status: SalaryPeriod["status"]) =>
     status === "paid" ? t("salary.status_paid")
+      : status === "not_eligible" ? t("salary.status_not_eligible")
       : status === "available" ? t("salary.status_available")
         : t("salary.status_current");
   const statusColor = (status: SalaryPeriod["status"]) =>
     status === "paid" ? theme.colors.success
+      : status === "not_eligible" ? theme.colors.textMuted
       : status === "available" ? theme.colors.warning
         : theme.colors.info;
 
-  if (loading || !user?.promoter_salary_enabled) {
+  if (!user?.promoter_salary_enabled) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator color={theme.colors.primary} />
@@ -155,6 +186,24 @@ export default function PromoterSalaryScreen() {
   }
 
   const current = overview?.current_period;
+  const secondsUntilClose = overview && overviewReceivedAt !== null
+    ? Math.max(
+        0,
+        overview.seconds_until_close - Math.floor((clockTick - overviewReceivedAt) / 1000),
+      )
+    : null;
+  const countdown = secondsUntilClose === null ? null : splitCountdown(secondsUntilClose);
+  const currentClosedLocally = secondsUntilClose === 0;
+  const currentDisplayStatus = current && currentClosedLocally &&
+    current.status === "current" && current.eligible
+    ? "available"
+    : current?.status ?? "current";
+  const canVerifyPeriod = (period: SalaryPeriod) =>
+    period.can_verify ||
+    (period.period_key === current?.period_key &&
+      currentClosedLocally &&
+      period.eligible &&
+      period.status !== "paid");
   return (
     <View style={styles.container}>
       <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
@@ -197,6 +246,31 @@ export default function PromoterSalaryScreen() {
             <Text style={styles.errorText}>{error}</Text>
           </TouchableOpacity>
         ) : null}
+        <View style={styles.countdownCard} testID="salary-month-countdown">
+          <View style={styles.countdownHeader}>
+            <View style={styles.countdownIcon}>
+              <Ionicons name="hourglass-outline" size={18} color={theme.colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.countdownTitle}>{t("salary.month_closes_in")}</Text>
+              <Text style={styles.countdownCaption}>{t("salary.lome_month_boundary")}</Text>
+            </View>
+            {refreshing ? <ActivityIndicator size="small" color={theme.colors.primary} /> : null}
+          </View>
+          <View style={styles.countdownUnits}>
+            <CountdownUnit value={countdown?.days ?? "--"} label={t("salary.days")} />
+            <CountdownUnit value={countdown?.hours ?? "--"} label={t("salary.hours")} />
+            <CountdownUnit value={countdown?.minutes ?? "--"} label={t("salary.minutes")} />
+            <CountdownUnit value={countdown?.seconds ?? "--"} label={t("salary.seconds")} />
+          </View>
+          <Text style={styles.countdownFootnote}>
+            {secondsUntilClose === null
+              ? t("salary.loading_overview")
+              : currentClosedLocally
+              ? t("salary.month_closed_notice")
+              : t("salary.month_close_notice")}
+          </Text>
+        </View>
         {current ? (
           <View style={styles.hero} testID="salary-current-summary">
             <View style={styles.heroTop}>
@@ -204,10 +278,10 @@ export default function PromoterSalaryScreen() {
                 <Text style={styles.heroEyebrow}>{t("salary.current_period")}</Text>
                 <Text style={styles.heroMonth}>{current.label}</Text>
               </View>
-              <View style={[styles.statusPill, { backgroundColor: `${statusColor(current.status)}20` }]}>
-                <View style={[styles.statusDot, { backgroundColor: statusColor(current.status) }]} />
-                <Text style={[styles.statusPillText, { color: statusColor(current.status) }]}>
-                  {statusText(current.status)}
+              <View style={[styles.statusPill, { backgroundColor: `${statusColor(currentDisplayStatus)}20` }]}>
+                <View style={[styles.statusDot, { backgroundColor: statusColor(currentDisplayStatus) }]} />
+                <Text style={[styles.statusPillText, { color: statusColor(currentDisplayStatus) }]}>
+                  {statusText(currentDisplayStatus)}
                 </Text>
               </View>
             </View>
@@ -215,10 +289,24 @@ export default function PromoterSalaryScreen() {
             <Text style={styles.heroLabel}>{t("salary.estimate")}</Text>
             <View style={styles.heroDivider} />
             <View style={styles.heroStats}>
-              <Stat label={t("salary.eligible_sales")} value={String(current.sales_count)} />
+              <Stat
+                label={t("salary.direct_referrals")}
+                value={`${current.sales_count} / ${current.minimum_referrals}`}
+              />
               <Stat label={t("salary.unit")} value={formatFCFA(overview?.unit_amount || 150)} />
             </View>
-            <Text style={styles.estimateNotice}>{t("salary.period_status")}: {statusText(current.status)}</Text>
+            <Text style={styles.estimateNotice}>
+              {current.eligible
+                ? t("salary.minimum_reached")
+                : t("salary.referrals_remaining", {
+                    count: Math.max(0, current.minimum_referrals - current.sales_count),
+                  })}
+            </Text>
+          </View>
+        ) : loading ? (
+          <View style={styles.loadingCard} testID="salary-overview-loading">
+            <ActivityIndicator color={theme.colors.primary} />
+            <Text style={styles.loadingCardText}>{t("salary.loading_overview")}</Text>
           </View>
         ) : null}
 
@@ -235,19 +323,27 @@ export default function PromoterSalaryScreen() {
           </TouchableOpacity>
         </View>
 
-        {overview?.periods.length ? overview.periods.map((period) => (
+        {overview?.periods.length ? overview.periods.map((period) => {
+          const canVerify = canVerifyPeriod(period);
+          const displayStatus = currentClosedLocally &&
+            period.period_key === current?.period_key &&
+            period.status === "current" &&
+            period.eligible
+            ? "available"
+            : period.status;
+          return (
           <View key={period.period_key} style={styles.periodCard} testID={`salary-period-${period.period_key}`}>
             <View style={styles.periodTop}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.periodTitle}>{period.label}</Text>
                 <Text style={styles.periodMeta}>
-                  {period.sales_count} · {t("salary.eligible_sales").toLowerCase()}
+                  {period.sales_count} / {period.minimum_referrals} · {t("salary.direct_referrals").toLowerCase()}
                 </Text>
               </View>
               <View style={{ alignItems: "flex-end" }}>
                 <Text style={styles.periodAmount}>{formatFCFA(period.amount)}</Text>
-                <Text style={[styles.periodStatus, { color: statusColor(period.status) }]}>
-                  {statusText(period.status)}
+                <Text style={[styles.periodStatus, { color: statusColor(displayStatus) }]}>
+                  {statusText(displayStatus)}
                 </Text>
               </View>
             </View>
@@ -260,29 +356,39 @@ export default function PromoterSalaryScreen() {
                 <Ionicons name="list-outline" size={17} color={theme.colors.primary} />
                 <Text style={styles.detailsButtonText}>{t("salary.view_sales")}</Text>
               </TouchableOpacity>
-              {period.can_verify ? (
-                <TouchableOpacity
-                  onPress={() => askVerify(period.period_key)}
-                  disabled={busyPeriod === period.period_key}
-                  style={styles.verifyButton}
-                  testID={`salary-verify-${period.period_key}`}
-                >
-                  {busyPeriod === period.period_key
-                    ? <ActivityIndicator size="small" color={theme.colors.textInverse} />
-                    : <Ionicons name="checkmark-circle-outline" size={17} color={theme.colors.textInverse} />}
-                  <Text style={styles.verifyButtonText}>
-                    {busyPeriod === period.period_key ? t("salary.loading") : t("salary.verify")}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+              <TouchableOpacity
+                onPress={() => askVerify(period.period_key)}
+                disabled={!canVerify || busyPeriod === period.period_key}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canVerify || busyPeriod === period.period_key }}
+                style={[styles.verifyButton, !canVerify && styles.verifyButtonDisabled]}
+                testID={`salary-verify-${period.period_key}`}
+              >
+                {busyPeriod === period.period_key
+                  ? <ActivityIndicator size="small" color={theme.colors.textInverse} />
+                  : <Ionicons
+                      name="checkmark-circle-outline"
+                      size={17}
+                      color={canVerify ? theme.colors.textInverse : theme.colors.textMuted}
+                    />}
+                <Text style={[styles.verifyButtonText, !canVerify && styles.verifyButtonTextDisabled]}>
+                  {busyPeriod === period.period_key ? t("salary.loading") : t("salary.verify")}
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
-        )) : (
+          );
+        }) : overview ? (
           <View style={styles.empty}>
             <Ionicons name="receipt-outline" size={28} color={theme.colors.textMuted} />
             <Text style={styles.emptyText}>{t("salary.empty_periods")}</Text>
           </View>
-        )}
+        ) : loading ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color={theme.colors.primary} />
+            <Text style={styles.loadingCardText}>{t("salary.loading_overview")}</Text>
+          </View>
+        ) : null}
       </ScrollView>
       <BottomNav />
 
@@ -304,6 +410,15 @@ export default function PromoterSalaryScreen() {
                 <Ionicons name="close" size={23} color={theme.colors.textSecondary} />
               </TouchableOpacity>
             </View>
+            {sales ? (
+              <Text style={styles.salesEligibilityNotice}>
+                {sales.eligible
+                  ? t("salary.minimum_reached")
+                  : t("salary.more_referrals_needed", {
+                      count: Math.max(0, sales.minimum_referrals - sales.sales_count),
+                    })}
+              </Text>
+            ) : null}
             {salesLoading ? (
               <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 28 }} />
             ) : !sales?.items.length ? (
@@ -343,6 +458,27 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+function splitCountdown(totalSeconds: number) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  return {
+    days: Math.floor(seconds / 86_400),
+    hours: Math.floor((seconds % 86_400) / 3_600),
+    minutes: Math.floor((seconds % 3_600) / 60),
+    seconds: seconds % 60,
+  };
+}
+
+function CountdownUnit({ value, label }: { value: number | string; label: string }) {
+  return (
+    <View style={styles.countdownUnit}>
+      <Text style={styles.countdownValue}>
+        {typeof value === "number" ? String(value).padStart(2, "0") : value}
+      </Text>
+      <Text style={styles.countdownUnitLabel}>{label}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.background },
@@ -362,6 +498,34 @@ const styles = StyleSheet.create({
   title: { color: theme.colors.textInverse, fontSize: 19, fontWeight: "800" },
   subtitle: { color: "#D6E2FF", fontSize: 11, marginTop: 3 },
   content: { padding: 16, gap: 12 },
+  countdownCard: {
+    padding: 15, borderRadius: 18, backgroundColor: theme.colors.surface,
+    borderWidth: 1, borderColor: theme.colors.border, ...theme.shadow.card,
+  },
+  countdownHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  countdownIcon: {
+    width: 36, height: 36, alignItems: "center", justifyContent: "center",
+    borderRadius: 12, backgroundColor: theme.colors.primaryBg,
+  },
+  countdownTitle: { color: theme.colors.textPrimary, fontSize: 14, fontWeight: "800" },
+  countdownCaption: { color: theme.colors.textSecondary, fontSize: 10, marginTop: 2 },
+  countdownUnits: { flexDirection: "row", gap: 8, marginTop: 14 },
+  countdownUnit: {
+    flex: 1, minWidth: 0, alignItems: "center", paddingVertical: 9,
+    borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary,
+  },
+  countdownValue: {
+    color: theme.colors.primaryDark, fontSize: 20, fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+  countdownUnitLabel: { color: theme.colors.textSecondary, fontSize: 9, marginTop: 2 },
+  countdownFootnote: { color: theme.colors.textMuted, fontSize: 10, marginTop: 10 },
+  loadingCard: {
+    minHeight: 108, alignItems: "center", justifyContent: "center", gap: 9,
+    borderRadius: 17, borderWidth: 1, borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  loadingCardText: { color: theme.colors.textSecondary, fontSize: 12 },
   hero: {
     padding: 20, borderRadius: 22, backgroundColor: theme.colors.surface,
     borderWidth: 1, borderColor: theme.colors.border, ...theme.shadow.card,
@@ -403,7 +567,13 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
     minHeight: 38, paddingHorizontal: 13, borderRadius: 11, backgroundColor: theme.colors.primary,
   },
+  verifyButtonDisabled: {
+    backgroundColor: theme.colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
   verifyButtonText: { color: theme.colors.textInverse, fontSize: 11, fontWeight: "800" },
+  verifyButtonTextDisabled: { color: theme.colors.textMuted },
   empty: {
     minHeight: 116, alignItems: "center", justifyContent: "center", gap: 9,
     backgroundColor: theme.colors.surface, borderRadius: 17, borderWidth: 1, borderColor: theme.colors.border,
@@ -423,6 +593,10 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
   sheetTitle: { color: theme.colors.textPrimary, fontSize: 17, fontWeight: "800" },
   sheetSubtitle: { color: theme.colors.textSecondary, fontSize: 11, marginTop: 3 },
+  salesEligibilityNotice: {
+    color: theme.colors.textSecondary, fontSize: 11, lineHeight: 16,
+    padding: 10, marginBottom: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary,
+  },
   saleRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   saleIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.colors.warningBg, alignItems: "center", justifyContent: "center" },
   saleProduct: { color: theme.colors.textPrimary, fontSize: 11, fontWeight: "700" },
