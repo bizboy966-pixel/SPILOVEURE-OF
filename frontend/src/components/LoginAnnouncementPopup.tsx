@@ -22,9 +22,11 @@ import {
 type Props = {
   userId: string;
   onDone: () => void;
+  /** Held back while the member is on a page reached by an action. */
+  suppressed?: boolean;
 };
 
-export function LoginAnnouncementPopup({ userId, onDone }: Props) {
+export function LoginAnnouncementPopup({ userId, onDone, suppressed = false }: Props) {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [completed, setCompleted] = useState(false);
@@ -135,7 +137,7 @@ export function LoginAnnouncementPopup({ userId, onDone }: Props) {
   };
 
   const announcement = announcements[currentIndex];
-  const visible = !completed && announcements.length > 0;
+  const visible = !completed && announcements.length > 0 && !suppressed;
   const priority = announcement?.priority || "normale";
   const priorityBadgeStyle =
     priority === "urgente" ? styles.urgentBadge :

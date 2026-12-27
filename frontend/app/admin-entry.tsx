@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useRootNavigationState, useRouter } from "expo-router";
 import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { useAuth } from "@/src/auth";
-import { getAdminStepUpToken, setAdminStepUpToken } from "@/src/api";
+import { api, getAdminStepUpToken, setAdminStepUpToken } from "@/src/api";
 import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 import { theme } from "@/src/theme";
 
 export default function AdminEntry() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { user, loading, adoptSession } = useAuth();
+  const handoffTried = useRef(false);
   const [gateVisible, setGateVisible] = useState(false);
   const [denied, setDenied] = useState(false);
   const [cancelled, setCancelled] = useState(false);
@@ -26,7 +27,12 @@ export default function AdminEntry() {
     }
     if (loading) return;
     if (!user) {
-      router.replace("/(auth)/login" as any);
+      if (handoffTried.current) return;
+      handoffTried.current = true;
+      // A sign-in just started on the main site is completed here, once.
+      api.post<{ access_token: string; user: any }>("/auth/admin-handoff", {}, { auth: false })
+        .then((r) => adoptSession(r.access_token, r.user))
+        .catch(() => router.replace("/(auth)/login" as any));
       return;
     }
     if (user.role !== "admin") {
@@ -39,7 +45,7 @@ export default function AdminEntry() {
       return;
     }
     setGateVisible(true);
-  }, [loading, navigationReady, router, user]);
+  }, [adoptSession, loading, navigationReady, router, user]);
 
   const returnToMainSite = () => {
     if (Platform.OS === "web" && typeof window !== "undefined") {

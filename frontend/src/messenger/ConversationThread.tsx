@@ -23,6 +23,7 @@ import {
   cacheableMessage, getCachedMessages, getMemoryCachedMessages, getQueuedMessages, removeQueuedMessage,
   getConversationScrollPosition, saveCachedMessages, saveConversationScrollPosition, saveQueuedMessage, setMemoryCachedMessages, type QueuedMessage,
 } from "./offlineCache";
+import { syncHistory } from "./historySync";
 import { findConversationScrollAnchor, getConversationScrollY } from "./conversationScrollPosition";
 import { getMessagePreview } from "./messagePreview";
 import { notoAnimatedEmojiUrl, splitEmojiGraphemes } from "./animatedEmoji";
@@ -768,12 +769,14 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
   const loadMessages = async (q?: string, mode: "replace" | "merge" = "replace") => {
     const seed = !q && mode === "replace" ? getMemoryCachedMessages(userId, conversation.id) : null;
     let hasCachedHistory = Boolean((seed && seed.length > 0) || messages.length > 0 || (!q && conversation.last_message && !conversation.last_message.deleted));
+    let held: Message[] = seed || [];
     if (!q && mode === "replace") {
       try {
         const [cached, queued] = await Promise.all([
           getCachedMessages(userId, conversation.id),
           getQueuedMessages(userId, conversation.id),
         ]);
+        held = cached || held;
         if (cached?.length || queued.length) {
           const pending = queued.map(item => item.message);
           setMessages(previous => mergeMessages(cached || [], [...pending, ...previous.filter(message => message.id.startsWith("pending:") || Boolean(message.attachments?.length))]));
@@ -790,7 +793,10 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
     if (!hasCachedHistory) setLoading(true);
     else setLoading(false);
     try {
-      const result = await messengerApi.messages(conversation.id, undefined, q);
+      // Opening: confirm the whole history held, without ever shortening it.
+      const result = !q && mode === "replace" && !focusMessageId
+        ? await syncHistory(held, before => messengerApi.messages(conversation.id, before))
+        : await messengerApi.messages(conversation.id, undefined, q);
       const resolved = new Set(result.items
         .filter(message => message.sender_id === userId)
         .map(message => message.client_id)

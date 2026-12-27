@@ -7,6 +7,7 @@ import {
   addPendingRead, getCachedConversations, getCachedMessages, getMemoryCachedConversations, getMemoryCachedMessages,
   getPendingReads, removePendingRead, saveCachedConversations, saveCachedMessages,
 } from "./offlineCache";
+import { mergeRecent } from "./historySync";
 import { sortConversations } from "./conversationOrder";
 import { loadConversationPages, mergeConversationRows } from "./conversationPagination";
 import { createRealtimeRefreshScheduler } from "./realtimeRefresh";
@@ -68,13 +69,13 @@ export function useConversations(currentUserId?: string) {
         const signature = `${conv.last_message?.id || ""}:${conv.updated_at || ""}`;
         preloadingIds.current.add(conv.id);
         try {
-          if (!getMemoryCachedMessages(userId, conv.id)) {
-            await getCachedMessages(userId, conv.id).catch(() => null);
-          }
+          const held = getMemoryCachedMessages(userId, conv.id)
+            || await getCachedMessages(userId, conv.id).catch(() => null) || [];
           if (currentUserIdRef.current !== userId) return;
           const result = await messengerApi.messages(conv.id);
           if (currentUserIdRef.current !== userId) return;
-          await saveCachedMessages(userId, conv.id, result.items);
+          // Add the newest page to the history held: never shrink it.
+          await saveCachedMessages(userId, conv.id, mergeRecent(held, result.items, result.has_more));
           preloadedSignatures.current.set(conv.id, signature);
         } catch {
           // Background preloading is best-effort and must not surface errors.

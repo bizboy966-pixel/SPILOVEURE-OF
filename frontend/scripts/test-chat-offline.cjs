@@ -66,9 +66,15 @@ test("local history keeps text but never stores private attachment URLs or one-t
   });
   const safe = cache.cacheableMessage(withMedia);
   assert.equal(safe.text, "Texte conservé");
-  assert.deepEqual(Array.from(safe.attachments), []);
-  assert.equal(safe.offline_attachments, true);
+  // The file is described so that it shows from the device; its address is not kept.
+  assert.equal(safe.attachments[0].id, "private-file");
+  assert.equal(safe.attachments[0].url, "");
+  assert.equal(safe.offline_attachments, undefined);
   assert.equal(JSON.stringify(safe).includes("private.example"), false);
+  const sending = cache.cacheableMessage(message({ id: "pending:x", client_id: "x",
+    attachments: [{ id: "local", name: "a.jpg", mime: "image/jpeg", size: 1, url: "", local_url: "blob:x" }] }));
+  assert.equal(sending.attachments.length, 0);
+  assert.equal(sending.offline_attachments, true);
 
   const oneTime = message({
     attachments: [{ id: "one-time", name: "vocal.ogg", mime: "audio/ogg", size: 4, url: "private", view_once: true }],
@@ -88,7 +94,7 @@ test("conversation snapshots strip profile and conversation media URLs", () => {
   }]);
   assert.equal(safe.photo, "");
   assert.equal(safe.member_profiles[0].avatar, "");
-  assert.deepEqual(Array.from(safe.last_message.attachments), []);
+  assert.equal(safe.last_message.attachments[0].url, "");
   assert.equal(JSON.stringify(safe).includes("private.example"), false);
 });
 

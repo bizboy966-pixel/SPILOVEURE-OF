@@ -117,6 +117,7 @@ async def lifespan(app: FastAPI):
     await db.users.create_index("email", unique=True)
     await db.users.create_index("username", unique=True)
     await db.users.create_index("sponsor_id")
+    await db.admin_handoffs.create_index("expires_at", expireAfterSeconds=0)
     await db.users.create_index("status")
     # Every signed-in request looks its member up by "id".
     await db.users.create_index("id")
@@ -384,6 +385,12 @@ async def register(data: RegisterIn, request: Request):
 async def login(data: LoginIn, request: Request):
     from account_login import login_account
     return await login_account(data, request)
+
+
+@api.post("/auth/admin-handoff")
+async def admin_handoff(request: Request):
+    from admin_handoff import finish_handoff
+    return await finish_handoff(request)
 
 
 @api.get("/auth/me")

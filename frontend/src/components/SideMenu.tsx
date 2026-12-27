@@ -1,3 +1,4 @@
+import { openWithdrawal } from "@/src/openWithdrawal";
 import React from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,7 +14,7 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
 
   const go = (path: any) => {
     onClose();
-    setTimeout(() => router.push(path), 50);
+    setTimeout(() => path === "/(app)/withdrawal" ? openWithdrawal(router) : router.push(path), 50);
   };
 
   const refreshPage = () => {

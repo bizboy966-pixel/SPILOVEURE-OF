@@ -4,8 +4,8 @@ import type { Conversation, ConversationScrollPosition, Message, OfflineAttachme
 
 const CACHE_VERSION = "v1";
 const LAST_ACCOUNT_KEY = "spv_messenger_offline_last_account";
-const MESSAGE_CACHE_LIMIT = 50;
-const MESSAGE_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// The history stays on the device however old it is; only expiring messages go.
+const MESSAGE_CACHE_LIMIT = 150;
 const memoryMessages = new Map<string, Message[]>();
 const memoryConversations = new Map<string, Conversation[]>();
 
@@ -88,6 +88,56 @@ async function writeJson(key: string, value: unknown): Promise<boolean> {
   return storage.setItem(key, JSON.stringify(value));
 }
 
+// Histories live in IndexedDB on the web: localStorage is too small for them.
+const HISTORY_STORE = "messages";
+let historyDb: Promise<IDBDatabase | null> | null = null;
+
+function openHistoryDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  historyDb ||= new Promise(resolve => {
+    try {
+      const request = indexedDB.open("spv_messenger_history_v1", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(HISTORY_STORE);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return historyDb;
+}
+
+async function historyRequest<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<{ ok: boolean; value?: T }> {
+  const db = await openHistoryDb();
+  if (!db) return { ok: false };
+  return new Promise(resolve => {
+    try {
+      const transaction = db.transaction(HISTORY_STORE, mode);
+      const request = run(transaction.objectStore(HISTORY_STORE));
+      transaction.oncomplete = () => resolve({ ok: true, value: request.result as T });
+      transaction.onerror = transaction.onabort = () => resolve({ ok: false });
+    } catch {
+      resolve({ ok: false });
+    }
+  });
+}
+
+async function readHistory(key: string): Promise<Message[] | null> {
+  const stored = await historyRequest<Message[]>("readonly", store => store.get(key));
+  // Histories saved before the move are still read from their old place.
+  return stored.value || readJson<Message[] | null>(key, null);
+}
+
+async function writeHistory(key: string, rows: Message[]): Promise<void> {
+  if ((await historyRequest("readwrite", store => store.put(rows, key))).ok) await storage.removeItem(key);
+  else await writeJson(key, rows);
+}
+
+async function removeHistory(key: string): Promise<void> {
+  await historyRequest("readwrite", store => store.delete(key));
+  await storage.removeItem(key);
+}
+
 async function cacheAllowed(userId: string): Promise<boolean> {
   return (await storage.getItem<string>(revokedKey(userId), "")) !== "true";
 }
@@ -99,21 +149,31 @@ export async function activateChatOfflineCache(userId: string): Promise<void> {
 
 export function cacheableMessage(message: Message, now = Date.now()): Message | null {
   if (message.deleted || message.id.startsWith("pending:") && !message.client_id) return null;
-  if (now - Date.parse(message.created_at) > MESSAGE_CACHE_MAX_AGE_MS) return null;
   const expiresAt = (message as Message & { expires_at?: string | null }).expires_at;
   if (expiresAt && Date.parse(expiresAt) <= now) return null;
   if (message.attachments?.some(attachment => attachment.view_once)
     || message.status_reply?.attachments?.some(attachment => attachment.view_once)) return null;
+  // Keep what is needed to show a file from the device's media cache, never an
+  // address. Files still being sent only exist in this page.
+  const files = (message.attachments || []).filter(file => !file.local_url && !file.uploading && !file.upload_failed
+    && !message.id.startsWith("pending:"))
+    .map(({ id, name, mime, size, duration_seconds, sticker }) => ({
+      id, name, mime, size, url: "",
+      ...(duration_seconds === undefined ? {} : { duration_seconds }),
+      ...(sticker ? { sticker } : {}),
+    }));
+  const filesKept = files.length > 0 && files.length === message.attachments?.length;
   const hasAttachments = Boolean(message.attachments?.length || message.status_reply?.attachments?.length);
   const attachmentPreview = summarizeAttachment(message);
   const statusReply = message.status_reply
     ? { ...message.status_reply, attachments: [] }
     : undefined;
+  const { offline_attachments: missing, ...kept } = message;
   return {
-    ...message,
-    attachments: [],
+    ...kept,
+    attachments: files,
     ...(statusReply ? { status_reply: statusReply } : {}),
-    ...(hasAttachments || message.offline_attachments ? { offline_attachments: true } : {}),
+    ...(!filesKept && (hasAttachments || missing) ? { offline_attachments: true } : {}),
     ...(attachmentPreview ? { offline_attachment_preview: attachmentPreview } : {}),
   };
 }
@@ -176,14 +236,12 @@ export async function saveCachedConversations(userId: string, rows: Conversation
 
 export async function getCachedMessages(userId: string, conversationId: string): Promise<Message[] | null> {
   if (!(await cacheAllowed(userId))) return null;
-  const rows = await readJson<Message[] | null>(messagesKey(userId, conversationId), null);
+  const rows = await readHistory(messagesKey(userId, conversationId));
   if (!Array.isArray(rows)) return null;
   const now = Date.now();
   const valid = rows.filter(message => {
     const expiresAt = (message as Message & { expires_at?: string | null }).expires_at;
-    const createdAt = Date.parse(message.created_at);
-    return (!expiresAt || Date.parse(expiresAt) > now)
-      && (!Number.isFinite(createdAt) || now - createdAt <= MESSAGE_CACHE_MAX_AGE_MS);
+    return !expiresAt || Date.parse(expiresAt) > now;
   });
   if (valid.length && !memoryMessages.has(memoryKey(userId, conversationId))) {
     memoryMessages.set(memoryKey(userId, conversationId), valid);
@@ -196,10 +254,10 @@ export async function saveCachedMessages(userId: string, conversationId: string,
   setMemoryCachedMessages(userId, conversationId, messages);
   const key = messagesKey(userId, conversationId);
   const safe = cacheableMessages(messages);
-  await writeJson(key, safe);
+  await writeHistory(key, safe);
   if (!(await cacheAllowed(userId))) {
     memoryMessages.delete(memoryKey(userId, conversationId));
-    await storage.removeItem(key);
+    await removeHistory(key);
     return;
   }
   const index = await readJson<string[]>(indexKey(userId), []);
@@ -304,7 +362,7 @@ export async function removePendingRead(userId: string, conversationId: string):
 export async function removeCachedConversationMessages(userId: string, conversationId: string): Promise<void> {
   if (!userId || !conversationId) return;
   memoryMessages.delete(memoryKey(userId, conversationId));
-  await storage.removeItem(messagesKey(userId, conversationId));
+  await removeHistory(messagesKey(userId, conversationId));
   await storage.removeItem(scrollPositionKey(userId, conversationId));
   const index = await readJson<string[]>(indexKey(userId), []);
   if (index.includes(conversationId)) {
@@ -329,7 +387,7 @@ export async function clearChatOfflineCache(userId: string): Promise<void> {
     storage.removeItem(queueKey(userId)),
     storage.removeItem(readsKey(userId)),
     ...conversations.flatMap(id => [
-      storage.removeItem(messagesKey(userId, id)),
+      removeHistory(messagesKey(userId, id)),
       storage.removeItem(scrollPositionKey(userId, id)),
     ]),
   ]);
@@ -343,4 +401,4 @@ export async function clearLastChatOfflineCache(): Promise<void> {
   if (userId) await clearChatOfflineCache(userId);
 }
 
-export const offlineCacheLimits = { messages: MESSAGE_CACHE_LIMIT, maxAgeMs: MESSAGE_CACHE_MAX_AGE_MS };
+export const offlineCacheLimits = { messages: MESSAGE_CACHE_LIMIT };

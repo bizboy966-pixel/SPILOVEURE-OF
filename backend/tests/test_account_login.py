@@ -75,8 +75,9 @@ def test_admin_login_and_existing_session_are_limited_to_admin_subdomain(identit
     main_login = identity_app[1].post(
         "/api/auth/login", json=credentials, headers=main_headers,
     )
-    assert main_login.status_code == 403
-    assert main_login.json()["detail"] == "Connexion ici."
+    # The main site never gets a session: only the way to the console.
+    assert main_login.status_code == 200
+    assert main_login.json() == {"admin_redirect": "https://adminbiz.spiloveure.org/admin-entry"}
 
     mismatched_origin_login = identity_app[1].post(
         "/api/auth/login",

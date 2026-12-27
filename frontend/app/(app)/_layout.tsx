@@ -222,13 +222,14 @@ export default function AppLayout() {
                       key={user.id}
                       userId={user.id}
                       onDone={() => setAnnouncementsDone(true)}
+                      suppressed={currentSeg === "withdrawal"}
                     />
                   )}
-                  {!quietAddress && !isMessenger && announcementsDone && (
+                  {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && announcementsDone && (
                     <PwaLoginInstallPrompt />
                   )}
-                  {!quietAddress && !isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
-                  {!quietAddress && !isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
+                  {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
+                  {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
                   {!isMessenger && announcementsDone && <NotificationToaster />}
                   {!isMessenger && announcementsDone && <PushBootstrap />}
                   {isDashboard && isActivated && <TelegramFab />}

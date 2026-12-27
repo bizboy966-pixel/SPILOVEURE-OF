@@ -1,5 +1,6 @@
+import { swipeDismisses } from "@/src/swipeToDismiss";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Image, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, Animated, PanResponder } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -51,12 +52,46 @@ export default function ChatPushBootstrap() {
   const current = queue[0];
   const replyInput = useRef<TextInput>(null);
 
+  const closedRef = useRef(new Set<string>());
   const dismiss = () => {
     setQueue(old => old.slice(1));
     setReplying(false); setText(""); setError(""); setSoundError(""); draftId.current = "";
   };
+  // Closing by hand removes the banner and those waiting behind it, without
+  // touching the messages or their read state.
+  const close = () => {
+    queue.forEach(notice => closedRef.current.add(`${notice.conversation_id}:${notice.message_id}`));
+    setQueue([]); setReplying(false); setText(""); setError(""); setSoundError(""); draftId.current = "";
+  };
+  const offset = useRef(new Animated.ValueXY()).current;
+  // The banner follows the finger, so the browser sees a click where a swipe
+  // ends: that click must not open or act on anything.
+  const draggedAt = useRef(0);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const swipe = useRef(PanResponder.create({
+    // Claimed only once the finger moves, so that taps reach the buttons.
+    onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 8 || g.dy < -8,
+    onPanResponderMove: (_, g) => {
+      draggedAt.current = Date.now();
+      offset.setValue({ x: g.dx, y: Math.min(0, g.dy) });
+    },
+    onPanResponderRelease: (_, g) => {
+      draggedAt.current = Date.now();
+      const side = swipeDismisses(g.dx, g.dy, g.vx, g.vy);
+      if (!side) {
+        Animated.spring(offset, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start();
+        return;
+      }
+      const toValue = side === "up" ? { x: 0, y: -240 } : { x: side === "left" ? -600 : 600, y: 0 };
+      Animated.timing(offset, { toValue, duration: 140, useNativeDriver: false }).start(() => closeRef.current());
+    },
+    onPanResponderTerminate: () => offset.setValue({ x: 0, y: 0 }),
+  })).current;
+  useEffect(() => { offset.setValue({ x: 0, y: 0 }); }, [current?.message_id, offset]);
   useEffect(() => {
     setQueue([]); setReplying(false); setText(""); setError(""); setSoundError("");
+    closedRef.current.clear();
   }, [user?.id]);
   useEffect(() => {
     if (!current || replying || busy) return;
@@ -213,7 +248,8 @@ export default function ChatPushBootstrap() {
             if (document.visibilityState === "visible") {
               if (getActiveNotificationConversation() !== chat.id) {
                 if (preferences.on_screen_notifications !== false
-                  && !dismissedNotifications.has(`${chat.id}:${messageId}`)) {
+                  && !dismissedNotifications.has(`${chat.id}:${messageId}`)
+                  && !closedRef.current.has(`${chat.id}:${messageId}`)) {
                   setQueue(old => old.length < 8 ? [...old, {
                     enabled: true, conversation_id: chat.id, message_id: messageId,
                     title: "SPILOVEURE Chat", body: "Vous avez des messages non lus.",
@@ -380,7 +416,7 @@ export default function ChatPushBootstrap() {
   }, [user?.id, loading, router]);
 
   const open = () => {
-    if (!current) return;
+    if (!current || Date.now() - draggedAt.current < 300) return;
     router.push(`/messenger?conversation=${encodeURIComponent(current.conversation_id)}` as any);
     dismiss();
   };
@@ -410,7 +446,7 @@ export default function ChatPushBootstrap() {
   };
   if (!user || !current) return null;
   return <View pointerEvents="box-none" style={[styles.overlay, { top: Math.max(insets.top, 10) }]}>
-    <View style={styles.banner} testID="chat-live-notification" accessibilityLiveRegion="polite">
+    <Animated.View {...swipe.panHandlers} style={[styles.banner, { transform: offset.getTranslateTransform() }]} testID="chat-live-notification" accessibilityLiveRegion="polite">
       <View style={styles.head}>
         <TouchableOpacity onPress={open} style={styles.identity} accessibilityLabel="Ouvrir la discussion">
           <View style={styles.avatar}>{current.avatar
@@ -420,7 +456,7 @@ export default function ChatPushBootstrap() {
             {!!current.conversation_title && <Text numberOfLines={1} style={styles.group}>{current.conversation_title}</Text>}
             <Text numberOfLines={replying ? 1 : 3} style={styles.body}>{current.body}</Text></View>
         </TouchableOpacity>
-        <TouchableOpacity onPress={dismiss} accessibilityLabel="Fermer la notification" style={styles.close} testID="chat-notification-close"><Ionicons name="close" size={20} color="#687991" /></TouchableOpacity>
+        <TouchableOpacity onPress={close} hitSlop={12} accessibilityLabel="Fermer la notification" style={styles.close} testID="chat-notification-close"><Ionicons name="close" size={20} color="#687991" /></TouchableOpacity>
       </View>
       {!replying ? <View style={styles.actions}>
         <TouchableOpacity testID="chat-notification-reply" onPress={() => { setReplying(true); requestAnimationFrame(() => replyInput.current?.focus()); }} style={styles.action}><Ionicons name="return-up-back" size={16} color="#1769e8" /><Text style={styles.actionText}>{t("chat.reply")}</Text></TouchableOpacity>
@@ -432,13 +468,13 @@ export default function ChatPushBootstrap() {
       </View>}
       {!!error && <Text style={styles.error}>{error}</Text>}
       {!!soundError && <Text style={styles.hint}>{soundError}</Text>}
-    </View>
+    </Animated.View>
   </View>;
 }
 
 const styles = StyleSheet.create({
   overlay: { position: "absolute", left: 10, right: 10, alignItems: "center", zIndex: 10000 },
-  banner: { width: "100%", maxWidth: 500, backgroundColor: "#fff", borderRadius: 20, padding: 12, borderWidth: 1, borderColor: "#dce6f3", shadowColor: "#102042", shadowOpacity: .2, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 15 },
+  banner: { touchAction: "none" as any, userSelect: "none", width: "100%", maxWidth: 500, backgroundColor: "#fff", borderRadius: 20, padding: 12, borderWidth: 1, borderColor: "#dce6f3", shadowColor: "#102042", shadowOpacity: .2, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 15 },
   head: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
   identity: { flex: 1, minWidth: 0, flexDirection: "row", gap: 10, alignItems: "center" },
   avatar: { width: 44, height: 44, borderRadius: 23, backgroundColor: "#e7effd", alignItems: "center", justifyContent: "center", overflow: "hidden" },
@@ -446,7 +482,7 @@ const styles = StyleSheet.create({
   copy: { flex: 1, minWidth: 0 }, name: { color: "#102042", fontSize: 14, fontWeight: "800" },
   group: { color: "#687991", fontSize: 11, marginTop: 2 },
   body: ({ color: "#374a67", fontSize: 13, lineHeight: 18, marginTop: 3, overflowWrap: "anywhere" } as any),
-  close: { padding: 4 }, actions: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 9 },
+  close: { padding: 8 }, actions: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 9 },
   action: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "#edf4ff", borderRadius: 15, paddingVertical: 8, paddingHorizontal: 10 },
   actionText: { color: "#1769e8", fontSize: 11, fontWeight: "800" },
   replyRow: { flexDirection: "row", gap: 8, marginTop: 10, alignItems: "flex-end" },

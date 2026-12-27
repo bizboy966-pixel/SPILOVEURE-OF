@@ -1,3 +1,4 @@
+import { openWithdrawal } from "@/src/openWithdrawal";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ScrollView, StyleSheet, Text, View, TouchableOpacity, Image, RefreshControl, Alert, Share,
@@ -216,7 +217,7 @@ export default function Dashboard() {
           balanceHidden={balanceHidden}
           onToggleHidden={() => setBalanceHidden((v) => !v)}
           onAvatarPress={() => setPhotoModal(true)}
-          onBalancePress={() => router.push("/(app)/withdrawal" as any)}
+          onBalancePress={() => openWithdrawal(router)}
           onWalletExchangePress={() => guardedNavigate("/(app)/wallet-exchange")}
         />
         {chatEmailUnverified && <View style={styles.emailVerifyCard} testID="dashboard-chat-email-verification">
@@ -239,7 +240,7 @@ export default function Dashboard() {
             // users navigate normally through guardedNavigate() which is
             // a no-op on the allow check when the account is active.
             const handle = () => {
-              if (a.route) guardedNavigate(a.route);
+              if (a.route) guardedNavigate(a.route, a.key === "withdraw" ? () => openWithdrawal(router) : undefined);
               else showModal();
             };
             return (

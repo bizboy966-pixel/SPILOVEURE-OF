@@ -1,3 +1,4 @@
+import { leaveWithdrawal } from "@/src/openWithdrawal";
 import React, { useCallback, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View, TouchableOpacity, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -210,7 +211,7 @@ export default function Withdrawal() {
   return (
     <SafeAreaView style={styles.container}>
       <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+        <TouchableOpacity onPress={() => leaveWithdrawal(router)} style={styles.back} testID="withdrawal-back">
           <Ionicons name="chevron-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.title}>{t("withdrawal.title")}</Text>
