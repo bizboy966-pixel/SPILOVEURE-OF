@@ -164,8 +164,15 @@ async def test_months_remain_available_and_concurrent_verification_credits_once(
     assert periods["2026-03"]["amount"] == 300
     assert periods["2026-03"]["can_verify"] is True
     assert periods["2026-04"]["status"] == "current"
-    assert periods["2025-10"]["can_verify"] is True
-    assert periods["2025-11"]["can_verify"] is True
+    assert "2025-10" not in periods
+    assert "2025-11" not in periods
+    history = await promoter_salary.salary_history(db, "promoter", limit=12)
+    archived = {item["period_key"]: item for item in history["items"]}
+    assert archived["2025-10"]["can_verify"] is True
+    assert archived["2025-11"]["can_verify"] is True
+    assert [item["period_key"] for item in summary["periods"]] == [
+        "2026-04", "2026-03", "2026-02", "2026-01",
+    ]
 
     results = await asyncio.gather(
         promoter_salary.verify_period(db, "promoter", "2026-03"),
@@ -186,10 +193,22 @@ async def test_months_remain_available_and_concurrent_verification_credits_once(
     assert paid_period["transaction_ref"].startswith("SAL-202603-")
 
     repeated = await promoter_salary.verify_period(db, "promoter", "2026-03")
-    history = await promoter_salary.salary_history(db, "promoter")
+    monkeypatch.setattr(
+        promoter_salary,
+        "_now",
+        lambda: datetime(2027, 1, 2, 12, tzinfo=timezone.utc),
+    )
+    history = await promoter_salary.salary_history(db, "promoter", limit=12)
     assert repeated["already_paid"] is True
-    assert len(history) == 1
-    assert history[0]["amount"] == 300
+    archived = {item["period_key"]: item for item in history["items"]}
+    assert archived["2026-03"]["amount"] == 300
+    assert archived["2026-03"]["status"] == "paid"
+    older_history = await promoter_salary.salary_history(
+        db, "promoter", before=history["next_before"], limit=12,
+    )
+    older_archived = {item["period_key"]: item for item in older_history["items"]}
+    assert older_archived["2025-10"]["can_verify"] is True
+    assert older_archived["2025-11"]["can_verify"] is True
 
 
 @pytest.mark.asyncio
@@ -293,7 +312,7 @@ async def test_month_closes_at_lome_midnight_and_below_minimum_cannot_verify(db,
     with pytest.raises(HTTPException) as error:
         await promoter_salary.verify_period(db, "promoter", "2026-04")
     assert error.value.status_code == 400
-    assert "minimum requis est de 2" in error.value.detail
+    assert "minimum requis 2" in error.value.detail
     closed_summary = await promoter_salary.overview(db, "promoter", now=may_now)
     april = next(period for period in closed_summary["periods"] if period["period_key"] == "2026-04")
     assert april["status"] == "not_eligible"
@@ -305,3 +324,52 @@ async def test_salary_defaults_to_ten_direct_referrals_and_150_xof(db):
     settings = await promoter_salary.get_program_settings(db)
     assert settings["minimum_referrals"] == 10
     assert settings["unit_amount_xof"] == 150
+
+
+@pytest.mark.asyncio
+async def test_salary_history_paginates_old_years_and_excludes_current_year(db, monkeypatch):
+    await db.users.insert_one({
+        **person("promoter", level=1),
+        "promoter_salary_enabled": True,
+    })
+    monkeypatch.setattr(
+        promoter_salary,
+        "_now",
+        lambda: datetime(2027, 4, 2, 12, tzinfo=timezone.utc),
+    )
+    historical_keys = [
+        f"2025-{month:02d}" for month in range(1, 13)
+    ] + ["2026-01"]
+    await db.promoter_salary_periods.insert_many([
+        {
+            "user_id": "promoter",
+            "period_key": key,
+            "status": "paid",
+            "sales_count": 1,
+            "amount": 150,
+            "unit_amount_xof": 150,
+            "minimum_referrals": 1,
+        }
+        for key in historical_keys
+    ] + [{
+        "user_id": "promoter",
+        "period_key": "2027-03",
+        "status": "paid",
+        "sales_count": 10,
+        "amount": 1500,
+        "unit_amount_xof": 150,
+        "minimum_referrals": 10,
+    }])
+
+    first = await promoter_salary.salary_history(db, "promoter", limit=12)
+    second = await promoter_salary.salary_history(
+        db, "promoter", before=first["next_before"], limit=12,
+    )
+
+    assert len(first["items"]) == 12
+    assert first["has_more"] is True
+    assert first["next_before"] == "2026-01"
+    assert [item["period_key"] for item in second["items"]] == [
+        f"2025-{month:02d}" for month in range(12, 0, -1)
+    ]
+    assert second["has_more"] is False

@@ -63,6 +63,16 @@ def _period_label(key: str) -> str:
     return f"{MONTH_NAMES_FR[month - 1].capitalize()} {year}"
 
 
+def _period_index(key: str) -> int:
+    year, month = _parse_period_key(key)
+    return year * 12 + month - 1
+
+
+def _period_key_from_index(index: int) -> str:
+    year, month_zero_based = divmod(index, 12)
+    return f"{year:04d}-{month_zero_based + 1:02d}"
+
+
 def _closed_period(key: str, now: datetime) -> bool:
     return key < period_key_for(now)
 
@@ -78,14 +88,9 @@ def _month_close_at(value: datetime) -> datetime:
     return datetime(next_year, next_month, 1, tzinfo=MONTH_TIMEZONE).astimezone(timezone.utc)
 
 
-def _recent_period_keys(value: datetime, months: int = 12) -> list[str]:
+def _year_to_date_period_keys(value: datetime) -> list[str]:
     local = _normalize_datetime(value).astimezone(MONTH_TIMEZONE)
-    keys = []
-    for offset in range(months):
-        month_index = local.year * 12 + local.month - 1 - offset
-        year, month_zero_based = divmod(month_index, 12)
-        keys.append(f"{year:04d}-{month_zero_based + 1:02d}")
-    return keys
+    return [f"{local.year:04d}-{month:02d}" for month in range(1, local.month + 1)]
 
 
 async def get_program_settings(db) -> dict:
@@ -369,6 +374,22 @@ async def _valid_sales(db, user_id: str, period_key: str) -> list[dict]:
     return await _valid_sales_from(db, candidates)
 
 
+async def _valid_sales_by_period(
+    db, user_id: str, period_keys: list[str],
+) -> dict[str, list[dict]]:
+    if not period_keys:
+        return {}
+    candidates = await db.promoter_salary_sales.find(
+        {"promoter_user_id": user_id, "period_key": {"$in": period_keys}},
+        {"_id": 0},
+    ).sort([("period_key", 1), ("created_at", 1)]).to_list(None)
+    valid_sales = await _valid_sales_from(db, candidates)
+    grouped: dict[str, list[dict]] = {}
+    for sale in valid_sales:
+        grouped.setdefault(sale["period_key"], []).append(sale)
+    return grouped
+
+
 async def _require_enabled(db, user_id: str) -> dict:
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1, "promoter_salary_enabled": 1})
     if not user:
@@ -382,10 +403,14 @@ async def overview(db, user_id: str, now: datetime | None = None) -> dict:
     await _require_enabled(db, user_id)
     now = _normalize_datetime(now or _now())
     current_key = period_key_for(now)
+    current_year_start = f"{current_key[:4]}-01"
     settings, period_docs = await asyncio.gather(
         get_program_settings(db),
         db.promoter_salary_periods.find(
-            {"user_id": user_id},
+            {
+                "user_id": user_id,
+                "period_key": {"$gte": current_year_start, "$lte": current_key},
+            },
             {"_id": 0, "period_key": 1, "status": 1, "amount": 1,
              "sales_count": 1, "unit_amount_xof": 1, "minimum_referrals": 1,
              "verified_at": 1, "credited_at": 1, "transaction_ref": 1},
@@ -394,7 +419,7 @@ async def overview(db, user_id: str, now: datetime | None = None) -> dict:
     period_by_key = {
         item["period_key"]: item for item in period_docs if item.get("period_key")
     }
-    period_keys = set(_recent_period_keys(now)) | set(period_by_key) | {current_key}
+    period_keys = set(_year_to_date_period_keys(now)) | set(period_by_key) | {current_key}
     keys_requiring_sales = [
         key for key in period_keys
         if key in period_by_key and (
@@ -403,12 +428,8 @@ async def overview(db, user_id: str, now: datetime | None = None) -> dict:
             or "amount" not in period_by_key[key]
         )
     ]
-    sales_batches = await asyncio.gather(*[
-        _valid_sales(db, user_id, key) for key in keys_requiring_sales
-    ]) if keys_requiring_sales else []
-    valid_counts = {
-        key: len(sales) for key, sales in zip(keys_requiring_sales, sales_batches)
-    }
+    sales_by_period = await _valid_sales_by_period(db, user_id, keys_requiring_sales)
+    valid_counts = {key: len(sales_by_period.get(key, [])) for key in keys_requiring_sales}
     minimum_referrals = settings["minimum_referrals"]
     unit_amount = settings["unit_amount_xof"]
     periods = []
@@ -513,27 +534,114 @@ async def period_sales(db, user_id: str, period_key: str) -> dict:
             "reference": sale.get("payment_reference")
                 or sale.get("activation_reference")
                 or sale.get("sale_reference"),
-            "product": "Activation payée Niveau 1",
+            "product": "Vente directe payée de Niveau 1",
             "amount": unit_amount if eligible else 0,
         } for sale in sales],
     }
 
 
-async def salary_history(db, user_id: str) -> list[dict]:
+async def salary_history(
+    db,
+    user_id: str,
+    *,
+    before: str | None = None,
+    limit: int = 12,
+) -> dict:
     await _require_enabled(db, user_id)
-    payments = await db.promoter_salary_periods.find(
-        {"user_id": user_id, "status": "paid"}, {"_id": 0},
-    ).sort("period_key", -1).to_list(None)
-    return [{
-        "period_key": item["period_key"],
-        "label": _period_label(item["period_key"]),
-        "sales_count": int(item.get("sales_count") or 0),
-        "amount": int(item.get("amount") or 0),
-        "verified_at": item.get("verified_at"),
-        "credited_at": item.get("credited_at"),
-        "transaction_ref": item.get("transaction_ref"),
-        "status": "paid",
-    } for item in payments]
+    if not 1 <= limit <= 24:
+        raise HTTPException(400, "La taille de page doit être comprise entre 1 et 24.")
+
+    current_year = int(period_key_for(_now())[:4])
+    latest_archived_key = f"{current_year - 1:04d}-12"
+    start_rows, settings = await asyncio.gather(
+        db.promoter_salary_periods.find(
+            {"user_id": user_id},
+            {"_id": 0, "period_key": 1},
+        ).sort("period_key", 1).limit(1).to_list(length=1),
+        get_program_settings(db),
+    )
+    if not start_rows:
+        return {"items": [], "has_more": False, "next_before": None}
+
+    first_recorded_year = _parse_period_key(start_rows[0]["period_key"])[0]
+    earliest_index = _period_index(f"{first_recorded_year:04d}-01")
+    latest_index = _period_index(latest_archived_key)
+    page_start_index = latest_index
+    if before is not None:
+        _parse_period_key(before)
+        page_start_index = min(latest_index, _period_index(before) - 1)
+    if page_start_index < earliest_index:
+        return {"items": [], "has_more": False, "next_before": None}
+
+    page_keys = [
+        _period_key_from_index(page_start_index - offset)
+        for offset in range(min(limit, page_start_index - earliest_index + 1))
+    ]
+    has_more = bool(page_keys) and _period_index(page_keys[-1]) > earliest_index
+    period_docs = await db.promoter_salary_periods.find(
+        {"user_id": user_id, "period_key": {"$in": page_keys}},
+        {"_id": 0, "period_key": 1, "status": 1, "sales_count": 1,
+         "amount": 1, "unit_amount_xof": 1, "minimum_referrals": 1,
+         "verified_at": 1, "credited_at": 1, "transaction_ref": 1},
+    ).to_list(length=len(page_keys))
+    period_by_key = {item["period_key"]: item for item in period_docs}
+
+    keys_requiring_sales = [
+        key for key, item in period_by_key.items()
+        if item.get("status") != "paid"
+        or "sales_count" not in item
+        or "amount" not in item
+    ]
+    sales_by_period = await _valid_sales_by_period(db, user_id, keys_requiring_sales)
+    valid_counts = {key: len(sales_by_period.get(key, [])) for key in keys_requiring_sales}
+
+    items = []
+    for key in page_keys:
+        settled = period_by_key.get(key) or {}
+        is_paid = settled.get("status") == "paid"
+        paid_snapshot = (
+            is_paid and "sales_count" in settled and "amount" in settled
+        )
+        minimum = (
+            int(settled.get("minimum_referrals") or settings["minimum_referrals"])
+            if paid_snapshot else settings["minimum_referrals"]
+        )
+        unit_amount = (
+            int(settled.get("unit_amount_xof") or settings["unit_amount_xof"])
+            if paid_snapshot else settings["unit_amount_xof"]
+        )
+        sales_count = (
+            int(settled.get("sales_count") or 0)
+            if paid_snapshot else valid_counts.get(key, 0)
+        )
+        eligible = is_paid or sales_count >= minimum
+        items.append({
+            "period_key": key,
+            "label": _period_label(key),
+            "sales_count": sales_count,
+            "minimum_referrals": minimum,
+            "unit_amount_xof": unit_amount,
+            "amount": (
+                int(settled.get("amount") or 0)
+                if is_paid and "amount" in settled
+                else sales_count * unit_amount if eligible else 0
+            ),
+            "status": (
+                "paid" if is_paid
+                else "available" if eligible
+                else "not_eligible"
+            ),
+            "can_verify": not is_paid and eligible,
+            "verified_at": settled.get("verified_at"),
+            "credited_at": settled.get("credited_at"),
+            "transaction_ref": settled.get("transaction_ref"),
+        })
+
+    return {
+        "items": items,
+        "has_more": has_more,
+        "next_before": page_keys[-1] if has_more and page_keys else None,
+    }
 
 
 async def verify_period(db, user_id: str, period_key: str) -> dict:
@@ -548,8 +656,8 @@ async def verify_period(db, user_id: str, period_key: str) -> dict:
     if len(sales) < minimum_referrals:
         raise HTTPException(
             400,
-            f"Vous avez {len(sales)} parrainage(s) direct(s) payé(s) pour cette période. "
-            f"Le minimum requis est de {minimum_referrals}.",
+            f"Ventes directes payées insuffisantes : {len(sales)} enregistrées, "
+            f"minimum requis {minimum_referrals}.",
         )
     unit_amount = settings["unit_amount_xof"]
     amount = len(sales) * unit_amount
@@ -684,8 +792,15 @@ async def get_overview(request: Request, user=Depends(get_current_user)):
 
 
 @router.get("/history")
-async def get_salary_history(request: Request, user=Depends(get_current_user)):
-    return await salary_history(request.app.state.db, user["id"])
+async def get_salary_history(
+    request: Request,
+    before: str | None = None,
+    limit: int = 12,
+    user=Depends(get_current_user),
+):
+    return await salary_history(
+        request.app.state.db, user["id"], before=before, limit=limit,
+    )
 
 
 @router.get("/periods/{period_key}/sales")

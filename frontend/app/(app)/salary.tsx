@@ -176,6 +176,10 @@ export default function PromoterSalaryScreen() {
       : status === "not_eligible" ? theme.colors.textMuted
       : status === "available" ? theme.colors.warning
         : theme.colors.info;
+  const remainingSalesText = (count: number) =>
+    count === 1 ? t("salary.one_sale_remaining") : t("salary.sales_remaining", { count });
+  const neededSalesText = (count: number) =>
+    count === 1 ? t("salary.one_sale_needed") : t("salary.sales_needed", { count });
 
   if (!user?.promoter_salary_enabled) {
     return (
@@ -290,7 +294,7 @@ export default function PromoterSalaryScreen() {
             <View style={styles.heroDivider} />
             <View style={styles.heroStats}>
               <Stat
-                label={t("salary.direct_referrals")}
+                label={t("salary.direct_sale")}
                 value={`${current.sales_count} / ${current.minimum_referrals}`}
               />
               <Stat label={t("salary.unit")} value={formatFCFA(overview?.unit_amount || 150)} />
@@ -298,9 +302,7 @@ export default function PromoterSalaryScreen() {
             <Text style={styles.estimateNotice}>
               {current.eligible
                 ? t("salary.minimum_reached")
-                : t("salary.referrals_remaining", {
-                    count: Math.max(0, current.minimum_referrals - current.sales_count),
-                  })}
+                : remainingSalesText(Math.max(0, current.minimum_referrals - current.sales_count))}
             </Text>
           </View>
         ) : loading ? (
@@ -337,7 +339,7 @@ export default function PromoterSalaryScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.periodTitle}>{period.label}</Text>
                 <Text style={styles.periodMeta}>
-                  {period.sales_count} / {period.minimum_referrals} · {t("salary.direct_referrals").toLowerCase()}
+                  {period.sales_count} / {period.minimum_referrals} · {t("salary.direct_sales_plural").toLowerCase()}
                 </Text>
               </View>
               <View style={{ alignItems: "flex-end" }}>
@@ -414,9 +416,7 @@ export default function PromoterSalaryScreen() {
               <Text style={styles.salesEligibilityNotice}>
                 {sales.eligible
                   ? t("salary.minimum_reached")
-                  : t("salary.more_referrals_needed", {
-                      count: Math.max(0, sales.minimum_referrals - sales.sales_count),
-                    })}
+                  : neededSalesText(Math.max(0, sales.minimum_referrals - sales.sales_count))}
               </Text>
             ) : null}
             {salesLoading ? (
