@@ -53,6 +53,10 @@ async function promptForAdminOperationTotp(message: string): Promise<string | nu
   return _adminOperationTotpPrompt(message);
 }
 
+export function requestAdminOperationTotp(message: string): Promise<string | null> {
+  return promptForAdminOperationTotp(message);
+}
+
 function isAdminRequest(path: string): boolean {
   return path === "/admin" || path.startsWith("/admin/");
 }

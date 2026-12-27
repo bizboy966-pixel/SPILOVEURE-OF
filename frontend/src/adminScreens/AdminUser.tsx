@@ -10,7 +10,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Card } from "@/src/components/Card";
 import { Button } from "@/src/components/Button";
 import { Input } from "@/src/components/Input";
-import { api } from "@/src/api";
+import { api, requestAdminOperationTotp } from "@/src/api";
 import { theme } from "@/src/theme";
 import { formatFCFA, formatDateTime } from "@/src/utils/format";
 
@@ -182,11 +182,46 @@ export default function ManageUser() {
     }
     setSalarySaving(true);
     try {
-      await api.put(`/admin/users/${id}/salary-program`, { enabled });
+      const code = await requestAdminOperationTotp(
+        "Cette action sensible nécessite un nouveau code de votre application Authenticator."
+      );
+      if (!code) return;
+      const result = await api.put<{ enabled: boolean; changed: boolean; changed_at?: string }>(
+        `/admin/users/${id}/salary-program`,
+        { enabled },
+        { adminOperationTotp: code },
+      );
+      const changedAt = result.changed_at || new Date().toISOString();
+      setData((current: any) => {
+        if (!current) return current;
+        const events = Array.isArray(current.salary_events) ? current.salary_events : [];
+        return {
+          ...current,
+          user: {
+            ...current.user,
+            promoter_salary_enabled: result.enabled,
+            ...(result.changed && result.enabled ? {
+              promoter_salary_enabled_at: changedAt,
+              promoter_salary_enabled_by: "Administrateur",
+            } : {}),
+            ...(result.changed && !result.enabled ? {
+              promoter_salary_disabled_at: changedAt,
+              promoter_salary_disabled_by: "Administrateur",
+            } : {}),
+          },
+          salary_events: result.changed
+            ? [{
+                id: `local-${changedAt}`,
+                enabled: result.enabled,
+                changed_at: changedAt,
+                admin_username: "Administrateur",
+              }, ...events]
+            : events,
+        };
+      });
       const message = enabled ? "Salaire promoteur activé." : "Salaire promoteur désactivé.";
       if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(message);
       else Alert.alert("Succès", message);
-      await load();
     } catch (e: any) {
       const message = e?.detail || "Impossible de modifier le programme salaire.";
       if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(`❌ ${message}`);
@@ -279,7 +314,12 @@ export default function ManageUser() {
         </View>
       </LinearGradient>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.tabScroll}
+        contentContainerStyle={styles.tabs}
+      >
         {SECTIONS.map((s) => (
           <TouchableOpacity
             key={s.key}
@@ -293,7 +333,10 @@ export default function ManageUser() {
         ))}
       </ScrollView>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
+      <ScrollView
+        style={styles.contentScroll}
+        contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+      >
         {/* Always-visible summary card */}
         <Card>
           <Text style={styles.sectionTitle}>Identité</Text>
@@ -919,7 +962,9 @@ const styles = StyleSheet.create({
   sub: { color: "#C7D9FF" },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12, borderWidth: 1 },
   badgeT: { fontWeight: "800", fontSize: 10 },
-  tabs: { padding: 12, gap: 6 },
+  tabScroll: { height: 54, flexGrow: 0, flexShrink: 0 },
+  tabs: { paddingHorizontal: 12, gap: 6, alignItems: "center", minHeight: 54 },
+  contentScroll: { flex: 1, minHeight: 0 },
   tab: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#fff", borderRadius: 24, borderWidth: 1, borderColor: theme.colors.border },
   tabT: { fontWeight: "700", color: theme.colors.textPrimary, fontSize: 12 },
   sectionTitle: { fontWeight: "800", color: theme.colors.textPrimary, marginBottom: 10, fontSize: 16 },

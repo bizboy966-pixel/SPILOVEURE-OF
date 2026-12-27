@@ -4496,12 +4496,6 @@ async def admin_set_promoter_salary(
     admin=Depends(require_admin),
 ):
     db = request.app.state.db
-    target = await db.users.find_one(
-        {"id": user_id}, {"_id": 0, "id": 1, "promoter_salary_enabled": 1},
-    )
-    if not target:
-        raise HTTPException(404, "Utilisateur introuvable.")
-    before = bool(target.get("promoter_salary_enabled", False))
     from promoter_salary import set_program_enabled
     result = await set_program_enabled(db, user_id, data.enabled, admin)
     if result.get("changed"):
@@ -4517,7 +4511,7 @@ async def admin_set_promoter_salary(
             request, admin,
             "promoter_salary_program_enabled" if after else "promoter_salary_program_disabled",
             user_id,
-            before={"promoter_salary_enabled": before},
+            before={"promoter_salary_enabled": not after},
             after={"promoter_salary_enabled": after},
         )
     return result
