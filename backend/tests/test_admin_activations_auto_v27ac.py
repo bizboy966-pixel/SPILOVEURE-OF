@@ -44,21 +44,15 @@ def test_admin_list_activations_includes_biztranspay():
 
 def test_admin_stats_activations_includes_biztranspay():
     src = SERVER.read_text()
-    # activations_pending_auto — count query.
-    m = re.search(
-        r"activations_pending_auto\s*=\s*await\s+db\.payments\.count_documents\(\s*\{.*?\}\s*\)",
-        src, re.S,
-    )
-    assert m, "activations_pending_auto not found"
-    assert '"biztranspay"' in m.group(0), "biztranspay missing from pending count"
-
-    # total_auto_agg — aggregate.
-    m = re.search(
-        r"total_auto_agg\s*=\s*await\s+db\.payments\.aggregate\(\[.*?\]\)",
-        src, re.S,
-    )
-    assert m, "total_auto_agg not found"
-    assert '"biztranspay"' in m.group(0), "biztranspay missing from total aggregate"
+    m = re.search(r"async def admin_stats\(.*?\n\nPAID_LEVEL1_ACTIVATION_PROFIT_XOF", src, re.S)
+    assert m, "admin_stats endpoint not found"
+    block = m.group(0)
+    # The stats reads are gathered concurrently; the provider filter includes
+    # every provider except the intentionally retired izichange integration.
+    assert "db.payments.count_documents({" in block
+    assert "db.payments.aggregate([" in block
+    assert '"$nin": ["izichange"]' in block
+    assert '"activation_done": True' in block
 
 
 def test_admin_list_activations_rejected_includes_expired():

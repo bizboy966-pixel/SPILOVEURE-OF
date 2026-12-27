@@ -4244,31 +4244,66 @@ async def admin_outbound_ip():
 @admin_router.get("/stats")
 async def admin_stats(request: Request):
     db = request.app.state.db
-    users_total = await db.users.count_documents({"role": "user"})
-    users_active = await db.users.count_documents({"role": "user", "status": "active"})
+    USDT_TO_FCFA_RATE = 500  # matches the crypto activation product price
     # Pending activations include BOTH manual/crypto (db.activations) AND
     # automatic payments (db.payments) that are not yet activated.
     # An auto payment is "pending" if status==pending, OR status==paid but
     # activation_done is false (stuck — needs admin attention).
-    activations_pending_manual = await db.activations.count_documents({"status": "pending"})
-    activations_pending_auto = await db.payments.count_documents({
-        # v27ac (2026-03-04) — include biztranspay (mobile + crypto)
-        # in the automatic pending count so the dashboard reflects
-        # Retain historical Mobile Money records from retired providers.
-        "provider": {"$exists": True, "$nin": ["izichange"]},
-        "$or": [
-            {"status": "pending"},
-            {"status": "paid", "activation_done": {"$ne": True}},
-        ],
-    })
+    #
+    # These independent reads used to run one after another. The dashboard
+    # waits for all of them, so parallelize the round trips without changing
+    # any of the existing counts or totals.
+    (
+        users_total,
+        users_active,
+        activations_pending_manual,
+        activations_pending_auto,
+        withdrawals_pending,
+        total_activation_amount_agg,
+        total_auto_agg,
+        total_wd_agg,
+    ) = await asyncio.gather(
+        db.users.count_documents({"role": "user"}),
+        db.users.count_documents({"role": "user", "status": "active"}),
+        db.activations.count_documents({"status": "pending"}),
+        db.payments.count_documents({
+            # Include all active providers, including Biz-transPay; keep
+            # historical records from retired providers visible where needed.
+            "provider": {"$exists": True, "$nin": ["izichange"]},
+            "$or": [
+                {"status": "pending"},
+                {"status": "paid", "activation_done": {"$ne": True}},
+            ],
+        }),
+        db.withdrawals.count_documents({
+            # Include dispatched withdrawals while awaiting gateway confirmation.
+            "status": {"$in": ["pending", "dispatched", "processing"]},
+        }),
+        db.activations.aggregate([
+            {"$match": {"status": "validated"}},
+            {"$group": {"_id": None, "total": {"$sum": {
+                "$cond": [
+                    {"$eq": ["$currency", "USDT"]},
+                    {"$multiply": ["$amount", USDT_TO_FCFA_RATE]},
+                    "$amount",
+                ]
+            }}}},
+        ]).to_list(1),
+        db.payments.aggregate([
+            {"$match": {
+                # Include automatic activations from every active provider.
+                "provider": {"$exists": True, "$nin": ["izichange"]},
+                "activation_done": True,
+            }},
+            {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$base_amount_xof", "$amount"]}}}},
+        ]).to_list(1),
+        db.withdrawals.aggregate([
+            # Include manual and gateway-confirmed withdrawals.
+            {"$match": {"status": {"$in": ["validated", "completed"]}}},
+            {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+        ]).to_list(1),
+    )
     activations_pending = activations_pending_manual + activations_pending_auto
-    withdrawals_pending = await db.withdrawals.count_documents({
-        # v27ad (2026-03-04) — auto-dispatched withdrawals (status=dispatched)
-        # from BTP payouts still live in the "En attente" bucket until the
-        # gateway webhook confirms with push.succeeded/failed. Include them
-        # in the badge count so admins see the real pending workload.
-        "status": {"$in": ["pending", "dispatched", "processing"]},
-    })
     # Total validated activation amount includes manual + crypto (db.activations)
     # AND validated automatic payments (db.payments with activation_done=true).
     #
@@ -4276,54 +4311,27 @@ async def admin_stats(request: Request):
     # are stored with `currency:"USDT"` and `amount:5`. For the FCFA dashboard
     # aggregate we count each USDT activation as its FCFA equivalent using the
     # canonical business rate 1 USDT = 500 FCFA (i.e. 5 USDT = 2 500 FCFA).
-    USDT_TO_FCFA_RATE = 500  # matches the crypto activation product price
-    total_activation_amount_agg = await db.activations.aggregate([
-        {"$match": {"status": "validated"}},
-        {"$group": {"_id": None, "total": {"$sum": {
-            "$cond": [
-                {"$eq": ["$currency", "USDT"]},
-                {"$multiply": ["$amount", USDT_TO_FCFA_RATE]},
-                "$amount",
-            ]
-        }}}},
-    ]).to_list(1)
     total_activations_manual = total_activation_amount_agg[0]["total"] if total_activation_amount_agg else 0
     # Auto payment gateways store their activation records in `db.payments`.
     # Include both historical and current automatic payments so the
     # dashboard reflects every automatic activation regardless of the
-        # provider dispatched to. MoneyFusion freezes the canonical XOF amount
-        # alongside the provider's local-currency charge.
-    total_auto_agg = await db.payments.aggregate([
-        {"$match": {
-            # v27ac — biztranspay activations (mobile money + crypto USDT.BEP20)
-            # must be aggregated too.
-            "provider": {"$exists": True, "$nin": ["izichange"]},
-            "activation_done": True,
-        }},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$base_amount_xof", "$amount"]}}}},
-    ]).to_list(1)
+    # provider dispatched to. MoneyFusion freezes the canonical XOF amount
+    # alongside the provider's local-currency charge.
     total_activations_auto = total_auto_agg[0]["total"] if total_auto_agg else 0
     total_activations = (total_activations_manual or 0) + (total_activations_auto or 0)
-    total_wd_agg = await db.withdrawals.aggregate([
-        # v27ab (2026-03-04) — include auto-dispatched withdrawals that were
-        # confirmed by the payment gateway (the verified webhook sets
-        # status="completed"). Previously they were invisible from the
-        # aggregate total because only "validated" (manual admin action) was
-        # counted.
-        {"$match": {"status": {"$in": ["validated", "completed"]}}},
-        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
-    ]).to_list(1)
     total_withdrawals = total_wd_agg[0]["total"] if total_wd_agg else 0
     # Mission withdrawals stats (paid missions module — separate collection)
     try:
-        mw_pending = await db.mission_withdrawals.count_documents({"status": "pending"})
-        mw_validated = await db.mission_withdrawals.count_documents({"status": "validated"})
-        mw_rejected = await db.mission_withdrawals.count_documents({"status": "rejected"})
+        mw_pending, mw_validated, mw_rejected, mw_amount_agg = await asyncio.gather(
+            db.mission_withdrawals.count_documents({"status": "pending"}),
+            db.mission_withdrawals.count_documents({"status": "validated"}),
+            db.mission_withdrawals.count_documents({"status": "rejected"}),
+            db.mission_withdrawals.aggregate([
+                {"$match": {"status": "validated"}},
+                {"$group": {"_id": None, "total": {"$sum": "$amount"}, "net": {"$sum": "$net_payout"}}},
+            ]).to_list(1),
+        )
         mw_total = mw_pending + mw_validated + mw_rejected
-        mw_amount_agg = await db.mission_withdrawals.aggregate([
-            {"$match": {"status": "validated"}},
-            {"$group": {"_id": None, "total": {"$sum": "$amount"}, "net": {"$sum": "$net_payout"}}},
-        ]).to_list(1)
         mw_amount = float((mw_amount_agg[0] or {}).get("total") or 0) if mw_amount_agg else 0
         mw_net = float((mw_amount_agg[0] or {}).get("net") or 0) if mw_amount_agg else 0
     except Exception:
@@ -4450,11 +4458,13 @@ async def admin_user_detail(user_id: str, request: Request):
     u = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if not u:
         raise HTTPException(404, "Utilisateur introuvable.")
-    placements = await db.matrix_placements.find({"user_id": user_id}, {"_id": 0}).to_list(20)
-    notes = await db.user_notes.find({"user_id": user_id}, {"_id": 0}).sort("at", -1).to_list(100)
-    wallet = await db.wallets.find_one({"user_id": user_id}, {"_id": 0})
-    activations = await db.activations.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    withdrawals = await db.withdrawals.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    placements, notes, wallet, activations, withdrawals = await asyncio.gather(
+        db.matrix_placements.find({"user_id": user_id}, {"_id": 0}).to_list(20),
+        db.user_notes.find({"user_id": user_id}, {"_id": 0}).sort("at", -1).to_list(100),
+        db.wallets.find_one({"user_id": user_id}, {"_id": 0}),
+        db.activations.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50),
+        db.withdrawals.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50),
+    )
     salary_events = list(u.pop("promoter_salary_program_history", []) or [])[-50:][::-1]
     if not salary_events:
         salary_events = await db.promoter_salary_events.find(
@@ -4636,7 +4646,15 @@ async def admin_list_users(request: Request, q: Optional[str] = None, limit: int
             {"phone": {"$regex": q, "$options": "i"}},
             {"id": q},
         ]}
-    items = await db.users.find(query, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(limit)
+    # The list renders only these fields; loading every profile field for up to
+    # 100 accounts made the response unnecessarily large.
+    projection = {
+        "_id": 0, "id": 1, "username": 1, "role": 1, "is_promoter": 1,
+        "max_level": 1, "email": 1, "phone": 1, "sponsor_username": 1,
+        "country": 1, "created_at": 1, "status": 1, "balance_profit": 1,
+        "promoter_salary_enabled": 1,
+    }
+    items = await db.users.find(query, projection).sort("created_at", -1).to_list(limit)
     return items
 
 

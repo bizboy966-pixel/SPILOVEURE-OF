@@ -27,13 +27,10 @@ ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "src" / "adminScre
 
 def test_admin_stats_includes_completed_in_total():
     src = SERVER.read_text()
-    # Locate the total_wd_agg block and assert it matches BOTH statuses.
-    m = re.search(
-        r"total_wd_agg\s*=\s*await\s+db\.withdrawals\.aggregate\(\[.*?\]\)",
-        src, re.S,
-    )
-    assert m, "admin_stats: total_wd_agg aggregation not found"
+    m = re.search(r"async def admin_stats\(.*?\n\nPAID_LEVEL1_ACTIVATION_PROFIT_XOF", src, re.S)
+    assert m, "admin_stats endpoint not found"
     block = m.group(0)
+    assert 'db.withdrawals.aggregate([' in block
     assert '"validated"' in block and '"completed"' in block, (
         "admin_stats: total_withdrawals_amount must include BOTH 'validated' "
         "(manual admin) AND 'completed' (auto-dispatched success). "

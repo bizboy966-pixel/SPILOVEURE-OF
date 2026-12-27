@@ -366,14 +366,14 @@ export default function AdminHome() {
         setAdsReactor(rc || { distribution_percentage: 70, active_users_count: 0 });
       }
       if (tab === "special_tasks") {
-        const cfg = await api.get<any>("/admin/special-tasks/config");
+        const [cfg, tl] = await Promise.all([
+          api.get<any>("/admin/special-tasks/config"),
+          api.get<any>("/admin/special-tasks").catch(() => null),
+        ]);
         setStCfg(cfg?.action_types || {});
         setStDistPct(Number(cfg?.distribution_percentage) || 70);
         // List all campaigns so the admin can review their content in full.
-        try {
-          const tl = await api.get<any>("/admin/special-tasks");
-          setStList(tl?.items || []);
-        } catch { setStList([]); }
+        setStList(tl?.items || []);
       }
       if (tab === "marketplace") {
         const [c, ls] = await Promise.all([
@@ -398,11 +398,16 @@ export default function AdminHome() {
         } catch { setAvVideos([]); }
       }
       if (tab === "payment") {
-        try {
-          const conf = await api.get<{ countries: any[] }>("/config", { auth: false });
-          if (Array.isArray(conf?.countries)) setCfgCountries(conf.countries as any);
-        } catch {}
-        const cfg = await api.get<any>("/admin/settings/manual-payment");
+        const [publicConfig, cfg, cp, wd, sup, cpop, tr] = await Promise.all([
+          api.get<{ countries: any[] }>("/config", { auth: false }).catch(() => null),
+          api.get<any>("/admin/settings/manual-payment"),
+          api.get<any>("/admin/settings/crypto-payment"),
+          api.get<any>("/admin/settings/withdrawal"),
+          api.get<any>("/admin/settings/support"),
+          api.get<any>("/admin/settings/community-popup"),
+          api.get<any>("/admin/settings/trading"),
+        ]);
+        if (Array.isArray(publicConfig?.countries)) setCfgCountries(publicConfig.countries as any);
         setMpEnabled(!!cfg.enabled);
         setMpTitle(cfg.title || "Paiement manuel");
         setMpInstructions(cfg.instructions || "");
@@ -411,14 +416,12 @@ export default function AdminHome() {
         setMpOperator(cfg.operator_name || "");
         setMpAllowedCountries(Array.isArray(cfg.allowed_countries) ? cfg.allowed_countries : []);
 
-        const cp = await api.get<any>("/admin/settings/crypto-payment");
         setCryptoEnabled(!!cp.enabled);
         setCryptoNetwork(cp.network || "USDT BEP20");
         setCryptoWallet(cp.wallet_address || "");
         setCryptoAmount(String(cp.amount_usdt ?? 5));
         setCryptoInstructions(cp.instructions || "");
 
-        const wd = await api.get<any>("/admin/settings/withdrawal");
         setWdEnabled(wd.enabled !== false);
         setWdFeePercent(String(wd.fee_percent ?? 0));
         setWdFeeFlat(String(wd.fee_flat ?? 0));
@@ -436,7 +439,6 @@ export default function AdminHome() {
         if (typeof wd.open_time === "string" && wd.open_time) setWdOpenTime(wd.open_time);
         if (typeof wd.close_time === "string" && wd.close_time) setWdCloseTime(wd.close_time);
 
-        const sup = await api.get<any>("/admin/settings/support");
         setSupTelegram(sup.telegram_url || "");
         setSupWhatsapp(sup.whatsapp_url || "");
         setSupFacebook(sup.facebook_url || "");
@@ -448,7 +450,6 @@ export default function AdminHome() {
         setSupPhone(sup.phone || "");
         setSupWebsite(sup.website_url || "");
 
-        const cpop = await api.get<any>("/admin/settings/community-popup");
         setCpEnabled(cpop.enabled !== false);
         setCpTitle(cpop.title || "📢 COMMUNAUTÉ OFFICIELLE SPILOVEURE");
         setCpDesc(cpop.description || "");
@@ -457,7 +458,6 @@ export default function AdminHome() {
         setCpButton(cpop.button_label || "🚀 REJOINDRE MAINTENANT");
         setCpSeconds(String(cpop.auto_close_seconds ?? 5));
 
-        const tr = await api.get<any>("/admin/settings/trading");
         setTrEnabled(tr.enabled !== false);
         setTrTelegram(tr.telegram_url || "");
         setTrTitle(tr.title || "TRADING");
@@ -472,7 +472,14 @@ export default function AdminHome() {
     }
   }, [tab, usersQ, actFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (tab !== "users" || !usersQ.trim()) {
+      void load();
+      return;
+    }
+    const timer = setTimeout(() => { void load(); }, 250);
+    return () => clearTimeout(timer);
+  }, [load, tab, usersQ]);
 
   // v27ai (2026-03-04) — soft auto-refresh for live admin visibility :
   // when the admin is parked on the withdrawals or activations tab, poll

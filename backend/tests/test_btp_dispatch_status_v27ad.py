@@ -57,12 +57,10 @@ def test_admin_ui_pending_filter_includes_dispatched():
 
 def test_admin_stats_withdrawals_pending_includes_dispatched():
     src = SERVER.read_text()
-    m = re.search(
-        r"withdrawals_pending\s*=\s*await\s+db\.withdrawals\.count_documents\(\s*\{.*?\}\s*\)",
-        src, re.S,
-    )
-    assert m, "withdrawals_pending count not found"
+    m = re.search(r"async def admin_stats\(.*?\n\nPAID_LEVEL1_ACTIVATION_PROFIT_XOF", src, re.S)
+    assert m, "admin_stats endpoint not found"
     block = m.group(0)
+    assert 'db.withdrawals.count_documents({' in block
     assert '"dispatched"' in block, "dispatched missing from pending count"
     assert '"processing"' in block, "processing missing from pending count"
 
