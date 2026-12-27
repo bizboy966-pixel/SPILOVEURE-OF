@@ -1,6 +1,7 @@
 import { openWithdrawal } from "@/src/openWithdrawal";
+import { openAdminConsole } from "@/src/adminConsoleHost";
 import React, { useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { theme } from "@/src/theme";
@@ -22,6 +23,14 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
     if (levelTapTimer.current) clearTimeout(levelTapTimer.current);
     levelTaps.current = 0;
     onClose();
+    // On the web the panel opens at its own address, like chat and withdrawal;
+    // the code is asked there. The app and test addresses stay in this page.
+    if (Platform.OS === "web" && typeof window !== "undefined"
+      && process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1"
+      && /^(www\.)?spiloveure\.org$/.test(window.location.hostname)) {
+      openAdminConsole();
+      return;
+    }
     setAdminGateOpen(true);
   };
 

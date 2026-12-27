@@ -20,7 +20,8 @@ import { OfflinePublicContentSync } from "@/src/components/OfflinePublicContentS
 import { confirmAndroidAppExit, resolveAndroidBackAction } from "@/src/navigation/androidBack";
 import { fetchPublishedBuildId, isNewBuildAvailable } from "@/src/appUpdate";
 import { initializePwaInstallEvents } from "@/src/pwaInstall";
-import { isAdminConsoleHost, isAllowedAdminConsoleRoute } from "@/src/adminConsoleHost";
+import { hasAdminOpenRequest, isAdminConsoleHost, isAllowedAdminConsoleRoute, MEMBER_HOME_URL } from "@/src/adminConsoleHost";
+import { getAdminStepUpToken } from "@/src/api";
 import { chatMainSiteUrl, chatOpensInPlace, publishChatLockState } from "@/src/messenger/chatOrigin";
 import { buildRoute, getMainSiteIdentityUrl, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
@@ -48,6 +49,14 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (!navigationReady || Platform.OS !== "web" || typeof window === "undefined") return;
+    // The console address only shows the panel somebody asked for; anything
+    // else is the member side, on the main site.
+    const onAdminConsole = isAdminConsoleHost(window.location.hostname);
+    if (onAdminConsole && segments.length > 0
+      && !isAllowedAdminConsoleRoute(segments, !!getAdminStepUpToken(), hasAdminOpenRequest())) {
+      window.location.replace(MEMBER_HOME_URL);
+      return;
+    }
     // Password and code forms live on the main site only, so that browsers save
     // credentials under spiloveure.org.
     const identityUrl = process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1"
@@ -64,15 +73,8 @@ export default function RootLayout() {
       : null;
     if (redirectUrl) {
       window.location.replace(redirectUrl);
-      return;
     }
-
-    const onAdminConsole = isAdminConsoleHost(window.location.hostname);
-    // The index screen performs its own redirect.
-    if (!onAdminConsole || segments.length === 0) return;
-    if (isAllowedAdminConsoleRoute(segments)) return;
-    router.replace("/admin-entry" as any);
-  }, [router, segmentPath, route, navigationReady]);
+  }, [segmentPath, route, navigationReady]);
 
   useEffect(() => {
     if (

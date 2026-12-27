@@ -1,9 +1,10 @@
 import { Platform } from "react-native";
 
-// One sign-in for spiloveure.org, chat.* and retrait.*. The admin console is
-// deliberately excluded: its session stays on adminbiz only.
+// One sign-in for spiloveure.org, chat.*, retrait.* and adminbiz.*. The panel
+// itself still needs the second factor, whose token is never shared.
 const SHARED_HOSTS = new Set([
   "spiloveure.org", "www.spiloveure.org", "chat.spiloveure.org", "retrait.spiloveure.org",
+  "adminbiz.spiloveure.org",
 ]);
 const NAME = "spv_auth";
 const SIGNED_OUT = "signed-out";

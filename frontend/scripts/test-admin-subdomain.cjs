@@ -18,6 +18,13 @@ assert.equal(isAdminConsoleHost("adminbiz.spiloveure.org"), true);
 assert.equal(isAdminConsoleHost("ADMINBIZ.SPILOVEURE.ORG."), true);
 assert.equal(isAdminConsoleHost("spiloveure.org"), false);
 assert.equal(isAdminConsoleHost("adminbiz.spiloveure.org.attacker.test"), false);
+// Typed by hand, the console address opens nothing of the panel.
+assert.equal(isAllowedAdminConsoleRoute(["admin-entry"], false, false), false);
+assert.equal(isAllowedAdminConsoleRoute(["(admin)"], false, true), false);
+assert.equal(isAllowedAdminConsoleRoute(["(auth)", "login"], false, true), false);
+assert.equal(isAllowedAdminConsoleRoute(["(app)", "dashboard"], true, true), false);
+assert.equal(isAllowedAdminConsoleRoute(["admin-entry"], false, true), true);
+assert.equal(isAllowedAdminConsoleRoute(["(admin)", "fees"], true, false), true);
 
 const subdomainSource = read("frontend/src/siteSubdomainRouting.ts");
 const compiledSubdomains = ts.transpileModule(subdomainSource, {
@@ -68,24 +75,6 @@ assert.equal(
   "https://chat.spiloveure.org/messenger?conversation=c1",
 );
 
-for (const segments of [
-  ["admin-entry"],
-  ["(admin)", "index"],
-  ["(admin)", "fees"],
-  ["(auth)", "login"],
-  ["(auth)", "forgot-password"],
-]) {
-  assert.equal(isAllowedAdminConsoleRoute(segments), true, segments.join("/"));
-}
-for (const segments of [
-  ["index"],
-  ["(app)", "dashboard"],
-  ["(auth)", "register"],
-  ["marketplace"],
-]) {
-  assert.equal(isAllowedAdminConsoleRoute(segments), false, segments.join("/"));
-}
-
 const rootLayout = read("frontend/app/_layout.tsx");
 const appLayout = read("frontend/app/(app)/_layout.tsx");
 const index = read("frontend/app/index.tsx");
@@ -102,7 +91,7 @@ const corsPolicy = read("backend/cors_policy.py");
 const messenger = read("backend/messenger.py");
 
 assert.match(rootLayout, /isAdminConsoleHost\(window\.location\.hostname\)/);
-assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments\)/);
+assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments, !!getAdminStepUpToken\(\), hasAdminOpenRequest\(\)\)/);
 assert.match(rootLayout, /getUserSubdomainHostForRoute\(segments/);
 // Redirecting before the navigator mounts left every subdomain blank.
 assert.match(rootLayout, /!navigationReady \|\|/);
@@ -110,9 +99,9 @@ assert.match(rootLayout, /getUserSubdomainRedirectUrl\(window\.location\.href/);
 assert.match(appLayout, /getUserSubdomainHostForRoute\(segments/);
 assert.match(appLayout, /window\.location\.replace\(subdomainRedirectUrl\)/);
 assert.match(appLayout, /<ActivityIndicator size="large"/);
-assert.match(rootLayout, /router\.replace\("\/admin-entry"/);
+assert.match(rootLayout, /window\.location\.replace\(MEMBER_HOME_URL\)/);
 assert.match(index, /isAdminConsoleHost\(hostname\)/);
-assert.match(index, /router\.replace\("\/admin-entry"/);
+assert.match(index, /window\.location\.replace\(MEMBER_HOME_URL\)/);
 assert.match(index, /getUserSubdomainDestination\(hostname\)/);
 assert.match(index, /Platform\.OS === "web" && typeof window !== "undefined"/);
 assert.match(login, /const userDestination = getUserSubdomainDestination\(hostname\)/);
@@ -129,6 +118,7 @@ assert.doesNotMatch(bottomNav, /process\.env\.EXPO_PUBLIC_BACKEND_URL/);
 // The panel opens from the member menu on the main site, behind the second factor.
 assert.match(sideMenu, /menu-admin-level-trigger/);
 assert.match(sideMenu, /<AdminTwoFactorGate/);
+assert.match(sideMenu, /openAdminConsole\(\)/);
 assert.match(adminEntry, /user\.role !== "admin"/);
 assert.match(adminEntry, /<AdminTwoFactorGate/);
 assert.match(adminEntry, /setAdminStepUpToken\(token, expiresIn\)/);

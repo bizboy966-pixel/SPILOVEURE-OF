@@ -14,7 +14,6 @@ import { api } from "@/src/api";
 import { armWelcomeSplash } from "@/src/components/WelcomeSplash";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
-import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 import { getPostLoginDestination, getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
 import { getSharedToken } from "@/src/sharedSession";
 import { clearChatLogoutMarker } from "@/src/chat/chatLaunchState";
@@ -50,9 +49,7 @@ export default function Login() {
       const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
       const userDestination = getUserSubdomainDestination(hostname) || nextDestination;
       if (userDestination === "/messenger") await clearChatLogoutMarker();
-      const destination = isAdminConsoleHost(hostname)
-        ? "/admin-entry"
-        : userDestination || "/(app)/dashboard";
+      const destination = userDestination || "/(app)/dashboard";
       router.replace(destination as any);
     } catch (e: any) {
       const detail = typeof e?.detail === "string" ? e.detail.trim() : "";

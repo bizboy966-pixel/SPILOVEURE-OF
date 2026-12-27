@@ -4,7 +4,7 @@ import { useRootNavigationState, useRouter } from "expo-router";
 import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { useAuth } from "@/src/auth";
 import { getAdminStepUpToken, setAdminStepUpToken } from "@/src/api";
-import { isAdminConsoleHost } from "@/src/adminConsoleHost";
+import { clearAdminOpenRequest, hasAdminOpenRequest, isAdminConsoleHost, MEMBER_HOME_URL } from "@/src/adminConsoleHost";
 import { theme } from "@/src/theme";
 
 export default function AdminEntry() {
@@ -25,8 +25,9 @@ export default function AdminEntry() {
       return;
     }
     if (loading) return;
-    if (!user) {
-      router.replace("/(auth)/login" as any);
+    // Only the member menu leads here; a typed address goes to the member side.
+    if (!user || !(getAdminStepUpToken() || hasAdminOpenRequest())) {
+      window.location.replace(MEMBER_HOME_URL);
       return;
     }
     if (user.role !== "admin") {
@@ -43,7 +44,7 @@ export default function AdminEntry() {
 
   const returnToMainSite = () => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.location.assign("https://spiloveure.org");
+      window.location.assign(MEMBER_HOME_URL);
     } else {
       router.replace("/" as any);
     }
@@ -72,6 +73,7 @@ export default function AdminEntry() {
           }}
           onSuccess={(token, expiresIn) => {
             setAdminStepUpToken(token, expiresIn);
+            clearAdminOpenRequest();
             router.replace("/(admin)" as any);
           }}
         />

@@ -7,7 +7,7 @@ import { useChat } from "@/src/chat/ChatContext";
 import { wasChatExplicitlyLoggedOut } from "@/src/chat/chatLaunchState";
 import { useFeatures } from "@/src/features";
 import { theme } from "@/src/theme";
-import { isAdminConsoleHost } from "@/src/adminConsoleHost";
+import { isAdminConsoleHost, MEMBER_HOME_URL } from "@/src/adminConsoleHost";
 import { getUserSubdomainDestination } from "@/src/siteSubdomainRouting";
 
 export default function Index() {
@@ -32,7 +32,8 @@ function ExpoIndex() {
     const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";
     if (isAdminConsoleHost(hostname)) {
       routed.current = true;
-      router.replace("/admin-entry" as any);
+      // Typing the console address opens the member side.
+      window.location.replace(MEMBER_HOME_URL);
       return;
     }
     if (forceLanding) {
