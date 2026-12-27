@@ -130,6 +130,8 @@ async def lifespan(app: FastAPI):
             await collection.create_index(keys)
         except Exception as exc:  # an index only speeds up reads
             logging.getLogger("startup").warning("index not created: %s", type(exc).__name__)
+    from promoter_salary import initialize_indexes
+    await initialize_indexes(db)
     await db.admin_mfa.create_index("user_id", unique=True)
     from db_indexes import ensure_speed_indexes
     await ensure_speed_indexes(db)
@@ -397,8 +399,11 @@ async def me(user=Depends(get_current_user)):
     """
     from fastapi.responses import JSONResponse
     from fastapi.encoders import jsonable_encoder as _jenc
+    public_user = dict(user)
+    public_user.pop("promoter_salary_activation_snapshot", None)
+    public_user.pop("promoter_salary_program_history", None)
     return JSONResponse(
-        content=_jenc(user),
+        content=_jenc(public_user),
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
             "Pragma": "no-cache",
@@ -2092,6 +2097,30 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
             })
     except Exception:
         # mission_claims collection may not exist on older DBs
+        pass
+
+    try:
+        async for salary in db.promoter_salary_periods.find(
+            {"user_id": user_id, "status": "paid"}, {"_id": 0},
+        ).sort("credited_at", -1):
+            out.append({
+                "type": "salary",
+                "status": "paid",
+                "amount": int(salary.get("amount") or 0),
+                "fee": None,
+                "net": None,
+                "currency": "XOF",
+                "label": "Salaire promoteur",
+                "ref": salary.get("transaction_ref"),
+                "date": salary.get("credited_at"),
+                "meta": {
+                    "period_key": salary.get("period_key"),
+                    "sales_count": int(salary.get("sales_count") or 0),
+                    "transaction_ref": salary.get("transaction_ref"),
+                },
+            })
+    except Exception:
+        # Older installations may not have initialized the salary collection yet.
         pass
 
     out.sort(key=lambda r: (r.get("date") or datetime.now(timezone.utc)), reverse=True)
@@ -4426,6 +4455,11 @@ async def admin_user_detail(user_id: str, request: Request):
     wallet = await db.wallets.find_one({"user_id": user_id}, {"_id": 0})
     activations = await db.activations.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     withdrawals = await db.withdrawals.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    salary_events = list(u.pop("promoter_salary_program_history", []) or [])[-50:][::-1]
+    if not salary_events:
+        salary_events = await db.promoter_salary_events.find(
+            {"user_id": user_id}, {"_id": 0},
+        ).sort("changed_at", -1).to_list(50)
     return {
         "user": u,
         "placements": placements,
@@ -4433,7 +4467,50 @@ async def admin_user_detail(user_id: str, request: Request):
         "wallet": wallet,
         "activations": activations,
         "withdrawals": withdrawals,
+        "salary_events": salary_events,
     }
+
+
+class AdminPromoterSalaryUpdate(BaseModel):
+    enabled: bool
+
+
+@admin_router.put(
+    "/users/{user_id}/salary-program",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_set_promoter_salary(
+    user_id: str,
+    data: AdminPromoterSalaryUpdate,
+    request: Request,
+    admin=Depends(require_admin),
+):
+    db = request.app.state.db
+    target = await db.users.find_one(
+        {"id": user_id}, {"_id": 0, "id": 1, "promoter_salary_enabled": 1},
+    )
+    if not target:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    before = bool(target.get("promoter_salary_enabled", False))
+    from promoter_salary import set_program_enabled
+    result = await set_program_enabled(db, user_id, data.enabled, admin)
+    if result.get("changed"):
+        after = bool(result["enabled"])
+        await db.admin_logs.insert_one({
+            "id": str(uuid.uuid4()),
+            "admin_id": admin["id"],
+            "action": "promoter_salary_enable" if after else "promoter_salary_disable",
+            "target_user_id": user_id,
+            "at": result.get("changed_at") or datetime.now(timezone.utc),
+        })
+        await record_admin_operation_change(
+            request, admin,
+            "promoter_salary_program_enabled" if after else "promoter_salary_program_disabled",
+            user_id,
+            before={"promoter_salary_enabled": before},
+            after={"promoter_salary_enabled": after},
+        )
+    return result
 
 
 @admin_router.put("/users/{user_id}/wallet", dependencies=[Depends(require_admin_operation)])
@@ -6380,6 +6457,8 @@ async def _verify_ashtec_payment(p: dict, order_id: str, request: Request) -> di
 api.include_router(admin_router)
 api.include_router(admin_two_factor_router)
 app.include_router(api)
+from promoter_salary import router as promoter_salary_router  # noqa: E402
+app.include_router(promoter_salary_router)
 
 # Digital content (formations, ebooks, premium apps, trading) — registered separately
 # with their own /api prefixes (public_router) and /api/admin prefix (admin_router).

@@ -24,6 +24,7 @@ def test_debit_uses_unclassified_balance_then_proportional_split():
         "unclassified": 50,
         "referral": 12,
         "tasks": 8,
+        "promoter_salary": 0,
     })
 
 
@@ -40,11 +41,11 @@ async def test_legacy_balance_stays_available_and_refund_restores_categories():
 
     old_balance_debit = await debit_profit_balance(db, "member", 100)
     assert old_balance_debit == pytest.approx({
-        "unclassified": 100, "referral": 0, "tasks": 0,
+        "unclassified": 100, "referral": 0, "tasks": 0, "promoter_salary": 0,
     })
     split_debit = await debit_profit_balance(db, "member", 15)
     assert split_debit == pytest.approx({
-        "unclassified": 0, "referral": 10, "tasks": 5,
+        "unclassified": 0, "referral": 10, "tasks": 5, "promoter_salary": 0,
     })
 
     user = await db.users.find_one({"id": "member"})
@@ -58,6 +59,22 @@ async def test_legacy_balance_stays_available_and_refund_restores_categories():
     assert user["balance_profit"] == 60
     assert user["balance_tracking_referral"] == 40
     assert user["balance_tracking_tasks"] == 20
+
+
+def test_salary_funds_keep_a_distinct_proportional_wallet_category():
+    allocation = allocate_profit_debit({
+        "balance_profit": 100,
+        "balance_tracking_unclassified": 0,
+        "balance_tracking_referral": 30,
+        "balance_tracking_tasks": 30,
+        "balance_tracking_promoter_salary": 40,
+    }, 50)
+    assert allocation == pytest.approx({
+        "unclassified": 0,
+        "referral": 15,
+        "tasks": 15,
+        "promoter_salary": 20,
+    })
 
 
 @pytest.mark.asyncio

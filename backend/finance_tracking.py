@@ -12,11 +12,15 @@ TRACKING_VERSION = 1
 UNCLASSIFIED_FIELD = "balance_tracking_unclassified"
 REFERRAL_FIELD = "balance_tracking_referral"
 TASKS_FIELD = "balance_tracking_tasks"
-TRACKING_FIELDS = (UNCLASSIFIED_FIELD, REFERRAL_FIELD, TASKS_FIELD)
+PROMOTER_SALARY_FIELD = "balance_tracking_promoter_salary"
+TRACKING_FIELDS = (
+    UNCLASSIFIED_FIELD, REFERRAL_FIELD, TASKS_FIELD, PROMOTER_SALARY_FIELD,
+)
 BUCKET_FIELDS = {
     "unclassified": UNCLASSIFIED_FIELD,
     "referral": REFERRAL_FIELD,
     "tasks": TASKS_FIELD,
+    "promoter_salary": PROMOTER_SALARY_FIELD,
 }
 
 
@@ -31,37 +35,36 @@ def allocate_profit_debit(user: dict, amount: float) -> dict[str, float]:
     """Return an old-balance-first, then proportional debit allocation."""
     amount = _positive(amount)
     unclassified = _positive(user.get(UNCLASSIFIED_FIELD))
-    referral = _positive(user.get(REFERRAL_FIELD))
-    tasks = _positive(user.get(TASKS_FIELD))
+    tracked = {
+        bucket: _positive(user.get(field))
+        for bucket, field in BUCKET_FIELDS.items()
+        if bucket != "unclassified"
+    }
     balance = _positive(user.get("balance_profit"))
 
     # Keep old or otherwise unclassified wallet funds ahead of new categories.
-    accounted = unclassified + referral + tasks
+    accounted = unclassified + sum(tracked.values())
     unclassified += max(0.0, balance - accounted)
 
     old_debit = min(unclassified, amount)
     remaining = max(0.0, amount - old_debit)
-    tracked_total = referral + tasks
+    tracked_total = sum(tracked.values())
     if remaining <= 0 or tracked_total <= 0:
-        return {
-            "unclassified": old_debit + remaining,
-            "referral": 0.0,
-            "tasks": 0.0,
-        }
+        return {"unclassified": old_debit + remaining, **{key: 0.0 for key in tracked}}
 
-    referral_debit = min(referral, remaining * referral / tracked_total)
-    tasks_debit = min(tasks, remaining - referral_debit)
-    # Assign floating point remainder to whichever tracked bucket still has room.
-    remainder = remaining - referral_debit - tasks_debit
-    if remainder > 0:
-        extra_referral = min(referral - referral_debit, remainder)
-        referral_debit += extra_referral
-        tasks_debit += min(tasks - tasks_debit, remainder - extra_referral)
-    return {
-        "unclassified": old_debit,
-        "referral": referral_debit,
-        "tasks": tasks_debit,
+    debits = {
+        bucket: min(value, remaining * value / tracked_total)
+        for bucket, value in tracked.items()
     }
+    # Assign floating point remainder to any tracked category with room.
+    remainder = remaining - sum(debits.values())
+    for bucket, value in tracked.items():
+        extra = min(max(0.0, value - debits[bucket]), remainder)
+        debits[bucket] += extra
+        remainder -= extra
+        if remainder <= 1e-9:
+            break
+    return {"unclassified": old_debit, **debits}
 
 
 async def ensure_user_tracking(db, user_id: str) -> None:
@@ -89,6 +92,7 @@ async def ensure_user_tracking(db, user_id: str) -> None:
                 UNCLASSIFIED_FIELD: current_balance,
                 REFERRAL_FIELD: 0,
                 TASKS_FIELD: 0,
+                PROMOTER_SALARY_FIELD: 0,
                 "balance_tracking_version": TRACKING_VERSION,
             }},
         )

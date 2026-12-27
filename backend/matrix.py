@@ -274,6 +274,24 @@ async def activate_level(db, user_id: str, level: int, source: str = "manual") -
     if not user:
         raise ValueError("Utilisateur introuvable")
     if user.get("max_level", 0) >= level:
+        if level == 1:
+            try:
+                member = await db.users.find_one(
+                    {"id": user_id},
+                    {"_id": 0, "promoter_salary_activation_snapshot": 1},
+                )
+                snapshot = (member or {}).get("promoter_salary_activation_snapshot") or {}
+                from promoter_salary import record_paid_level1_sale
+                await record_paid_level1_sale(
+                    db,
+                    user_id,
+                    snapshot.get("source"),
+                    promoter_id=snapshot.get("promoter_user_id"),
+                    enabled_at_sale=snapshot.get("enabled"),
+                    sale_at=snapshot.get("activated_at"),
+                )
+            except Exception as exc:
+                log.exception("salary sale recovery failed for activated member %s: %s", user_id, exc)
         return level  # already activated
     if level != user.get("max_level", 0) + 1:
         raise ValueError("Vous devez activer les niveaux dans l'ordre")
@@ -334,10 +352,36 @@ async def activate_level(db, user_id: str, level: int, source: str = "manual") -
         await db.users.update_one(
             {"id": user_id}, {"$inc": {"balance_upgrade": -lv["price"]}},
         )
+    salary_snapshot = None
+    if level == 1:
+        salary_enabled = False
+        from promoter_salary import PAID_ACTIVATION_SOURCES
+        if source in PAID_ACTIVATION_SOURCES and sponsor_id:
+            try:
+                sponsor = await db.users.find_one(
+                    {"id": sponsor_id, "promoter_salary_enabled": True},
+                    {"_id": 0, "id": 1},
+                )
+                salary_enabled = sponsor is not None
+            except Exception as exc:
+                log.warning("salary eligibility snapshot unavailable for %s: %s", user_id, exc)
+        salary_snapshot = {
+            "promoter_user_id": sponsor_id,
+            "enabled": salary_enabled,
+            "source": source,
+            "activated_at": datetime.now(timezone.utc),
+        }
     placement = await place_in_matrix(db, user_id, sponsor_id, level)
+    user_updates = {
+        "max_level": level,
+        "status": "active",
+        f"level_activated_at.{level}": datetime.now(timezone.utc),
+    }
+    if salary_snapshot is not None:
+        user_updates["promoter_salary_activation_snapshot"] = salary_snapshot
     await db.users.update_one(
         {"id": user_id},
-        {"$set": {"max_level": level, "status": "active", f"level_activated_at.{level}": datetime.now(timezone.utc)}},
+        {"$set": user_updates},
     )
     # Persist a full audit trail for every activation so operators can trace
     # back "how" and "when" any user reached a given level. Sources ending in
@@ -359,6 +403,22 @@ async def activate_level(db, user_id: str, level: int, source: str = "manual") -
         db, user_id, sponsor_id, placement.get("parent_id"), level,
         placement.get("is_spillover", False),
     )
+    if level == 1:
+        try:
+            from promoter_salary import record_paid_level1_sale
+            await record_paid_level1_sale(
+                db,
+                user_id,
+                source,
+                promoter_id=(salary_snapshot or {}).get("promoter_user_id"),
+                enabled_at_sale=(salary_snapshot or {}).get("enabled"),
+                sale_at=(salary_snapshot or {}).get("activated_at"),
+            )
+        except Exception as exc:
+            # Salary bookkeeping must not interrupt a successful activation or
+            # alter the existing commission path. A repeated activation callback
+            # retries this idempotent insert if the storage write was transient.
+            log.exception("salary sale recording failed for activated member %s: %s", user_id, exc)
     # cascade: maybe sponsor also auto-upgrades
     if sponsor_id:
         try:

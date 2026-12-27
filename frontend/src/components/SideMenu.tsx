@@ -1,6 +1,6 @@
 import { openWithdrawal } from "@/src/openWithdrawal";
 import { openAdminConsole } from "@/src/adminConsoleHost";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -11,12 +11,16 @@ import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { setAdminStepUpToken } from "@/src/api";
 
 export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { user, signOut } = useAuth();
+  const { user, signOut, refresh } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
   const [adminGateOpen, setAdminGateOpen] = useState(false);
   const levelTaps = useRef(0);
   const levelTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (visible) void refresh();
+  }, [visible, refresh]);
 
   const openAdminGate = () => {
     if (user?.role !== "admin") return;
@@ -69,6 +73,13 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
 
   const items: { icon: keyof typeof Ionicons.glyphMap; label: string; path: string; testID: string; color: string }[] = [
     { icon: "home", label: "menu.dashboard", path: "/(app)/dashboard", testID: "menu-dashboard", color: "#3B82F6" },
+    ...(user?.promoter_salary_enabled ? [{
+      icon: "cash-outline" as const,
+      label: "nav.salary",
+      path: "/(app)/salary",
+      testID: "menu-promoter-salary",
+      color: theme.colors.brandGold,
+    }] : []),
     { icon: "list", label: "menu.team_details", path: "/(app)/team-details", testID: "menu-team-details", color: theme.colors.warning },
     { icon: "person", label: "menu.profile", path: "/(app)/profile", testID: "menu-profile", color: "#0EA5E9" },
     { icon: "wallet", label: "menu.withdrawal_wallet", path: "/(app)/wallet", testID: "menu-wallet", color: "#A855F7" },

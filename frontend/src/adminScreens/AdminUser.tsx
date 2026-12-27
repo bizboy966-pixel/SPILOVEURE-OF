@@ -14,7 +14,7 @@ import { api } from "@/src/api";
 import { theme } from "@/src/theme";
 import { formatFCFA, formatDateTime } from "@/src/utils/format";
 
-type Section = "account" | "privileges" | "finance" | "network" | "level" | "history" | "notes" | "tree";
+type Section = "account" | "privileges" | "salary" | "finance" | "network" | "level" | "history" | "notes" | "tree";
 type AdminWalletMethod = "mobile" | "crypto";
 type PayoutCountry = { code: string; name: string; operators: { code: string; name: string }[] };
 type CountryOption = { code: string; name: string; flag?: string };
@@ -53,6 +53,7 @@ export default function ManageUser() {
   const [payoutCountries, setPayoutCountries] = useState<PayoutCountry[]>([]);
   const [walletCountryPickerOpen, setWalletCountryPickerOpen] = useState(false);
   const [walletSaving, setWalletSaving] = useState(false);
+  const [salarySaving, setSalarySaving] = useState(false);
   const [walletCatalogError, setWalletCatalogError] = useState("");
   const toggleExpand = (key: string) =>
     setExpandedWd((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -162,6 +163,39 @@ export default function ManageUser() {
     }
   };
 
+  const updateSalaryProgram = async (enabled: boolean) => {
+    if (salarySaving) return;
+    const prompt = enabled
+      ? "Activer le salaire promoteur pour cet utilisateur ?"
+      : "Désactiver le salaire promoteur ? Les périodes et paiements déjà enregistrés seront conservés.";
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      if (!window.confirm(prompt)) return;
+    } else {
+      const confirmed = await new Promise<boolean>((resolve) => Alert.alert(
+        "Confirmer",
+        prompt,
+        [{ text: "Annuler", style: "cancel", onPress: () => resolve(false) },
+          { text: "Confirmer", onPress: () => resolve(true) }],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      ));
+      if (!confirmed) return;
+    }
+    setSalarySaving(true);
+    try {
+      await api.put(`/admin/users/${id}/salary-program`, { enabled });
+      const message = enabled ? "Salaire promoteur activé." : "Salaire promoteur désactivé.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(message);
+      else Alert.alert("Succès", message);
+      await load();
+    } catch (e: any) {
+      const message = e?.detail || "Impossible de modifier le programme salaire.";
+      if (typeof window !== "undefined" && typeof window.alert === "function") window.alert(`❌ ${message}`);
+      else Alert.alert("Erreur", message);
+    } finally {
+      setSalarySaving(false);
+    }
+  };
+
   const saveWallet = async () => {
     if (!walletDraft.country || !walletDraft.full_name.trim()) {
       Alert.alert("Champs requis", "Le pays et le nom du titulaire sont obligatoires.");
@@ -214,6 +248,7 @@ export default function ManageUser() {
   const SECTIONS: { key: Section; label: string; icon: any; color: string }[] = [
     { key: "account", label: "Compte", icon: "person", color: theme.colors.primary },
     { key: "privileges", label: "Privilèges", icon: "shield", color: theme.colors.secondary },
+    { key: "salary", label: "Salaire", icon: "cash", color: theme.colors.brandGold },
     { key: "finance", label: "Finances", icon: "cash", color: theme.colors.success },
     { key: "network", label: "Réseau", icon: "git-network", color: "#A855F7" },
     { key: "level", label: "Niveaux", icon: "ribbon", color: theme.colors.warning },
@@ -313,6 +348,69 @@ export default function ManageUser() {
               <ActionBtn label="Marquer comme Promoteur" icon="star" color={theme.colors.secondary} onPress={() => doAction({ action: "make_promoter" }, "Marqué promoteur")} testID="priv-make-promo" />
             )}
           </Card>
+        )}
+
+        {section === "salary" && (
+          <>
+            <Card style={{ marginTop: 12 }}>
+              <Text style={styles.sectionTitle}>Programme Salaire</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+                <Text style={styles.meta}>Statut actuel</Text>
+                <Badge
+                  label={u.promoter_salary_enabled ? "ACTIVÉ" : "DÉSACTIVÉ"}
+                  color={u.promoter_salary_enabled ? theme.colors.success : theme.colors.textSecondary}
+                />
+              </View>
+              <Text style={styles.meta}>
+                150 FCFA par activation payée de Niveau 1 réalisée par un utilisateur inscrit directement.
+                Les commissions habituelles restent inchangées.
+              </Text>
+              {u.promoter_salary_enabled_at ? (
+                <View style={{ marginTop: 12 }}>
+                  <KV k="Dernière activation" v={`${formatDateTime(u.promoter_salary_enabled_at)} · ${u.promoter_salary_enabled_by || "Administrateur"}`} />
+                </View>
+              ) : null}
+              {u.promoter_salary_disabled_at ? (
+                <View style={{ marginTop: 4 }}>
+                  <KV k="Dernière désactivation" v={`${formatDateTime(u.promoter_salary_disabled_at)} · ${u.promoter_salary_disabled_by || "Administrateur"}`} />
+                </View>
+              ) : null}
+              <View style={{ height: 12 }} />
+              {u.promoter_salary_enabled ? (
+                <ActionBtn
+                  label={salarySaving ? "Désactivation…" : "Désactiver le salaire"}
+                  icon="pause-circle"
+                  color={theme.colors.warning}
+                  onPress={() => updateSalaryProgram(false)}
+                  testID="admin-salary-disable"
+                />
+              ) : (
+                <ActionBtn
+                  label={salarySaving ? "Activation…" : "Activer le salaire"}
+                  icon="play-circle"
+                  color={theme.colors.success}
+                  onPress={() => updateSalaryProgram(true)}
+                  testID="admin-salary-enable"
+                />
+              )}
+              <View style={{ height: 14 }} />
+              <Text style={styles.sectionTitle}>Journal des changements</Text>
+              {data.salary_events?.length ? data.salary_events.map((event: any) => (
+                <View
+                  key={event.id}
+                  style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}
+                  testID={`admin-salary-event-${event.id}`}
+                >
+                  <Text style={{ color: event.enabled ? theme.colors.success : theme.colors.warning, fontWeight: "800", fontSize: 12 }}>
+                    {event.enabled ? "Programme activé" : "Programme désactivé"}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {formatDateTime(event.changed_at)} · {event.admin_username || "Administrateur"}
+                  </Text>
+                </View>
+              )) : <Text style={styles.meta}>Aucun changement enregistré.</Text>}
+            </Card>
+          </>
         )}
 
         {section === "finance" && (

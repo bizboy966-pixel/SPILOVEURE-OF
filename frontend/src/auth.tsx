@@ -25,6 +25,7 @@ export type User = {
   total_earned: number;
   total_withdrawn: number;
   withdrawals_disabled?: boolean;
+  promoter_salary_enabled?: boolean;
   preferred_language?: "fr" | "en";
   created_at: string;
   auth_flow_version?: number;
