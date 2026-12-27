@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -34,6 +35,8 @@ type Formation = {
   audio_url?: string;
   server_video?: boolean;
   category?: string;
+  multi_part?: boolean;
+  parts?: { number: number; server_video?: boolean; video_url?: string }[];
 };
 
 async function openUrl(url: string) {
@@ -66,17 +69,19 @@ export default function FormationsScreen() {
   const [videoError, setVideoError] = useState("");
   const playerRequest = useRef(0);
   const items = catalog.userId === userId ? catalog.items : [];
+  const [courseId, setCourseId] = useState<string | null>(null);
+  const course = items.find((item) => item.id === courseId) || null;
 
-  const playServerVideo = async (item: Formation) => {
+  const playServerVideo = async (item: Formation, part?: number) => {
     const requestId = ++playerRequest.current;
-    setPlayer(item);
+    setPlayer(part ? { ...item, title: `${item.title} — Partie ${part}` } : item);
     setVideoSource("");
     setVideoError("");
     setVideoLoading(true);
     void setScreenProtection(true);
     try {
       const ticket = await api.get<{ url: string }>(
-        `/formations/${encodeURIComponent(item.id)}/video-ticket`,
+        `/formations/${encodeURIComponent(item.id)}/video-ticket${part ? `?part=${part}` : ""}`,
       );
       if (playerRequest.current === requestId) setVideoSource(resolveMediaUrl(ticket.url));
     } catch (error: any) {
@@ -202,10 +207,10 @@ export default function FormationsScreen() {
                 </View>
               </View>
 
-              {item.server_video ? (
+              {item.server_video || item.multi_part ? (
                 <TouchableOpacity
                   style={styles.followButton}
-                  onPress={() => playServerVideo(item)}
+                  onPress={() => item.multi_part ? setCourseId(item.id) : playServerVideo(item)}
                   testID={`formation-follow-${item.id}`}
                 >
                   <Ionicons name="play-circle" size={20} color="#fff" />
@@ -227,6 +232,36 @@ export default function FormationsScreen() {
           )}
         />
       )}
+
+      {/* Declared before the player so that the player opens on top of it. */}
+      <Modal visible={!!course} animationType="slide" onRequestClose={() => setCourseId(null)}>
+        <SafeAreaView style={styles.container} testID="formation-parts">
+          <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
+            <TouchableOpacity onPress={() => setCourseId(null)} style={styles.back} testID="formation-parts-back">
+              <Ionicons name="chevron-back" size={22} color="#fff" />
+            </TouchableOpacity>
+            <Text style={styles.title}>{course?.title}</Text>
+          </LinearGradient>
+          <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60 }}>
+            {course && !course.parts?.length ? (
+              <Text style={styles.offlineText}>Aucune partie disponible pour le moment.</Text>
+            ) : null}
+            {course?.parts?.map((part) => (
+              <View key={part.number} style={styles.card} testID={`formation-part-${part.number}`}>
+                <Text style={styles.cardTitle}>Partie {part.number}</Text>
+                <TouchableOpacity
+                  style={styles.followButton}
+                  onPress={() => part.server_video ? playServerVideo(course, part.number) : openUrl(part.video_url || "")}
+                  testID={`formation-part-follow-${part.number}`}
+                >
+                  <Ionicons name="play-circle" size={20} color="#fff" />
+                  <Text style={styles.followButtonTxt}>Suivre la formation</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
 
       <Modal
         visible={!!player}

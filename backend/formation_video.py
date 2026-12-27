@@ -21,6 +21,7 @@ def create_video_ticket(
     user_id: str,
     asset_id: str = "",
     filename: str = "",
+    part: int | None = None,
 ) -> str:
     import jwt
     from datetime import datetime, timedelta, timezone
@@ -33,6 +34,7 @@ def create_video_ticket(
             "formation_id": formation_id,
             "asset_id": asset_id,
             "filename": filename,
+            "part": part,
             "iat": now,
             "exp": now + timedelta(seconds=VIDEO_TICKET_TTL_SECONDS),
         },

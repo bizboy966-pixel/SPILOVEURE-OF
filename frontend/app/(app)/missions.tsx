@@ -17,7 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import { api, resolveMediaUrl } from "@/src/api";
+import { api, peek, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { useI18n } from "@/src/i18n";
 import { HttpLinkifiedText } from "@/src/components/HttpLinkifiedText";
@@ -482,14 +482,14 @@ function WithdrawModal({
 function MissionsPageInner() {
   const { t } = useI18n();
   const router = useRouter();
-  const [items, setItems] = useState<any[]>([]);
-  const [windowOpen, setWindowOpen] = useState(true);
-  const [message, setMessage] = useState("");
-  const [todayLabel, setTodayLabel] = useState<string>("");
+  const [items, setItems] = useState<any[]>(() => peek("/missions")?.items || []);
+  const [windowOpen, setWindowOpen] = useState<boolean>(() => !!(peek("/missions")?.window_open ?? true));
+  const [message, setMessage] = useState<string>(() => peek("/missions")?.message || "");
+  const [todayLabel, setTodayLabel] = useState<string>(() => peek("/missions")?.today_label || "");
   const [refreshing, setRefreshing] = useState(false);
-  const [wallets, setWallets] = useState<any>({ wallets: [], total: 0 });
-  const [withdrawals, setWithdrawals] = useState<any[]>([]);
-  const [history, setHistory] = useState<any[]>([]);
+  const [wallets, setWallets] = useState<any>(() => peek("/me/mission-wallets") || { wallets: [], total: 0 });
+  const [withdrawals, setWithdrawals] = useState<any[]>(() => peek("/me/mission-withdrawals")?.items || []);
+  const [history, setHistory] = useState<any[]>(() => peek("/me/mission-history")?.items || []);
   const [selectedWallet, setSelectedWallet] = useState<string | null>(null);
   const [tab, setTab] = useState<"missions" | "history">("missions");
 

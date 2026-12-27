@@ -4,7 +4,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "@/src/theme";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { Card } from "@/src/components/Card";
 import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
@@ -32,9 +32,9 @@ export default function LotteryPage() {
   const { t } = useI18n();
   const router = useRouter();
   const { refresh } = useAuth() as any;
-  const [enabled, setEnabled] = useState(true);
-  const [active, setActive] = useState<any>(null);
-  const [announced, setAnnounced] = useState<any>(null);
+  const [enabled, setEnabled] = useState<boolean>(() => !!(peek("/lottery/active")?.enabled ?? true));
+  const [active, setActive] = useState<any>(() => peek("/lottery/active")?.active || null);
+  const [announced, setAnnounced] = useState<any>(() => peek("/lottery/active")?.announced || null);
   const [joining, setJoining] = useState(false);
   const cd = useCountdown(active?.ends_at || null);
 

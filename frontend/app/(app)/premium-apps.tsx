@@ -8,7 +8,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
-import { api, resolveMediaUrl } from "@/src/api";
+import { api, peek, resolveMediaUrl } from "@/src/api";
 import { theme } from "@/src/theme";
 import { EmptySoon } from "@/src/components/EmptySoon";
 
@@ -51,8 +51,8 @@ async function openUrl(url: string) {
 
 export default function PremiumAppsScreen() {
   const router = useRouter();
-  const [items, setItems] = useState<App[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<App[]>(() => peek<App[]>("/premium-apps") || []);
+  const [loading, setLoading] = useState(() => !peek("/premium-apps"));
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {

@@ -300,12 +300,9 @@ async def _serve_upload(filename: str, request: Request):
         # Server-imported training videos must only be read through the
         # short-lived, range-enabled ticket route.
         if Path(filename).suffix.lower() in ALLOWED_VIDEO_EXT:
+            address = {"$regex": re.escape(f"/api/uploads/{filename}") + r"(?:\?.*)?$"}
             training_video = await db.formations.find_one(
-                {
-                    "video_url": {
-                        "$regex": re.escape(f"/api/uploads/{filename}") + r"(?:\?.*)?$",
-                    }
-                },
+                {"$or": [{"video_url": address}, {"parts.video_url": address}]},
                 {"_id": 1},
             )
             if training_video:

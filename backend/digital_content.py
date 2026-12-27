@@ -361,6 +361,11 @@ async def uploads_diagnostic(request: Request, _=Depends(require_admin)):
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
+class FormationPartIn(BaseModel):
+    video_url: Optional[str] = ""
+    video_asset_id: Optional[str] = ""
+
+
 class FormationIn(BaseModel):
     title: str
     description: Optional[str] = ""
@@ -370,6 +375,9 @@ class FormationIn(BaseModel):
     pdf_url: Optional[str] = ""
     audio_url: Optional[str] = ""
     category: Optional[str] = ""
+    # Multi-part course: one cover, one video per part, in order.
+    multi_part: bool = False
+    parts: List[FormationPartIn] = Field(default_factory=list, max_length=100)
     enabled: bool = True
     order: int = 0
 
@@ -453,6 +461,24 @@ def _safe_training_filename(filename: str) -> bool:
     )
 
 
+def _video_source(formation: dict, part: int | None) -> dict:
+    """The video fields to play: the course itself, or one numbered part."""
+    if not formation.get("multi_part"):
+        if part is not None:
+            raise HTTPException(404, "Cette formation n’a pas de parties.")
+        return formation
+    parts = formation.get("parts") or []
+    if part is None or not 1 <= part <= len(parts):
+        raise HTTPException(404, "Partie de formation introuvable.")
+    return parts[part - 1]
+
+
+def _public_video(source: dict) -> dict:
+    """What a member sees of a video: never the address of a server file."""
+    server = bool(source.get("video_asset_id") or _managed_video_filename(source.get("video_url")))
+    return {"server_video": server, "video_url": "" if server else (source.get("video_url") or "")}
+
+
 async def _crud_create(db, coll: str, payload: dict, admin: dict) -> dict:
     doc = {
         "id": str(uuid.uuid4()),
@@ -488,12 +514,16 @@ async def _crud_delete(db, coll: str, item_id: str) -> dict:
 async def list_formations(request: Request, user=Depends(get_current_user)):  # noqa: ARG001 — auth-gated
     rows = await _list(request.app.state.db, "formations", only_enabled=True)
     for row in rows:
-        row["server_video"] = bool(
-            row.get("video_asset_id") or _managed_video_filename(row.get("video_url"))
-        )
+        parts = row.pop("parts", None) or []
+        if row.get("multi_part"):
+            # Only parts that already have a video are listed; numbers are kept.
+            available = [{"number": number, **_public_video(part)}
+                         for number, part in enumerate(parts, start=1)]
+            row["parts"] = [p for p in available if p["server_video"] or p["video_url"]]
+            row.update(server_video=False, video_url="")
+        else:
+            row.update(_public_video(row))
         row.pop("video_asset_id", None)
-        if row["server_video"]:
-            row["video_url"] = ""
     return rows
 
 
@@ -502,6 +532,7 @@ async def get_formation_video_ticket(
     item_id: str,
     request: Request,
     user=Depends(get_current_user),
+    part: Optional[int] = None,
 ):
     db = request.app.state.db
     formation = await db.formations.find_one(
@@ -511,7 +542,8 @@ async def get_formation_video_ticket(
     if not formation:
         raise HTTPException(404, "Formation introuvable ou indisponible.")
 
-    asset_id = str(formation.get("video_asset_id") or "")
+    source = _video_source(formation, part)
+    asset_id = str(source.get("video_asset_id") or "")
     filename = ""
     if asset_id:
         media = await db.media_uploads.find_one(
@@ -521,7 +553,7 @@ async def get_formation_video_ticket(
         if not media or not _safe_training_filename(str(media.get("stored_as") or "")):
             raise HTTPException(404, "Vidéo de formation introuvable.")
     else:
-        filename = _managed_video_filename(formation.get("video_url"))
+        filename = _managed_video_filename(source.get("video_url"))
         if not filename or not _safe_training_filename(filename):
             raise HTTPException(404, "Cette formation ne contient pas de vidéo importée sur le serveur.")
 
@@ -530,6 +562,7 @@ async def get_formation_video_ticket(
         user_id=str(user.get("id") or ""),
         asset_id=asset_id,
         filename=filename,
+        part=part,
     )
     return {
         "url": (
@@ -555,9 +588,10 @@ async def stream_formation_video(
     if not formation:
         raise HTTPException(404, "Formation introuvable ou indisponible.")
 
+    source = _video_source(formation, claims.get("part"))
     asset_id = str(claims.get("asset_id") or "")
     if asset_id:
-        if str(formation.get("video_asset_id") or "") != asset_id:
+        if str(source.get("video_asset_id") or "") != asset_id:
             raise HTTPException(403, "La vidéo de cette formation a changé.")
         media = await db.media_uploads.find_one(
             {"id": asset_id, "protected_video": True, "storage_backend": "vps_volume"},
@@ -574,7 +608,7 @@ async def stream_formation_video(
         filename = str(claims.get("filename") or "")
         if (
             not _safe_training_filename(filename)
-            or _managed_video_filename(formation.get("video_url")) != filename
+            or _managed_video_filename(source.get("video_url")) != filename
         ):
             raise HTTPException(403, "La vidéo de cette formation a changé.")
         candidates = (
@@ -645,7 +679,12 @@ async def admin_create_formation(
 async def admin_update_formation(
     item_id: str, data: FormationIn, request: Request, admin=Depends(require_admin),  # noqa: ARG001
 ):
-    return await _crud_update(request.app.state.db, "formations", item_id, data.model_dump())
+    payload = data.model_dump()
+    # A client unaware of parts must not erase them.
+    for field in ("multi_part", "parts"):
+        if field not in data.model_fields_set:
+            payload.pop(field)
+    return await _crud_update(request.app.state.db, "formations", item_id, payload)
 
 
 @admin_router.delete("/formations/{item_id}")

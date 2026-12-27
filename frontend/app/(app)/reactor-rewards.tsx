@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
-import { api } from "@/src/api";
+import { api, peek } from "@/src/api";
 import { theme } from "@/src/theme";
 
 type Reward = {
@@ -91,7 +91,7 @@ function friendlyDate(iso: string): string {
 
 export default function ReactorRewards() {
   const router = useRouter();
-  const [data, setData] = useState<Payload | null>(null);
+  const [data, setData] = useState<Payload | null>(() => peek<Payload>("/me/reactor-rewards"));
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<FilterKey>("all");
 

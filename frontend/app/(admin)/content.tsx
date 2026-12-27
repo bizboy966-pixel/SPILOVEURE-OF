@@ -131,6 +131,76 @@ function ListEmpty({ icon, label }: { icon: keyof typeof Ionicons.glyphMap; labe
 }
 
 // ============================================================================
+// FORMATION PARTS
+// ============================================================================
+type FormationPart = { key?: string; video_url: string; video_asset_id?: string };
+
+const MAX_PARTS = 100;
+const hasVideo = (part: FormationPart) => !!(part.video_url || part.video_asset_id);
+const newPart = (): FormationPart => ({ key: Math.random().toString(36).slice(2), video_url: "", video_asset_id: "" });
+
+/** Changing the number adds empty parts or drops empty ones: never a video. */
+function resizeParts(parts: FormationPart[], count: number): FormationPart[] {
+  const next = parts.slice();
+  while (next.length < count) next.push(newPart());
+  while (next.length > count && !hasVideo(next[next.length - 1])) next.pop();
+  return next;
+}
+
+function PartsEditor({ parts, onChange }: {
+  parts: FormationPart[];
+  onChange: (update: (current: FormationPart[]) => FormationPart[]) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const setPart = (index: number, patch: Partial<FormationPart>) =>
+    onChange((current) => current.map((part, i) => i === index ? { ...part, ...patch } : part));
+
+  return (
+    <View>
+      <Text style={styles.lbl}>Nombre de parties</Text>
+      <TextInput
+        value={typed ?? (parts.length ? String(parts.length) : "")}
+        onChangeText={(text) => {
+          const digits = text.replace(/\D/g, "");
+          setTyped(digits);
+          const count = Math.min(MAX_PARTS, Number(digits));
+          if (count) onChange((current) => resizeParts(current, count));
+        }}
+        onBlur={() => setTyped(null)}
+        keyboardType="number-pad"
+        style={[styles.input, { marginBottom: 10 }]}
+        testID="formation-parts-count"
+      />
+      {parts.map((part, index) => (
+        <View key={part.key || index} style={styles.itemCard} testID={`formation-part-editor-${index + 1}`}>
+          <View style={styles.titleRow}>
+            <Text style={styles.itemTitle}>Partie {index + 1}{hasVideo(part) ? " ✅" : ""}</Text>
+            <TouchableOpacity
+              onPress={() => {
+                if (hasVideo(part) && !confirmWeb(`Retirer la partie ${index + 1} et sa vidéo ?`)) return;
+                onChange((current) => current.filter((_, i) => i !== index));
+              }}
+              testID={`formation-part-remove-${index + 1}`}
+            >
+              <Ionicons name="trash" size={16} color={theme.colors.danger} />
+            </TouchableOpacity>
+          </View>
+          <MediaUploader
+            kind="video"
+            url={part.video_url}
+            assetId={part.video_asset_id || ""}
+            protectedVideo
+            onChange={(u) => setPart(index, u ? { video_url: u, video_asset_id: "" } : { video_url: "" })}
+            onAssetIdChange={(id) => setPart(index, id ? { video_asset_id: id, video_url: "" } : { video_asset_id: "" })}
+            testID={`formation-part-upload-${index + 1}`}
+          />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// ============================================================================
 // FORMATIONS CRUD
 // ============================================================================
 type Formation = {
@@ -138,6 +208,7 @@ type Formation = {
   title: string; description: string;
   image_url: string; video_url: string; video_asset_id?: string; pdf_url: string; audio_url: string;
   category: string; enabled: boolean; order: number;
+  multi_part?: boolean; parts?: FormationPart[];
 };
 
 function FormationsCrud() {
@@ -149,6 +220,7 @@ function FormationsCrud() {
   const empty: Formation = useMemo(() => ({
     id: "", title: "", description: "", image_url: "", video_url: "",
     video_asset_id: "", pdf_url: "", audio_url: "", category: "", enabled: true, order: 0,
+    multi_part: false, parts: [],
   }), []);
 
   const load = useCallback(async () => {
@@ -165,6 +237,11 @@ function FormationsCrud() {
     if (!editing) return;
     if (!editing.title.trim()) {
       Alert.alert("Champs requis", "Le titre est obligatoire.");
+      return;
+    }
+    if (editing.multi_part && !editing.parts?.length) {
+      // Alert.alert does nothing on the web, where this screen is used.
+      window.alert("Indiquez le nombre de parties.");
       return;
     }
     try {
@@ -232,7 +309,12 @@ function FormationsCrud() {
                 {it.category ? <Text style={styles.category}>{it.category.toUpperCase()}</Text> : null}
                 {it.description ? <Text style={styles.itemBody} numberOfLines={2}>{it.description}</Text> : null}
                 <View style={styles.linksRow}>
-                  {it.video_url || it.video_asset_id ? <Mini icon="videocam" /> : null}
+                  {!it.multi_part && (it.video_url || it.video_asset_id) ? <Mini icon="videocam" /> : null}
+                  {it.multi_part ? (
+                    <Text style={styles.category}>
+                      {(it.parts || []).filter(hasVideo).length}/{it.parts?.length || 0} PARTIES
+                    </Text>
+                  ) : null}
                   {it.pdf_url ? <Mini icon="document-text" /> : null}
                   {it.audio_url ? <Mini icon="headset" /> : null}
                 </View>
@@ -264,28 +346,54 @@ function FormationsCrud() {
           <Field label="Catégorie" value={editing.category} onChangeText={(v) => setEditing({ ...editing, category: v })} placeholder="Ex: Trading, Marketing..." />
           <Field label="Image de couverture (URL)" value={editing.image_url} onChangeText={(v) => setEditing({ ...editing, image_url: v })} placeholder="https://..." keyboardType="url" />
           <MediaUploader kind="image" url={editing.image_url} onChange={(u) => setEditing({ ...editing, image_url: u })} testID="formation-image-upload" />
-          <Field
-            label="Vidéo (URL externe ou import sur le serveur)"
-            value={editing.video_url}
-            onChangeText={(v) => setEditing((current) => current
-              ? { ...current, video_url: v, video_asset_id: "" }
-              : current)}
-            placeholder="https://..."
-            keyboardType="url"
-          />
-          <MediaUploader
-            kind="video"
-            url={editing.video_url}
-            assetId={editing.video_asset_id || ""}
-            protectedVideo
-            onChange={(u) => setEditing((current) => current
-              ? { ...current, video_url: u, video_asset_id: u ? "" : current.video_asset_id }
-              : current)}
-            onAssetIdChange={(id) => setEditing((current) => current
-              ? { ...current, video_asset_id: id, video_url: id ? "" : current.video_url }
-              : current)}
-            testID="formation-video-upload"
-          />
+          <View style={styles.toggleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.lbl}>Multi-parties</Text>
+              <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>
+                {editing.multi_part ? "Activé : une vidéo par partie" : "Désactivé : une seule vidéo"}
+              </Text>
+            </View>
+            <Switch
+              value={!!editing.multi_part}
+              onValueChange={(v) => setEditing({ ...editing, multi_part: v })}
+              trackColor={{ true: theme.colors.success, false: theme.colors.border }}
+              thumbColor="#fff"
+              testID="formation-multipart"
+            />
+          </View>
+          {editing.multi_part ? (
+            <PartsEditor
+              parts={editing.parts || []}
+              onChange={(update) => setEditing((current) => current
+                ? { ...current, parts: update(current.parts || []) }
+                : current)}
+            />
+          ) : (
+            <>
+              <Field
+                label="Vidéo (URL externe ou import sur le serveur)"
+                value={editing.video_url}
+                onChangeText={(v) => setEditing((current) => current
+                  ? { ...current, video_url: v, video_asset_id: "" }
+                  : current)}
+                placeholder="https://..."
+                keyboardType="url"
+              />
+              <MediaUploader
+                kind="video"
+                url={editing.video_url}
+                assetId={editing.video_asset_id || ""}
+                protectedVideo
+                onChange={(u) => setEditing((current) => current
+                  ? { ...current, video_url: u, video_asset_id: u ? "" : current.video_asset_id }
+                  : current)}
+                onAssetIdChange={(id) => setEditing((current) => current
+                  ? { ...current, video_asset_id: id, video_url: id ? "" : current.video_url }
+                  : current)}
+                testID="formation-video-upload"
+              />
+            </>
+          )}
           <Text style={styles.helper}>Les vidéos sont transférées par blocs et peuvent reprendre après une coupure. Aucun plafond fixe : l’import dépend uniquement de l’espace disponible sur le serveur.</Text>
           <Field label="PDF (URL)" value={editing.pdf_url} onChangeText={(v) => setEditing({ ...editing, pdf_url: v })} placeholder="https://..." keyboardType="url" />
           <MediaUploader kind="pdf" url={editing.pdf_url} onChange={(u) => setEditing({ ...editing, pdf_url: u })} testID="formation-pdf-upload" />

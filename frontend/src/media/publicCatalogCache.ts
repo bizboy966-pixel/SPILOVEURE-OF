@@ -22,7 +22,7 @@ const CATALOG_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 type PersistedCatalog = { version: 1; savedAt: number; rows: unknown[] };
 
 const PUBLIC_FIELDS: Record<"ebooks" | "formations", string[]> = {
-  formations: ["id", "title", "description", "image_url", "video_url", "pdf_url", "audio_url", "category", "server_video"],
+  formations: ["id", "title", "description", "image_url", "video_url", "pdf_url", "audio_url", "category", "server_video", "multi_part"],
   ebooks: ["id", "title", "description", "image_url", "pdf_url"],
 };
 
@@ -56,11 +56,17 @@ function sanitizeRows(rows: unknown[], name: "ebooks" | "formations") {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
     const source = candidate as Record<string, unknown>;
     if (typeof source.id !== "string" || typeof source.title !== "string") return [];
-    const row: Record<string, string | boolean> = {};
+    const row: Record<string, unknown> = {};
     for (const field of allowed) {
       const value = source[field];
       if (typeof value === "string") row[field] = value;
-      else if (field === "server_video" && typeof value === "boolean") row[field] = value;
+      else if ((field === "server_video" || field === "multi_part") && typeof value === "boolean") row[field] = value;
+    }
+    if (name === "formations" && Array.isArray(source.parts)) {
+      row.parts = source.parts.flatMap((part: any) => typeof part?.number === "number"
+        ? [{ number: part.number, server_video: part.server_video === true,
+             video_url: typeof part.video_url === "string" ? part.video_url : "" }]
+        : []);
     }
     return [row];
   });

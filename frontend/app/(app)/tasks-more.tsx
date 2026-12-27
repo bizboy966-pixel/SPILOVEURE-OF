@@ -8,7 +8,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { theme } from "@/src/theme";
-import { api, resolveMediaUrl } from "@/src/api";
+import { api, peek, resolveMediaUrl } from "@/src/api";
 import { useI18n } from "@/src/i18n";
 import { useFeatures } from "@/src/features";
 import { BottomNav } from "@/src/components/BottomNav";
@@ -33,9 +33,9 @@ export default function TasksMoreScreen() {
   const { task: focusTaskId } = useLocalSearchParams<{ task?: string }>();
   const [focus, setFocus] = useState<{ available: boolean; message: string } | null>(null);
   const { features } = useFeatures();
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [challenge, setChallenge] = useState<CurrentChallenge | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [tasks, setTasks] = useState<any[]>(() => peek("/special-tasks")?.items || []);
+  const [challenge, setChallenge] = useState<CurrentChallenge | null>(() => peek<CurrentChallenge>("/challenges/current"));
+  const [loading, setLoading] = useState(() => !peek("/special-tasks"));
 
   // ── Screenshot-proof modal state (same as the historical tasks.tsx) ──
   const [proofTask, setProofTask] = useState<any | null>(null);
