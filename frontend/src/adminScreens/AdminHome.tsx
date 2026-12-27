@@ -1,3 +1,4 @@
+import { isAdminConsoleHost } from "@/src/adminConsoleHost";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, FlatList, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, TextInput, TouchableOpacity, useWindowDimensions, type DimensionValue,
@@ -613,6 +614,11 @@ export default function AdminHome() {
         refreshing={refreshing}
         onBack={() => {
           if (tab !== "dashboard") { setTab("dashboard"); return; }
+          // The console address only serves the panel: the member side is on the main site.
+          if (Platform.OS === "web" && typeof window !== "undefined" && isAdminConsoleHost(window.location.hostname)) {
+            window.location.assign("https://spiloveure.org/dashboard");
+            return;
+          }
           router.replace("/(app)/dashboard" as any);
         }}
         onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}

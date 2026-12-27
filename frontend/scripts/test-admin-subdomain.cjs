@@ -98,7 +98,6 @@ const caddy = read("deploy/hostinger/Caddyfile");
 const backendExample = read("deploy/hostinger/backend.env.example");
 const backendAuth = read("backend/auth.py");
 const backendLogin = read("backend/account_login.py");
-const adminConsole = read("backend/admin_console.py");
 const corsPolicy = read("backend/cors_policy.py");
 const messenger = read("backend/messenger.py");
 
@@ -127,8 +126,9 @@ assert.match(api, /export function getApiBaseUrl/);
 assert.match(bottomNav, /getApiBaseUrl\(\)/);
 assert.match(bottomNav, /getUserSubdomainRedirectUrl\(window\.location\.href, CHAT_SUBDOMAIN_HOST, route\)/);
 assert.doesNotMatch(bottomNav, /process\.env\.EXPO_PUBLIC_BACKEND_URL/);
-assert.doesNotMatch(sideMenu, /AdminTwoFactorGate|menu-admin-level-trigger/);
-assert.match(rootLayout, /segments\[0\] === "\(admin\)" && !onAdminConsole/);
+// The panel opens from the member menu on the main site, behind the second factor.
+assert.match(sideMenu, /menu-admin-level-trigger/);
+assert.match(sideMenu, /<AdminTwoFactorGate/);
 assert.match(adminEntry, /user\.role !== "admin"/);
 assert.match(adminEntry, /<AdminTwoFactorGate/);
 assert.match(adminEntry, /setAdminStepUpToken\(token, expiresIn\)/);
@@ -139,9 +139,8 @@ assert.match(backendExample, /CORS_ORIGINS=https:\/\/spiloveure\.org,https:\/\/a
 assert.match(corsPolicy, /def user_app_origins/);
 assert.match(corsPolicy, /ADMIN_CONSOLE_ORIGIN_HOST = "adminbiz\.spiloveure\.org"/);
 assert.match(messenger, /is_user_app_origin\(origin\)/);
-assert.match(backendLogin, /user\.get\("role"\) == "admin" and not is_admin_console_request\(request, require_origin=True\)/);
-assert.match(adminConsole, /ADMIN_CONSOLE_HOSTNAME = "adminbiz\.spiloveure\.org"/);
-assert.match(backendAuth, /user\.get\("role"\) == "admin" and not is_admin_console_request\(request\)/);
+assert.doesNotMatch(backendLogin, /is_admin_console_request/);
+assert.doesNotMatch(backendAuth, /is_admin_console_request/);
 assert.match(backendAuth, /if user\.get\("role"\) != "admin":/);
 assert.match(backendAuth, /if not mfa or not mfa\.get\("totp_enabled"\):/);
 assert.match(backendAuth, /if not x_admin_step_up:/);

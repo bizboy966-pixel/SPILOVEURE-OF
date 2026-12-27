@@ -6,14 +6,13 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
-test("main app menu no longer opens the admin panel", () => {
+test("admin panel is hidden from Options and reached through the level trigger", () => {
   const menu = read("src/components/SideMenu.tsx");
   assert.doesNotMatch(menu, /testID="menu-admin"/);
   assert.doesNotMatch(menu, /t\("menu\.admin"\)/);
-  assert.doesNotMatch(menu, /menu-admin-level-trigger|AdminTwoFactorGate|setAdminStepUpToken/);
-  const entry = read("app/admin-entry.tsx");
-  assert.match(entry, /<AdminTwoFactorGate/);
-  assert.match(entry, /setAdminStepUpToken\(token, expiresIn\)/);
+  assert.match(menu, /testID="menu-admin-level-trigger"/);
+  assert.match(menu, /levelTaps\.current >= 4/);
+  assert.match(menu, /<AdminTwoFactorGate/);
 });
 
 test("the verification modal supports setup, TOTP and one-time backup codes", () => {
@@ -24,17 +23,15 @@ test("the verification modal supports setup, TOTP and one-time backup codes", ()
   assert.match(modal, /Copier les codes/);
 });
 
-test("admin entry uses the subdomain and still requires a step-up token", () => {
+test("admin entry redirects to the main dashboard until a step-up token exists", () => {
   const layout = read("app/(admin)/_layout.tsx");
   const login = read("app/(auth)/login.tsx");
   const rootRoute = read("app/index.tsx");
-  const rootLayout = read("app/_layout.tsx");
   const appLayout = read("app/(app)/_layout.tsx");
   assert.match(layout, /getAdminStepUpToken/);
   assert.match(layout, /else if \(!hasStepUp\) router\.replace\("\/\(app\)\/dashboard"\)/);
-  assert.match(login, /isAdminConsoleHost\(hostname\) \? "\/admin-entry" : "\/\(app\)\/dashboard"/);
-  assert.match(rootRoute, /user\.role === "admin"\) router\.replace\("\/\(auth\)\/login"/);
-  assert.match(rootLayout, /segments\[0\] === "\(admin\)" && !onAdminConsole/);
+  assert.match(login, /userDestination \|\| "\/\(app\)\/dashboard"/);
+  assert.match(rootRoute, /router\.replace\("\/\(app\)\/dashboard" as any\)/);
   assert.match(appLayout, /user\.role === "admin"\) return false/);
   assert.match(appLayout, /user\.role !== "admin" && user\.auth_flow_version/);
 });

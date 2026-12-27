@@ -5,9 +5,7 @@ import re
 
 from fastapi import HTTPException
 
-from admin_handoff import from_main_site, start_handoff
 from auth import create_access_token, verify_password
-from admin_console import ADMIN_CONSOLE_ONLY_MESSAGE, is_admin_console_request
 from identity_core import digest, now, rate_limit
 from identity_policy import main_ready
 from models import TokenOut
@@ -144,9 +142,6 @@ async def login_account(data, request):
         await _check_login_limits(db, failure_keys)
         await _record_invalid_login(db, failure_keys)
     user = matching_users[0]
-    admin_elsewhere = user.get("role") == "admin" and not is_admin_console_request(request, require_origin=True)
-    if admin_elsewhere and not from_main_site(request):
-        raise HTTPException(403, ADMIN_CONSOLE_ONLY_MESSAGE)
     # A successful password must not be blocked by stale failed-attempt state,
     # whether previous attempts used email, username, or phone.
     await _clear_login_failures(
@@ -154,8 +149,6 @@ async def login_account(data, request):
     )
     if user.get("status") == "banned":
         raise HTTPException(403, "Compte banni.")
-    if admin_elsewhere:
-        return await start_handoff(db, user)
     scope = "main_onboarding" if user.get("auth_flow_version") == 2 and not main_ready(user) else None
     token = create_access_token(user["id"], user.get("role", "user"), scope=scope, auth_version=user.get("auth_version", 0))
     user.pop("password_hash", None)

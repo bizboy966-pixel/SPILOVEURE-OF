@@ -68,10 +68,6 @@ export default function RootLayout() {
     }
 
     const onAdminConsole = isAdminConsoleHost(window.location.hostname);
-    if (segments[0] === "(admin)" && !onAdminConsole) {
-      router.replace("/(auth)/login" as any);
-      return;
-    }
     // The index screen performs its own redirect.
     if (!onAdminConsole || segments.length === 0) return;
     if (isAllowedAdminConsoleRoute(segments)) return;

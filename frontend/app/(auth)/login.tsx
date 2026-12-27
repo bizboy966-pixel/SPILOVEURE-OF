@@ -44,7 +44,7 @@ export default function Login() {
     setErr(null);
     setLoading(true);
     try {
-      if (await signIn(email.trim(), password) === "redirecting") return;
+      await signIn(email.trim(), password);
       await api.get("/auth/me");
       armWelcomeSplash();
       const hostname = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hostname : "";

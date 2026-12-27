@@ -37,7 +37,7 @@ type Ctx = {
   user: User | null;
   loading: boolean;
   authSuccessId: number;
-  signIn: (identifier: string, password: string) => Promise<void | "redirecting">;
+  signIn: (identifier: string, password: string) => Promise<void>;
   signUp: (payload: any) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -170,17 +170,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = async (identifier: string, password: string) => {
     setAdminStepUpToken(null);
-    const r = await api.post<{ access_token: string; user: User; admin_redirect?: string }>(
+    const r = await api.post<{ access_token: string; user: User }>(
       "/auth/login",
       { identifier, password },
       { auth: false }
     );
-    // An administrator signing in on the main site gets no session here: the
-    // console takes over with a single-use cookie set by the server.
-    if (r.admin_redirect && typeof window !== "undefined") {
-      window.location.assign(r.admin_redirect);
-      return "redirecting" as const;
-    }
     setAuthToken(r.access_token); // sync update BEFORE any subsequent request
     await storage.secureSet("auth_token", r.access_token);
     setSharedToken(r.access_token);
