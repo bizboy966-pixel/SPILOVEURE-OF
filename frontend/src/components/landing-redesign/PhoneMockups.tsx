@@ -92,7 +92,7 @@ export function DashboardMockup({ t, compact }: { t: Translate; compact: boolean
         </View>
         <View style={styles.dashBrandText}>
           <Text style={styles.dashBrandName}>SPILOVEURE</Text>
-          <Text style={styles.dashBrandSub}>Affiliate System</Text>
+          <Text style={styles.dashBrandSub}>Système de vente digitale</Text>
         </View>
         <Ionicons name="notifications-outline" size={15} color="#243957" />
       </View>

@@ -582,6 +582,16 @@ async def team_levels_view(request: Request, user=Depends(get_current_user)):
     return {"levels": await team_by_level(request.app.state.db, user["id"])}
 
 
+@api.get("/team/search")
+async def team_search(
+    request: Request,
+    q: str = Query("", max_length=120),
+    user=Depends(get_current_user),
+):
+    from team_levels import search_team
+    return {"members": await search_team(request.app.state.db, user["id"], q)}
+
+
 @api.get("/team/details")
 async def team_details(
     request: Request,
@@ -1795,6 +1805,17 @@ async def my_transactions(request: Request, user=Depends(get_current_user)):
     return await _build_transaction_history(db, user["id"])
 
 
+TASK_ACTION_LABELS = {
+    "like": "J’aime", "comment": "Commentaire", "share": "Partage",
+    "follow": "Abonnement", "subscribe": "Abonnement", "view": "Visionnage",
+    "join": "Adhésion", "install": "Installation",
+}
+MISSION_TYPE_LABELS = {
+    "youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram",
+    "facebook": "Facebook", "questionnaire": "questionnaire",
+}
+
+
 async def _build_transaction_history(db, user_id: str) -> list[dict]:
     """Shared helper used by /transactions and /admin/users/{id}/transactions."""
     out: list[dict] = []
@@ -1838,25 +1859,36 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
             (from_user_exists and from_sponsor_id == user_id)
             or (not from_user_exists and level == 1 and kind in ("direct", "spillover_sponsor"))
         )
-        if kind == "lottery_win":
+        tx_type = f"commission_{kind}"
+        ref = from_uid
+        if kind == "special_task_reward":
+            task = c.get("meta") or {}
+            action = str(task.get("action_type") or "")
+            label = " ".join(part for part in (
+                "Tâche spéciale —", TASK_ACTION_LABELS.get(action, action),
+                str(task.get("network") or "").capitalize(),
+            ) if part)
+            # A task reward is not a commission: it is listed with the tasks.
+            tx_type, ref, from_uid, from_username = "mission", task.get("task_id"), None, None
+        elif kind == "lottery_win":
             label = "Gain Loterie"
         elif kind == "lottery_entry":
             label = "Participation Loterie"
         elif kind == "lottery_loss":
             label = "Perte Loterie"
         elif is_direct_sponsor:
-            label = "Vente niveau 1"
+            label = "Commission — Vente niveau 1"
         elif level:
-            label = f"Vente niveau {level}"
+            label = f"Commission — Vente niveau {level}"
         else:
-            label = "Vente"
+            label = "Commission — Vente"
         out.append({
-            "type": f"commission_{kind}",
+            "type": tx_type,
             "status": "completed",
             "amount": float(c.get("amount", 0) or 0),
             "fee": None, "net": None, "currency": "XOF",
             "label": label,
-            "ref": from_uid,
+            "ref": ref,
             "date": c.get("created_at"),
             "from_user_id": from_uid,
             "from_username": from_username,
@@ -1967,6 +1999,47 @@ async def _build_transaction_history(db, user_id: str) -> list[dict]:
             })
     except Exception:
         pass
+
+    # Daily paid tasks (videos and questionnaire)
+    completions = await db.mission_completions.find(
+        {"user_id": user_id}, {"_id": 0},
+    ).sort("completed_at", -1).limit(1000).to_list(1000)
+    titles = {}
+    mission_ids = list({m["mission_id"] for m in completions if m.get("mission_id")})
+    if mission_ids:
+        async for mission in db.missions.find(
+            {"id": {"$in": mission_ids}}, {"_id": 0, "id": 1, "title": 1},
+        ):
+            titles[mission["id"]] = mission.get("title")
+    for done in completions:
+        kind_label = MISSION_TYPE_LABELS.get(done.get("mission_type"), "rémunérée")
+        title = titles.get(done.get("mission_id"))
+        out.append({
+            "type": "mission",
+            "status": "completed",
+            "amount": float(done.get("reward", 0) or 0),
+            "fee": None, "net": None, "currency": "XOF",
+            "label": f"Tâche {kind_label}" + (f" — {title}" if title else ""),
+            "ref": done.get("id"),
+            "date": done.get("completed_at"),
+            "meta": {"mission_id": done.get("mission_id"), "mission_type": done.get("mission_type")},
+        })
+
+    # Advertising tasks (like, comment, share); unpaid reservations are ignored.
+    async for reward in db.ads_reactor_rewards.find(
+        {"user_id": user_id, "status": {"$ne": "pending"}}, {"_id": 0},
+    ).sort("created_at", -1).limit(1000):
+        action = str(reward.get("action") or "")
+        out.append({
+            "type": "mission",
+            "status": "completed",
+            "amount": float(reward.get("amount", 0) or 0),
+            "fee": None, "net": None, "currency": "XOF",
+            "label": f"Tâche publicité — {TASK_ACTION_LABELS.get(action, action)}",
+            "ref": reward.get("id"),
+            "date": reward.get("created_at"),
+            "meta": {"ad_id": reward.get("ad_id"), "action": action},
+        })
 
     # Mission rewards (paid missions module, isolated wallet)
     try:

@@ -15,7 +15,7 @@ import { NavigationTransitionProvider } from "@/src/messenger/NavigationTransiti
 import { api } from "@/src/api";
 import { BottomNavClearanceProvider } from "@/src/components/BottomNavClearance";
 import { chatOpensInPlace } from "@/src/messenger/chatOrigin";
-import { buildRoute, getUserSubdomainHostForRoute, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
+import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, WITHDRAWAL_SUBDOMAIN_HOST, getUserSubdomainRedirectUrl } from "@/src/siteSubdomainRouting";
 
 /**
  * v27c (2026-02-14) — activation flow rétabli.
@@ -39,6 +39,23 @@ const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "profile",
 ]);
 
+/** Download the site's program from another of our addresses, once. */
+function prefetchAddress(currentUrl: string, targetHost: string) {
+  if ((navigator as any).connection?.saveData) return;
+  const home = getUserSubdomainRedirectUrl(currentUrl, targetHost, "/");
+  if (!home) return;
+  for (const script of Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"))) {
+    const source = new URL(script.src);
+    if (source.origin !== window.location.origin || !source.pathname.startsWith("/_expo/")) continue;
+    const href = new URL(source.pathname, home).href;
+    if (document.head.querySelector(`link[href="${href}"]`)) continue;
+    const link = document.createElement("link");
+    link.rel = "prefetch";
+    link.href = href;
+    document.head.appendChild(link);
+  }
+}
+
 export default function AppLayout() {
   const { user, loading } = useAuth();
   const { lang, setLang, ready: languageReady, hasLocalPreference } = useI18n();
@@ -46,7 +63,7 @@ export default function AppLayout() {
   const segments = useSegments() as string[];
   const route = buildRoute(usePathname(), useGlobalSearchParams());
   const [communityDone, setCommunityDone] = useState(false);
-  const [announcementsDone, setAnnouncementsDone] = useState(false);
+  const [loginNoticesDone, setAnnouncementsDone] = useState(false);
   const [payChatStatus, setPayChatStatus] = useState<"idle" | "checking" | "done">("idle");
 
   const isPending = useMemo(() => {
@@ -84,6 +101,13 @@ export default function AppLayout() {
     ? getUserSubdomainRedirectUrl(window.location.href, subdomainTargetHost, route)
     : null;
 
+  // chat.* and retrait.* are reached by an action, and load the site again:
+  // nothing may come in front of what was asked, so no pop-up is opened there.
+  const quietAddress = Platform.OS === "web" && typeof window !== "undefined"
+    && process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1"
+    && !!getUserSubdomainDestination(window.location.hostname);
+  const announcementsDone = loginNoticesDone || quietAddress;
+
   useEffect(() => {
     if (!subdomainRedirectUrl || typeof window === "undefined") return;
     window.location.replace(subdomainRedirectUrl);
@@ -111,6 +135,16 @@ export default function AppLayout() {
   }, [loading, user, currentSeg, router]);
   const shouldBounceToPay = inAppGroup &&
     !loading && !!user && isPending && !isMessenger && !PENDING_ALLOWED_SEGMENTS.has(currentSeg);
+
+  // retrait.* is another address, so the browser loads the site again there.
+  // Fetch its program while the member reads the dashboard: same site, so the
+  // copy is reused when "Retrait" is tapped.
+  useEffect(() => {
+    if (!user?.id || !isActivated || !isDashboard) return;
+    if (Platform.OS !== "web" || process.env.EXPO_PUBLIC_CAPACITOR_NATIVE === "1") return;
+    const timer = setTimeout(() => prefetchAddress(window.location.href, WITHDRAWAL_SUBDOMAIN_HOST), 2500);
+    return () => clearTimeout(timer);
+  }, [user?.id, isActivated, isDashboard]);
 
   // Load the most visited pages ahead of the first tap.
   useEffect(() => {
@@ -173,16 +207,18 @@ export default function AppLayout() {
               <Stack screenOptions={{ headerShown: false }} />
               {user && inAppGroup && (
                 <>
-                  <LoginAnnouncementPopup
-                    key={user.id}
-                    userId={user.id}
-                    onDone={() => setAnnouncementsDone(true)}
-                  />
-                  {!isMessenger && announcementsDone && (
+                  {!quietAddress && (
+                    <LoginAnnouncementPopup
+                      key={user.id}
+                      userId={user.id}
+                      onDone={() => setAnnouncementsDone(true)}
+                    />
+                  )}
+                  {!quietAddress && !isMessenger && announcementsDone && (
                     <PwaLoginInstallPrompt />
                   )}
-                  {!isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
-                  {!isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
+                  {!quietAddress && !isMessenger && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
+                  {!quietAddress && !isMessenger && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
                   {!isMessenger && announcementsDone && <NotificationToaster />}
                   {!isMessenger && announcementsDone && <PushBootstrap />}
                   {isDashboard && isActivated && <TelegramFab />}

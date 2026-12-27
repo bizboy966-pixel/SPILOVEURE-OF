@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View,
+  ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
@@ -15,7 +15,7 @@ import { formatDate } from "@/src/utils/format";
 
 type Member = {
   id: string; username?: string; full_name?: string; phone?: string; email?: string;
-  country?: string; active: boolean; created_at?: string;
+  country?: string; active: boolean; created_at?: string; level?: number;
 };
 type Level = { level: number; members: Member[]; total: number; active: number; inactive: number };
 type Status = "all" | "active" | "inactive";
@@ -42,8 +42,26 @@ export function TeamLevels({ details = false }: { details?: boolean }) {
   useEffect(() => { void load(); }, [load]);
   useLiveRefresh(fetchLevels, 15000);
 
+  // The server searches: full e-mails and numbers never reach the screen.
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<{ query: string; members: Member[] | null } | null>(null);
+  const searching = details && !!query.trim();
+  useEffect(() => {
+    const text = query.trim();
+    if (!text) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api.get<{ members: Member[] }>(`/team/search?q=${encodeURIComponent(text)}`)
+        .then((r) => { if (live) setResult({ query: text, members: r.members }); })
+        .catch(() => { if (live) setResult({ query: text, members: null }); });
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [query]);
+  const answer = result?.query === query.trim() ? result : null;
+
   const current = levels?.find((row) => row.level === selected);
-  const visible = (current?.members || []).filter(
+  // A search looks at the three levels, active or not.
+  const visible = searching ? answer?.members || [] : (current?.members || []).filter(
     (member) => status === "all" || member.active === (status === "active"),
   );
 
@@ -58,7 +76,7 @@ export function TeamLevels({ details = false }: { details?: boolean }) {
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.title}>{details ? "Détails d’équipe" : "Mon équipe"}</Text>
-        <Text style={styles.subtitle}>Vente à 3 niveaux</Text>
+        <Text style={styles.subtitle}>Vente sur trois niveaux</Text>
       </LinearGradient>
 
       <ScrollView
@@ -76,7 +94,7 @@ export function TeamLevels({ details = false }: { details?: boolean }) {
               testID={`team-level-${number}`}
             >
               <View style={styles.levelHead}>
-                <Text style={styles.levelName}>Équipe niveau {number}</Text>
+                <Text style={styles.levelName}>Vente niveau {number}</Text>
                 <Text style={styles.levelTotal}>{row?.total ?? "…"}</Text>
               </View>
               <Text style={styles.levelCounts}>
@@ -88,29 +106,68 @@ export function TeamLevels({ details = false }: { details?: boolean }) {
           );
         })}
 
-        <View style={styles.filters}>
-          {(Object.keys(STATUS_LABELS) as Status[]).map((key) => (
-            <TouchableOpacity
-              key={key}
-              style={[styles.filter, status === key && styles.filterOn]}
-              onPress={() => setStatus(key)}
-              testID={`team-filter-${key}`}
-            >
-              <Text style={[styles.filterText, status === key && { color: "#fff" }]}>{STATUS_LABELS[key]}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {!current && !failed ? <ActivityIndicator size="large" color={theme.colors.primary} /> : null}
-        {!current && failed ? (
-          <Text style={styles.empty}>Impossible de charger votre équipe. Tirez pour réessayer.</Text>
+        {details ? (
+          <View style={styles.search}>
+            <Ionicons name="search" size={18} color={theme.colors.textSecondary} />
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Nom d’utilisateur, e-mail ou téléphone"
+              placeholderTextColor={theme.colors.textSecondary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              testID="team-search"
+            />
+            {query ? (
+              <TouchableOpacity onPress={() => setQuery("")} accessibilityLabel="Effacer la recherche" testID="team-search-clear">
+                <Ionicons name="close-circle" size={18} color={theme.colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
         ) : null}
-        {current && !visible.length ? <Text style={styles.empty}>Aucun membre dans cette liste.</Text> : null}
+
+        {searching ? (
+          <>
+            {!answer ? <ActivityIndicator color={theme.colors.primary} /> : null}
+            {answer && !answer.members ? (
+              <Text style={styles.empty}>Recherche impossible. Vérifiez votre connexion.</Text>
+            ) : null}
+            {answer?.members && !answer.members.length ? (
+              <Text style={styles.empty}>
+                Aucun membre trouvé. Pour un e-mail ou un téléphone, saisissez-le en entier.
+              </Text>
+            ) : null}
+          </>
+        ) : (
+          <>
+          <View style={styles.filters}>
+            {(Object.keys(STATUS_LABELS) as Status[]).map((key) => (
+              <TouchableOpacity
+                key={key}
+                style={[styles.filter, status === key && styles.filterOn]}
+                onPress={() => setStatus(key)}
+                testID={`team-filter-${key}`}
+              >
+                <Text style={[styles.filterText, status === key && { color: "#fff" }]}>{STATUS_LABELS[key]}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {!current && !failed ? <ActivityIndicator size="large" color={theme.colors.primary} /> : null}
+          {!current && failed ? (
+            <Text style={styles.empty}>Impossible de charger votre équipe. Tirez pour réessayer.</Text>
+          ) : null}
+          {current && !visible.length ? <Text style={styles.empty}>Aucun membre dans cette liste.</Text> : null}
+          </>
+        )}
 
         {visible.map((member) => (
           <Card key={member.id} style={styles.member} testID={`team-member-${member.id}`}>
             <View style={styles.levelHead}>
-              <Text style={styles.memberName}>@{member.username || "—"}</Text>
+              <Text style={styles.memberName}>
+                @{member.username || "—"}{searching && member.level ? ` · Vente niveau ${member.level}` : ""}
+              </Text>
               <Text style={{ color: member.active ? theme.colors.success : theme.colors.danger, fontWeight: "700" }}>
                 {member.active ? "Actif" : "Inactif"}
               </Text>
@@ -157,6 +214,8 @@ const styles = StyleSheet.create({
   filter: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
   filterOn: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
   filterText: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
+  search: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+  searchInput: { flex: 1, paddingVertical: 12, fontSize: 13, color: theme.colors.textPrimary },
   empty: { textAlign: "center", color: theme.colors.textSecondary, marginTop: 20 },
   member: { marginBottom: 0 },
   memberName: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },

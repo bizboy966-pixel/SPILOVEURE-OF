@@ -73,7 +73,7 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, new_uid, level=1, kind="spillover_sponsor")
     history = await _build_transaction_history(db, sponsor_id)
     labels = _mlm_labels(history)
-    assert labels == ["Vente niveau 1", "Vente niveau 1"], labels
+    assert labels == ["Commission — Vente niveau 1", "Commission — Vente niveau 1"], labels
     assert not any(j in l for l in labels for j in ("Spillover", "Parrain", "Bénéficiaire"))
     print("  ✅ PASS")
 
@@ -88,7 +88,7 @@ async def run_tests():
     await _seed_commission(db, root, child, level=2, kind="spillover_beneficiary")
     history = await _build_transaction_history(db, root)
     labels = _mlm_labels(history)
-    assert labels == ["Vente niveau 2"], labels
+    assert labels == ["Commission — Vente niveau 2"], labels
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)
@@ -101,7 +101,7 @@ async def run_tests():
     await _seed_commission(db, sponsor_id, ghost_uid, level=3, kind="spillover_beneficiary")
     history = await _build_transaction_history(db, sponsor_id)
     labels = sorted(_mlm_labels(history))
-    assert labels == ["Vente niveau 1", "Vente niveau 1", "Vente niveau 3"], labels
+    assert labels == ["Commission — Vente niveau 1", "Commission — Vente niveau 1", "Commission — Vente niveau 3"], labels
     print("  ✅ PASS")
 
     print("\n" + "=" * 70)
