@@ -22,7 +22,7 @@ import re
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
-ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "app" / "(admin)" / "index.tsx"
+ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "src" / "adminScreens" / "AdminHome.tsx"
 
 
 def test_admin_stats_includes_completed_in_total():
@@ -62,7 +62,7 @@ def test_admin_ui_validated_tab_includes_completed():
 
 def test_moneyfusion_mismatch_is_explained_in_admin_and_user_withdrawal_history():
     admin_src = ADMIN_UI.read_text()
-    user_src = (ADMIN_UI.parents[1] / "(app)" / "withdrawal.tsx").read_text()
+    user_src = (ADMIN_UI.parents[2] / "app" / "(app)" / "withdrawal.tsx").read_text()
     assert 'w.gateway_reconciliation_status === "required"' in admin_src
     assert "Rapprochement manuel requis" in admin_src
     assert "Non réglé — contrôler l’écart avant toute décision" in admin_src

@@ -18,7 +18,7 @@ Fixes v27ai :
 import re
 from pathlib import Path
 
-ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "app" / "(admin)" / "index.tsx"
+ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "src" / "adminScreens" / "AdminHome.tsx"
 
 
 def test_action_fn_supports_auto_switch():

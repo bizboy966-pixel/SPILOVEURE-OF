@@ -4,9 +4,9 @@ const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 
-const adminPath = path.join(__dirname, "../app/(admin)/index.tsx");
-const missionsPath = path.join(__dirname, "../app/(admin)/missions.tsx");
-const paymentsPath = path.join(__dirname, "../app/(admin)/payments.tsx");
+const adminPath = path.join(__dirname, "../src/adminScreens/AdminHome.tsx");
+const missionsPath = path.join(__dirname, "../src/adminScreens/AdminMissions.tsx");
+const paymentsPath = path.join(__dirname, "../src/adminScreens/AdminPayments.tsx");
 const admin = fs.readFileSync(adminPath, "utf8");
 const missions = fs.readFileSync(missionsPath, "utf8");
 const payments = fs.readFileSync(paymentsPath, "utf8");

@@ -5,6 +5,7 @@ import { BackHandler, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
+import { ChunkRecovery } from "@/src/components/ChunkRecovery";
 import { KeyboardProvider } from "@/src/components/KeyboardProvider";
 import { AuthProvider } from "@/src/auth";
 import { I18nProvider } from "@/src/i18n";
@@ -235,9 +236,11 @@ export default function RootLayout() {
           <OfflinePublicContentSync />
           <ChatProvider>
           <FeaturesProvider>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#F8FAFC" } }}>
-              <Stack.Screen name="index" options={{ contentStyle: { backgroundColor: "#022BA3" } }} />
-            </Stack>
+            <ChunkRecovery>
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#F8FAFC" } }}>
+                <Stack.Screen name="index" options={{ contentStyle: { backgroundColor: "#022BA3" } }} />
+              </Stack>
+            </ChunkRecovery>
             <WelcomeSplash />
             <OfflineStatus />
             {process.env.EXPO_PUBLIC_CAPACITOR_NATIVE !== "1" && <ChatPushBootstrap />}

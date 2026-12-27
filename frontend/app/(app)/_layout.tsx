@@ -5,6 +5,7 @@ import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { CommunityPopup } from "@/src/components/CommunityPopup";
 import { SupportGroupPopup } from "@/src/components/SupportGroupPopup";
+import { prefetchScreens } from "@/src/prefetchScreens";
 import { LoginAnnouncementPopup } from "@/src/components/LoginAnnouncementPopup";
 import { PwaLoginInstallPrompt } from "@/src/components/PwaLoginInstallPrompt";
 import { NotificationToaster } from "@/src/components/NotificationToaster";
@@ -44,9 +45,14 @@ function prefetchAddress(currentUrl: string, targetHost: string) {
   if ((navigator as any).connection?.saveData) return;
   const home = getUserSubdomainRedirectUrl(currentUrl, targetHost, "/");
   if (!home) return;
-  for (const script of Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"))) {
-    const source = new URL(script.src);
-    if (source.origin !== window.location.origin || !source.pathname.startsWith("/_expo/")) continue;
+  // The program is split in several files: take every one already loaded here.
+  const sources = [
+    ...Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"), (script) => script.src),
+    ...performance.getEntriesByType("resource").map((entry) => entry.name),
+  ];
+  for (const address of sources) {
+    const source = new URL(address, currentUrl);
+    if (source.origin !== window.location.origin || !/^\/_expo\/.*\.js$/.test(source.pathname)) continue;
     const href = new URL(source.pathname, home).href;
     if (document.head.querySelector(`link[href="${href}"]`)) continue;
     const link = document.createElement("link");
@@ -136,15 +142,19 @@ export default function AppLayout() {
   const shouldBounceToPay = inAppGroup &&
     !loading && !!user && isPending && !isMessenger && !PENDING_ALLOWED_SEGMENTS.has(currentSeg);
 
-  // retrait.* is another address, so the browser loads the site again there.
-  // Fetch its program while the member reads the dashboard: same site, so the
-  // copy is reused when "Retrait" is tapped.
+  // Once the dashboard is up, fetch the files of the pages opened most, then
+  // make them available to retrait.*, another address of the same site.
   useEffect(() => {
-    if (!user?.id || !isActivated || !isDashboard) return;
+    if (!user?.id || !isActivated || !isDashboard || user.role === "admin") return;
     if (Platform.OS !== "web" || process.env.EXPO_PUBLIC_CAPACITOR_NATIVE === "1") return;
-    const timer = setTimeout(() => prefetchAddress(window.location.href, WITHDRAWAL_SUBDOMAIN_HOST), 2500);
-    return () => clearTimeout(timer);
-  }, [user?.id, isActivated, isDashboard]);
+    let active = true;
+    const timer = setTimeout(() => {
+      void prefetchScreens().then(() => {
+        if (active) prefetchAddress(window.location.href, WITHDRAWAL_SUBDOMAIN_HOST);
+      });
+    }, 1200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [user?.id, user?.role, isActivated, isDashboard]);
 
   // Load the most visited pages ahead of the first tap.
   useEffect(() => {

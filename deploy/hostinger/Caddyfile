@@ -12,6 +12,15 @@ handle @android_public {
 reverse_proxy backend:8001
 }
 
+	# A file of an older version must answer 404, not the home page: the
+	# application then reloads once with the published files.
+	handle /_expo/static/* {
+		root * /srv
+		@present file
+		header @present Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
 	handle {
 		root * /srv
 		@app_navigation path_regexp app_navigation ^/[^.]*$

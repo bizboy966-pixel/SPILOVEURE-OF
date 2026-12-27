@@ -23,7 +23,7 @@ import re
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
-ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "app" / "(admin)" / "index.tsx"
+ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "src" / "adminScreens" / "AdminHome.tsx"
 
 
 def test_admin_list_withdrawals_expands_status_filter():

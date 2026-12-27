@@ -6,7 +6,7 @@ const ts = require("typescript");
 
 const root = path.join(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
-const admin = read("app/(admin)/index.tsx");
+const admin = read("src/adminScreens/AdminHome.tsx");
 
 function elements(source) {
   const file = ts.createSourceFile("screen.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -72,7 +72,7 @@ test("each payment provider's credentials are grouped with its own country catal
 
 test("provider settings use the separated direction-specific catalogs", () => {
   const moneyFusion = read("src/components/MoneyFusionSettings.tsx");
-  const admin = read("app/(admin)/index.tsx");
+  const admin = read("src/adminScreens/AdminHome.tsx");
   assert.match(moneyFusion, /api\.put<MoneyFusionConfig>\("\/admin\/payment-gateways\/moneyfusion"/);
   assert.match(moneyFusion, /api\.post\("\/admin\/payment-gateways\/moneyfusion\/catalog\/refresh"\)/);
   assert.doesNotMatch(admin, /BizTransPayCatalog/);

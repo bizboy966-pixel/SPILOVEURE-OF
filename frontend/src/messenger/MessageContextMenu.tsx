@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
+import LazyEmojiKeyboard from "./LazyEmojiKeyboard";
+import type { CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
 import type { Message } from "./types";
 import { chatVisual } from "./chatVisualTokens";
 
@@ -26,7 +27,6 @@ type Props = {
 };
 
 const quickReactions = ["❤️", "👍", "🔥", "🥰", "😂"];
-const emojiStorage = createMemoryAdapter();
 const emojiTranslation: Record<CategoryTypes, string> = {
   smileys_emotion: "Visages", people_body: "Personnes", animals_nature: "Animaux et nature",
   food_drink: "Nourriture", travel_places: "Voyages", activities: "Activités",
@@ -139,10 +139,10 @@ export default function MessageContextMenu({
               <Ionicons name="close" size={22} color="#202833" />
             </TouchableOpacity>
           </View>
-          <EmojiKeyboard
+          <LazyEmojiKeyboard
             onEmojiSelected={item => { setShowAllEmoji(false); onReact(item.emoji); }}
             enableRecentlyUsed
-            storage={emojiStorage}
+            storageKey="menu"
             enableSearchBar
             categoryPosition="top"
             defaultHeight={Math.min(430, Math.max(250, screenHeight * 0.56)) - 48}

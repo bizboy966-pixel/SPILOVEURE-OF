@@ -1137,7 +1137,7 @@ def test_biztranspay_nested_error_code_is_preserved():
 
 def test_admin_withdrawal_actions_keep_the_selected_status_tab():
     root = Path(__file__).resolve().parents[2]
-    source = (root / "frontend" / "app" / "(admin)" / "index.tsx").read_text()
+    source = (root / "frontend" / "src" / "adminScreens" / "AdminHome.tsx").read_text()
     assert "autoSwitchTo" not in source
     assert 'w.status === "failed"' in source
     assert 'w.gateway === "moneyfusion"' in source

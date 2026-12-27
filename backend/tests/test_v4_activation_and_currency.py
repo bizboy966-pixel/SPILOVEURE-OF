@@ -79,7 +79,7 @@ def test_ghost_repair_endpoints_are_defined():
 
 # ─── Bug 2 — currency-aware amount formatting ──────────────────────────
 def test_admin_recharges_uses_currency_aware_formatter():
-    src = (FRONTEND / "app" / "(admin)" / "recharges.tsx").read_text(encoding="utf-8")
+    src = (FRONTEND / "src" / "adminScreens" / "AdminRecharges.tsx").read_text(encoding="utf-8")
     # The bug was:  const fmt = (v) => `${v} FCFA`;
     # The fix must take a currency argument.
     assert re.search(r'const\s+fmt\s*=\s*\(\s*v:\s*any\s*,\s*currency', src), (
@@ -92,7 +92,7 @@ def test_admin_recharges_uses_currency_aware_formatter():
 
 
 def test_admin_payments_already_currency_aware():
-    src = (FRONTEND / "app" / "(admin)" / "payments.tsx").read_text(encoding="utf-8")
+    src = (FRONTEND / "src" / "adminScreens" / "AdminPayments.tsx").read_text(encoding="utf-8")
     # payments.tsx uses `fmtAmount(p.amount, p.currency)` — it was already
     # currency-aware. Confirm this hasn't regressed.
     assert 'fmtAmount(p.amount, p.currency)' in src

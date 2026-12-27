@@ -6,7 +6,7 @@ const test = require("node:test");
 const ts = require("typescript");
 
 const helperPath = path.join(__dirname, "../src/utils/adminFinancialStatistics.ts");
-const screenPath = path.join(__dirname, "../app/(admin)/index.tsx");
+const screenPath = path.join(__dirname, "../src/adminScreens/AdminHome.tsx");
 const helperSource = fs.readFileSync(helperPath, "utf8");
 const screenSource = fs.readFileSync(screenPath, "utf8");
 

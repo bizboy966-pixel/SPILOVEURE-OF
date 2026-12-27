@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView } from "@/src/components/KeyboardAwareScrollView";
 import { chatVisual } from "./chatVisualTokens";
 import {
   createChatFolderId,

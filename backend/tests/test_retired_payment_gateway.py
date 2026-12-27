@@ -87,8 +87,8 @@ def test_removed_routes_and_sdk_are_absent():
     assert not any(any(name in path for name in RETIRED_IDS) for path in paths)
     assert not (Path(__file__).parents[1] / "soleaspay.py").exists()
     root = Path(__file__).parents[2]
-    for file in (root / "frontend/app/(admin)/index.tsx",
-                 root / "frontend/app/(admin)/payments.tsx",
+    for file in (root / "frontend/src/adminScreens/AdminHome.tsx",
+                 root / "frontend/src/adminScreens/AdminPayments.tsx",
                  root / "frontend/app/(app)/activation.tsx"):
         content = file.read_text().lower()
         assert not any(name in content for name in RETIRED_IDS)

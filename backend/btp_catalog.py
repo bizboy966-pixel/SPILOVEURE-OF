@@ -5,6 +5,7 @@ GET /mobile-money/operators?direction=deposit|payout. Activation price in a
 non-FCFA currency = BTP exchange quote of 2 650 XOF."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
@@ -165,6 +166,30 @@ async def fetch_catalog(db, direction: str, force: bool = False, strict: bool = 
     items = doc.get("value") or []
     _CATALOG[direction] = (now - CATALOG_TTL + 60, items)
     return items
+
+
+_REFRESHING: dict[str, "asyncio.Task"] = {}
+
+
+async def known_crypto_assets(db, direction: str) -> list[dict]:
+    """For screens only: answer with the last known list, refresh it behind.
+
+    Money operations keep using ``fetch_crypto_assets``, which asks the provider.
+    """
+    direction = "payout" if direction == "payout" else "deposit"
+    cache_key = f"crypto_assets_{direction}"
+    hit = _CATALOG.get(cache_key)
+    if hit and time.time() - hit[0] < CATALOG_TTL:
+        return hit[1]
+    task = _REFRESHING.get(cache_key)
+    if task is None or task.done():
+        task = asyncio.create_task(fetch_crypto_assets(db, direction))
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        _REFRESHING[cache_key] = task
+    if hit:
+        return hit[1]
+    stored = await db.app_settings.find_one({"key": f"btp_catalog:{cache_key}"}) or {}
+    return stored.get("value") or []
 
 
 async def fetch_crypto_assets(

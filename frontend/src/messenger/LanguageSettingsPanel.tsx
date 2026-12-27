@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView } from "@/src/components/KeyboardViews";
 import { LANG_LABELS, useI18n, type Lang } from "@/src/i18n";
 import { chatVisual } from "./chatVisualTokens";
 

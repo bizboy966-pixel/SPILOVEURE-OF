@@ -18,7 +18,7 @@ from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
 BTP = Path(__file__).resolve().parents[1] / "biztranspay.py"
-ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "app" / "(admin)" / "index.tsx"
+ADMIN_UI = Path(__file__).resolve().parents[2] / "frontend" / "src" / "adminScreens" / "AdminHome.tsx"
 
 
 def test_btp_dispatch_no_longer_hardcodes_dispatched_status():

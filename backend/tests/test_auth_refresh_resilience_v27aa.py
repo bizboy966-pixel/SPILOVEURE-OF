@@ -25,7 +25,8 @@ def test_refresh_only_wipes_on_401():
         "sign users out on rapid navigation (Fetch abort → AbortError)."
     )
     # And that the new discriminated catch is in place.
-    assert "if (status === 401)" in src
+    # A banned account is signed out too: it is shown from memory before the check.
+    assert 'if (status === 401 || (status === 403 && e?.detail === "Compte banni."))' in src
     assert "keep the existing user in state" in src
     assert "AbortError" in src
 

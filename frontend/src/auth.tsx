@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { storage } from "@/src/utils/storage";
-import { api, setAdminStepUpToken, setAuthToken, setUnauthorizedHandler } from "@/src/api";
+import { api, getAuthToken, setAdminStepUpToken, setAuthToken, setUnauthorizedHandler } from "@/src/api";
+import { clearMainSnapshot, loadMainSnapshot, saveMainSnapshot } from "@/src/sessionSnapshot";
 import { getSharedToken, isSharedSignedOut, markSharedSignedOut, setSharedToken } from "@/src/sharedSession";
 import { clearOfflineCatalogOwner, rememberOfflineCatalogOwner } from "@/src/media/publicCatalogCache";
 
@@ -58,15 +59,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authSuccessId, setAuthSuccessId] = useState(0);
 
   const refresh = useCallback(async () => {
+    // The app can already be open while this runs: an answer that arrives after
+    // signing out, or after another account signed in, is ignored.
+    const checkedToken = getAuthToken();
+    const superseded = () => !!checkedToken && getAuthToken() !== checkedToken;
     try {
       // Cache-bust `/auth/me` with a timestamp so no proxy/CDN/browser
       // layer serves us stale user data (max_level/status). This is
       // critical right after an activation — the layout guard reads
       // this value and redirects to /pay when it looks pending.
       const me = await api.get<User>(`/auth/me?_t=${Date.now()}`);
+      if (superseded()) return;
       setUser(me);
       rememberOfflineCatalogOwner(me.id);
     } catch (e: any) {
+      if (getAuthToken() && superseded()) return;
       // v27aa (2026-03-04) — CRITICAL fix : previous version wiped the
       // user + token on ANY error, which meant a single aborted fetch
       // (rapid page navigation cancels in-flight requests on web) or a
@@ -80,7 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         e?.name === "AbortError" ||
         e?.message === "The user aborted a request." ||
         e?.message === "Failed to fetch";
-      if (status === 401) {
+      if (status === 401 || (status === 403 && e?.detail === "Compte banni.")) {
+        await clearMainSnapshot();
         await dropRejectedSharedToken();
         setUser(null);
         setAuthToken(null);
@@ -111,11 +119,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (tok) {
         setAuthToken(tok as string); // hydrate sync cache BEFORE first /auth/me
+        const known = await loadMainSnapshot(tok as string);
+        if (known) {
+          // Open at once with the account already known; verify behind it.
+          setUser(known);
+          setLoading(false);
+          void refresh();
+          return;
+        }
         await refresh();
       }
       setLoading(false);
     })();
   }, [refresh]);
+
+  useEffect(() => {
+    if (user) void saveMainSnapshot(getAuthToken(), user);
+  }, [user]);
 
   // ── Global sign-out on JWT expiry ────────────────────────────────
   // Once mounted, register a hook so any API 401 that matches a JWT
@@ -128,6 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler((message) => {
       setUser(null);
       setAuthToken(null);
+      void clearMainSnapshot();
       // fire-and-forget — no need to block on storage flush
       dropRejectedSharedToken().then(() => storage.secureRemove("auth_token")).catch(() => {});
       clearOfflineCatalogOwner().catch(() => {});
@@ -181,6 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAdminStepUpToken(null);
     setAuthToken(null);
     markSharedSignedOut();
+    await clearMainSnapshot();
     await storage.secureRemove("auth_token");
     await clearOfflineCatalogOwner();
     setUser(null);

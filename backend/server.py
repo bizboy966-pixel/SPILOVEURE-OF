@@ -118,6 +118,18 @@ async def lifespan(app: FastAPI):
     await db.users.create_index("username", unique=True)
     await db.users.create_index("sponsor_id")
     await db.users.create_index("status")
+    # Every signed-in request looks its member up by "id".
+    await db.users.create_index("id")
+    for collection, keys in (
+        (db.notifications, [("user_id", 1), ("read", 1)]),
+        (db.commissions, [("user_id", 1), ("created_at", -1)]),
+        (db.ads_reactor_rewards, [("user_id", 1), ("created_at", -1)]),
+        (db.mission_completions, [("user_id", 1), ("completed_at", -1)]),
+    ):
+        try:
+            await collection.create_index(keys)
+        except Exception as exc:  # an index only speeds up reads
+            logging.getLogger("startup").warning("index not created: %s", type(exc).__name__)
     await db.admin_mfa.create_index("user_id", unique=True)
     from db_indexes import ensure_speed_indexes
     await ensure_speed_indexes(db)
@@ -845,15 +857,16 @@ async def team_indirect(request: Request, user=Depends(get_current_user)):
 @api.get("/dashboard")
 async def dashboard(request: Request, user=Depends(get_current_user)):
     db = request.app.state.db
-    direct_count = await db.users.count_documents({"sponsor_id": user["id"]})
-    direct_active = await db.users.count_documents({"sponsor_id": user["id"], "status": "active"})
-    spillover_count = await db.matrix_placements.count_documents({"parent_id": user["id"], "is_spillover": True})
-    spillover_active_ids = await db.matrix_placements.distinct(
-        "user_id", {"parent_id": user["id"], "is_spillover": True}
-    )
-    spillover_active = 0
-    if spillover_active_ids:
-        spillover_active = await db.users.count_documents({"id": {"$in": spillover_active_ids}, "status": "active"})
+    # The reads are independent: they are sent together, not one after another.
+    async def _spillover() -> tuple[int, int]:
+        query = {"parent_id": user["id"], "is_spillover": True}
+        count, ids = await asyncio.gather(
+            db.matrix_placements.count_documents(query),
+            db.matrix_placements.distinct("user_id", query),
+        )
+        active = await db.users.count_documents({"id": {"$in": ids}, "status": "active"}) if ids else 0
+        return count, active
+
     cur = user.get("max_level", 0)
     level_info = LEVELS_BY_NUM.get(cur) if cur else None
     # v27h/v27i (2026-02-14) — task rewards (Special Tasks, Ads reactor,
@@ -868,28 +881,17 @@ async def dashboard(request: Request, user=Depends(get_current_user)):
     _reward_kinds = {
         "direct", "spillover_sponsor", "spillover_beneficiary",
     }
-    task_earnings = 0.0
-    try:
-        agg = db.commissions.aggregate([
-            {"$match": {
-                "user_id": user["id"],
-                "kind": {"$nin": list(_reward_kinds)},
-            }},
-            {"$group": {"_id": None, "total": {"$sum": "$profit_share"}}},
-        ])
-        async for row in agg:
-            task_earnings += float(row.get("total") or 0)
-    except Exception:
-        pass
-    try:
-        agg2 = db.ads_reactor_rewards.aggregate([
-            {"$match": {"user_id": user["id"], "status": {"$ne": "pending"}}},
-            {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
-        ])
-        async for row in agg2:
-            task_earnings += float(row.get("total") or 0)
-    except Exception:
-        pass
+    async def _total(collection, match: dict, field: str) -> float:
+        total = 0.0
+        try:
+            async for row in collection.aggregate([
+                {"$match": match},
+                {"$group": {"_id": None, "total": {"$sum": field}}},
+            ]):
+                total += float(row.get("total") or 0)
+        except Exception:
+            pass
+        return total
 
     # v27j (2026-02-14) — Missions rémunérées credit dedicated wallets
     # (balance_youtube / _tiktok / _instagram / _facebook / _questionnaire)
@@ -897,7 +899,124 @@ async def dashboard(request: Request, user=Depends(get_current_user)):
     # document (see missions.py line 426). Include it in the cumulative
     # total profit so mission earnings surface on the Dashboard.
     mission_earnings = float(user.get("balance_missions_total", 0) or 0)
-    task_earnings += mission_earnings
+
+    # ─── Daily activity trend (v14 dashboard hero) ──────────────
+    # Compute the daily variation (%) between today and yesterday for
+    # each of the 3 top stats + a 7-day sparkline used by the mini
+    # graph inside each stat card. Any DB error is silently swallowed
+    # so the dashboard endpoint always returns a stable payload.
+    async def _trend() -> dict:
+        trend = {
+            "profit_pct": 0.0, "balance_pct": 0.0, "activation_pct": 0.0,
+            "profit_series": [0.0] * 7,
+            "balance_series": [0.0] * 7,
+            "activation_series": [0.0] * 7,
+        }
+        try:
+            now = datetime.now(timezone.utc)
+            today_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+            yesterday_start = today_start - timedelta(days=1)
+            window_start = today_start - timedelta(days=6)
+
+            async def _daily_totals(collection, date_field: str = "created_at"):
+                """Return a dict {YYYY-MM-DD: sum(amount)} for the last 7 days."""
+                pipeline = [
+                    {"$match": {"user_id": user["id"], date_field: {"$gte": window_start}}},
+                    {"$group": {
+                        "_id": {"$dateToString": {"format": "%Y-%m-%d", "date": f"${date_field}"}},
+                        "total": {"$sum": "$amount"},
+                    }},
+                ]
+                out: dict[str, float] = {}
+                async for row in collection.aggregate(pipeline):
+                    out[str(row["_id"])] = float(row.get("total", 0) or 0)
+                return out
+
+            comm_by_day, wd_by_day = await asyncio.gather(
+                _daily_totals(db.commissions), _daily_totals(db.withdrawals),
+            )
+
+            # Build 7-day arrays ending today (index 6 = today).
+            keys = [(window_start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+            profit_series = [comm_by_day.get(k, 0.0) for k in keys]
+            balance_series = [
+                comm_by_day.get(k, 0.0) - wd_by_day.get(k, 0.0) for k in keys
+            ]
+
+            # Activation series: 2650 XOF on the day the user was created /
+            # activated (level 1 flat fee, v20 bump). Non-zero only on that day.
+            activation_series = [0.0] * 7
+            created_at = user.get("created_at")
+            if created_at and (user.get("max_level") or 0) >= 1:
+                if isinstance(created_at, str):
+                    try:
+                        created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                    except Exception:
+                        created_at = None
+                if isinstance(created_at, datetime):
+                    day_key = created_at.strftime("%Y-%m-%d")
+                    if day_key in keys:
+                        activation_series[keys.index(day_key)] = 2650.0
+
+            def _pct(today_v: float, yest_v: float) -> float:
+                if yest_v == 0:
+                    return 100.0 if today_v > 0 else 0.0
+                return round(((today_v - yest_v) / abs(yest_v)) * 100.0, 1)
+
+            trend = {
+                "profit_pct": _pct(profit_series[6], profit_series[5]),
+                "balance_pct": _pct(balance_series[6], balance_series[5]),
+                "activation_pct": _pct(activation_series[6], activation_series[5]),
+                "profit_series": profit_series,
+                "balance_series": balance_series,
+                "activation_series": activation_series,
+            }
+        except Exception:
+            pass
+        return trend
+
+    async def _withdrawn() -> float:
+        rows = await db.withdrawals.aggregate([
+            {"$match": {"user_id": user["id"], "status": {"$in": ["completed", "validated"]}}},
+            {"$group": {"_id": None, "sum": {"$sum": "$amount"}}},
+        ]).to_list(1)
+        return float(rows[0]["sum"]) if rows else 0.0
+
+    async def _crypto_assets() -> list:
+        # Never wait for the payment provider to draw the dashboard.
+        try:
+            from btp_catalog import known_crypto_assets
+            return await known_crypto_assets(db, "deposit")
+        except Exception:
+            return []
+
+    async def _exchange_assets() -> list:
+        # Keep admin-configured exchange assets visible even when the provider's
+        # live catalog is temporarily unavailable; never invent an asset code.
+        try:
+            return await db.wallet_exchange_rates.find(
+                {}, {"_id": 0, "asset_code": 1},
+            ).to_list(2000)
+        except Exception:
+            return []
+
+    (
+        direct_count, direct_active, (spillover_count, spillover_active),
+        commission_tasks, ads_tasks, trend, total_withdrawn_confirmed,
+        crypto_assets, exchange_assets, unread_notifications,
+    ) = await asyncio.gather(
+        db.users.count_documents({"sponsor_id": user["id"]}),
+        db.users.count_documents({"sponsor_id": user["id"], "status": "active"}),
+        _spillover(),
+        _total(db.commissions, {"user_id": user["id"], "kind": {"$nin": list(_reward_kinds)}}, "$profit_share"),
+        _total(db.ads_reactor_rewards, {"user_id": user["id"], "status": {"$ne": "pending"}}, "$amount"),
+        _trend(),
+        _withdrawn(),
+        _crypto_assets(),
+        _exchange_assets(),
+        db.notifications.count_documents({"user_id": user["id"], "read": False}),
+    )
+    task_earnings = commission_tasks + ads_tasks + mission_earnings
 
     # v19 (2026-02-14) — `total_profit` reflects ALL profit-side inflows,
     # not only the automatic commission attributions. Admin-side credits
@@ -911,83 +1030,6 @@ async def dashboard(request: Request, user=Depends(get_current_user)):
         + task_earnings
     )
 
-    # ─── Daily activity trend (v14 dashboard hero) ──────────────
-    # Compute the daily variation (%) between today and yesterday for
-    # each of the 3 top stats + a 7-day sparkline used by the mini
-    # graph inside each stat card. Any DB error is silently swallowed
-    # so the dashboard endpoint always returns a stable payload.
-    trend = {
-        "profit_pct": 0.0, "balance_pct": 0.0, "activation_pct": 0.0,
-        "profit_series": [0.0] * 7,
-        "balance_series": [0.0] * 7,
-        "activation_series": [0.0] * 7,
-    }
-    try:
-        now = datetime.now(timezone.utc)
-        today_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
-        yesterday_start = today_start - timedelta(days=1)
-        window_start = today_start - timedelta(days=6)
-
-        async def _daily_totals(collection, date_field: str = "created_at"):
-            """Return a dict {YYYY-MM-DD: sum(amount)} for the last 7 days."""
-            pipeline = [
-                {"$match": {"user_id": user["id"], date_field: {"$gte": window_start}}},
-                {"$group": {
-                    "_id": {"$dateToString": {"format": "%Y-%m-%d", "date": f"${date_field}"}},
-                    "total": {"$sum": "$amount"},
-                }},
-            ]
-            out: dict[str, float] = {}
-            async for row in collection.aggregate(pipeline):
-                out[str(row["_id"])] = float(row.get("total", 0) or 0)
-            return out
-
-        comm_by_day = await _daily_totals(db.commissions)
-        wd_by_day = await _daily_totals(db.withdrawals)
-
-        # Build 7-day arrays ending today (index 6 = today).
-        keys = [(window_start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
-        profit_series = [comm_by_day.get(k, 0.0) for k in keys]
-        balance_series = [
-            comm_by_day.get(k, 0.0) - wd_by_day.get(k, 0.0) for k in keys
-        ]
-
-        # Activation series: 2650 XOF on the day the user was created /
-        # activated (level 1 flat fee, v20 bump). Non-zero only on that day.
-        activation_series = [0.0] * 7
-        created_at = user.get("created_at")
-        if created_at and (user.get("max_level") or 0) >= 1:
-            if isinstance(created_at, str):
-                try:
-                    created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-                except Exception:
-                    created_at = None
-            if isinstance(created_at, datetime):
-                day_key = created_at.strftime("%Y-%m-%d")
-                if day_key in keys:
-                    activation_series[keys.index(day_key)] = 2650.0
-
-        def _pct(today_v: float, yest_v: float) -> float:
-            if yest_v == 0:
-                return 100.0 if today_v > 0 else 0.0
-            return round(((today_v - yest_v) / abs(yest_v)) * 100.0, 1)
-
-        trend = {
-            "profit_pct": _pct(profit_series[6], profit_series[5]),
-            "balance_pct": _pct(balance_series[6], balance_series[5]),
-            "activation_pct": _pct(activation_series[6], activation_series[5]),
-            "profit_series": profit_series,
-            "balance_series": balance_series,
-            "activation_series": activation_series,
-        }
-    except Exception:
-        pass
-
-    _wd_agg = await db.withdrawals.aggregate([
-        {"$match": {"user_id": user["id"], "status": {"$in": ["completed", "validated"]}}},
-        {"$group": {"_id": None, "sum": {"$sum": "$amount"}}},
-    ]).to_list(1)
-    total_withdrawn_confirmed = float(_wd_agg[0]["sum"]) if _wd_agg else 0.0
     wallet_balances = dict(user.get("wallet_balances") or {})
     wallet_asset_codes = dict(user.get("wallet_asset_codes") or {})
 
@@ -1002,23 +1044,10 @@ async def dashboard(request: Request, user=Depends(get_current_user)):
     # Include the CEMAC CFA wallet even before its first credit so it is
     # available in the portfolio currency selector.
     _ensure_wallet_currency("XAF")
-    try:
-        from btp_catalog import fetch_crypto_assets
-        for asset in await fetch_crypto_assets(db, "deposit"):
-            _ensure_wallet_currency(asset.get("code") or asset.get("asset_code") or "")
-    except Exception:
-        # Dashboard balances must still load if the provider catalog is offline.
-        pass
-    try:
-        # Keep admin-configured exchange assets visible even when the provider's
-        # live catalog is temporarily unavailable; never invent an asset code.
-        exchange_assets = await db.wallet_exchange_rates.find(
-            {}, {"_id": 0, "asset_code": 1},
-        ).to_list(2000)
-        for asset in exchange_assets:
-            _ensure_wallet_currency(asset.get("asset_code") or "")
-    except Exception:
-        pass
+    for asset in crypto_assets:
+        _ensure_wallet_currency(asset.get("code") or asset.get("asset_code") or "")
+    for asset in exchange_assets:
+        _ensure_wallet_currency(asset.get("asset_code") or "")
 
     return {
         "user": user,
@@ -1056,9 +1085,7 @@ async def dashboard(request: Request, user=Depends(get_current_user)):
         "trend": trend,
         # v27 (2026-02-14) — feed the dashboard bell badge without an extra
         # round-trip. Frontend already reads `stats.unread_notifications`.
-        "unread_notifications": await db.notifications.count_documents(
-            {"user_id": user["id"], "read": False}
-        ),
+        "unread_notifications": unread_notifications,
     }
 
 

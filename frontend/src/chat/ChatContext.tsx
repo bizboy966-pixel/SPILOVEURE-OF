@@ -1,6 +1,7 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, setChatUnauthorizedHandler } from "@/src/api";
-import { markChatLoggedOut } from "./chatLaunchState";
+import { markChatLoggedOut, wasChatExplicitlyLoggedOut } from "./chatLaunchState";
+import { clearChatSnapshot, loadChatSnapshot, saveChatSnapshot } from "@/src/sessionSnapshot";
 import { activateChatOfflineCache, clearChatOfflineCache, clearLastChatOfflineCache } from "@/src/messenger/offlineCache";
 import { setActiveDataStorageUserId } from "@/src/messenger/dataStorage";
 
@@ -50,6 +51,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setActiveDataStorageUserId(chatUser.id);
       setUser(chatUser);
       setSessionExpired(false);
+      void saveChatSnapshot(chatUser);
       return chatUser;
     } catch (error: any) {
       if (sequence !== refreshSequence.current) return userRef.current;
@@ -58,6 +60,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setActiveDataStorageUserId("");
         if (previousUserId) await clearChatOfflineCache(previousUserId);
         else await clearLastChatOfflineCache();
+        await clearChatSnapshot();
         setUser(null);
         setSessionExpired(true);
         return null;
@@ -73,6 +76,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setSessionExpired(false);
     try {
+      await clearChatSnapshot();
       await operation();
       return await refresh();
     } catch (error) {
@@ -100,7 +104,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }),
     [mutateAccount],
   );
-  useEffect(() => { refresh().finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    const sequence = refreshSequence.current;
+    void (async () => {
+      // Open with the Chat account already known on this device, then verify.
+      const known = await loadChatSnapshot();
+      if (known && !(await wasChatExplicitlyLoggedOut())) {
+        await activateChatOfflineCache(known.id);
+        if (active && sequence === refreshSequence.current && !userRef.current) {
+          setActiveDataStorageUserId(known.id);
+          userRef.current = known;
+          setUser(known);
+          setLoading(false);
+        }
+      }
+      await refresh();
+      if (active) setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [refresh]);
   useEffect(() => {
     setChatUnauthorizedHandler(() => { void refresh(); });
     return () => setChatUnauthorizedHandler(null);
@@ -108,7 +131,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     refreshSequence.current += 1;
     setActiveDataStorageUserId("");
-    try { await api.post("/identity/chat/logout", undefined, { auth: false, credentials: "include" }); }
+    try {
+      await clearChatSnapshot();
+      await api.post("/identity/chat/logout", undefined, { auth: false, credentials: "include" });
+    }
     finally {
       if (userRef.current?.id) await clearChatOfflineCache(userRef.current.id);
       else await clearLastChatOfflineCache();

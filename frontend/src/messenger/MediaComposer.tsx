@@ -14,7 +14,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { createMemoryAdapter, EmojiKeyboard } from "@softwhere-uz/react-native-emoji-keyboard";
+import LazyEmojiKeyboard from "./LazyEmojiKeyboard";
 import {
   BRUSH_STYLES,
   CROP_RATIOS,
@@ -60,7 +60,6 @@ type Props = {
   onConfirm: (files: File[], caption: string, viewOnce?: boolean) => Promise<void>;
 };
 
-const composerEmojiStorage = createMemoryAdapter();
 const composerEmojiTheme = {
   backdrop: "#0b1118",
   knob: "#566377",
@@ -1329,10 +1328,10 @@ export default function MediaComposer({
 
       <View style={styles.stickerSheetBody}>
         {stickerTab === "emoji" ? (
-          <EmojiKeyboard
+          <LazyEmojiKeyboard
             onEmojiSelected={item => addEmojiSticker(item.emoji)}
             enableRecentlyUsed
-            storage={composerEmojiStorage}
+            storageKey="composer"
             enableSearchBar
             categoryPosition="bottom"
             defaultHeight={Math.max(300, windowHeight - 110)}

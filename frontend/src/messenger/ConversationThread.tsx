@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Animated, AppState, Easing, Image, Keyboard, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { createMemoryAdapter, EmojiKeyboard, type CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
+import LazyEmojiKeyboard from "./LazyEmojiKeyboard";
+import type { CategoryTypes } from "@softwhere-uz/react-native-emoji-keyboard";
 import { api } from "@/src/api";
 import { messengerApi, messengerErrorMessage, protectedFileUrl } from "./api";
 import { getMemoryCachedMediaUrl, isCachedMediaUrl } from "./mediaCache";
@@ -136,7 +137,7 @@ const isEmojiOnlyMessage = (value: string) => {
   return !!text && !/[A-Za-z0-9]/.test(text) && /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(text);
 };
 const logo = require("../../assets/images/spiloveure-logo-ui.png");
-const MemoEmojiKeyboard = React.memo(EmojiKeyboard);
+const MemoEmojiKeyboard = React.memo(LazyEmojiKeyboard);
 const emojiThemeLight = {
   container: "#ffffff",
   header: "#ffffff",
@@ -151,7 +152,6 @@ const emojiThemeDark = {
   search: { background: "#1e272b", text: "#f1f3f4", placeholder: muted, icon: muted },
   emoji: { selected: "#26394a" },
 };
-const emojiStorage = createMemoryAdapter();
 const emojiTranslation: Record<CategoryTypes, string> = {
   smileys_emotion: "Visages",
   people_body: "Personnes",
@@ -2471,7 +2471,7 @@ export default function ConversationThread({ conversation, userId, onBack, onCha
           <MemoEmojiKeyboard
             onEmojiSelected={handleEmojiPick}
             enableRecentlyUsed
-            storage={emojiStorage}
+            storageKey="thread"
             enableSearchBar
             categoryPosition="top"
             defaultHeight={Math.max(150, emojiPickerHeight - 44)}

@@ -50,8 +50,11 @@ const self = {
   },
 };
 
+let stalled = false;
+
 async function networkFetch(input, init = {}) {
   fetchCount += 1;
+  if (stalled) await new Promise((resolve) => setTimeout(resolve, 200));
   if (!online) throw new Error("offline");
   const url = new URL(typeof input === "string" ? input : input.url, origin);
   fetchRequests.push({ pathname: url.pathname, cache: init.cache });
@@ -64,7 +67,9 @@ async function networkFetch(input, init = {}) {
 
 const context = vm.createContext({
   self, caches, fetch: networkFetch, Request, Response, URL, Promise, Number, Array,
-  String, RegExp, Math, Buffer, Error,
+  String, RegExp, Math, Buffer, Error, clearTimeout,
+  // The navigation waiting time is shortened for the slow-network check.
+  setTimeout: (callback) => setTimeout(callback, 20),
 });
 const runtimePath = path.join(__dirname, "../public/offline-sw-core.js");
 vm.runInContext(fs.readFileSync(runtimePath, "utf8"), context);
@@ -159,6 +164,14 @@ function navigationRequest(url) {
   }
   const assetCache = await caches.open("spiloveure-offline-static-v2");
   assert((await assetCache.keys()).length <= 160, "static cache must remain bounded");
+
+  // A network too slow to answer opens the stored page instead of staying blank.
+  await dispatch("fetch", serviceEvent(navigationRequest(`${origin}/`)));
+  shellVersion = "shell-v3";
+  stalled = true;
+  response = await dispatch("fetch", serviceEvent(navigationRequest(`${origin}/dashboard`)));
+  assert.equal(await response.text(), "shell-v2");
+  stalled = false;
 
   console.log("Offline service worker tests passed.");
 })().catch((error) => {

@@ -5,6 +5,7 @@
 const STATIC_CACHE = "spiloveure-offline-static-v2";
 const STATIC_PREFIX = "spiloveure-offline-static-";
 const MAX_STATIC_ENTRIES = 160;
+const NAVIGATION_WAIT_MS = 4000;
 const MAX_STATIC_BYTES = 32 * 1024 * 1024;
 const MAX_STATIC_ASSET_BYTES = 8 * 1024 * 1024;
 
@@ -94,18 +95,36 @@ self.addEventListener("fetch", (event) => {
 
   if (isAppNavigation(request, url)) {
     event.respondWith((async () => {
-      try {
+      const cachedShell = async () => {
+        const cache = await caches.open(STATIC_CACHE);
+        return cache.match(new URL("/", self.location.origin).href);
+      };
+      const network = (async () => {
         const response = await fetch(request, { cache: "no-store" });
         if (response.ok && url.pathname === "/") await storeShellResponse("/", response);
         return response;
+      })();
+      // Keep downloading the current page even if the stored one is shown first.
+      event.waitUntil(network.catch(() => {}));
+      let timer;
+      try {
+        // A very weak connection must not keep the screen blank: after a few
+        // seconds the stored page opens while the network answer is awaited.
+        const slow = new Promise((resolve) => {
+          timer = setTimeout(resolve, NAVIGATION_WAIT_MS);
+        });
+        const first = await Promise.race([network, slow]);
+        if (first) return first;
+        return (await cachedShell()) || await network;
       } catch {
-        const cache = await caches.open(STATIC_CACHE);
-        const shell = await cache.match(new URL("/", self.location.origin).href);
+        const shell = await cachedShell();
         if (shell) return shell;
         return new Response(
           "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Connexion nécessaire</title><body><main><h1>Connexion nécessaire</h1><p>Cette page n’a pas encore été chargée. Connectez-vous à Internet puis réessayez.</p></main></body></html>",
           { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } },
         );
+      } finally {
+        clearTimeout(timer);
       }
     })());
     return;
