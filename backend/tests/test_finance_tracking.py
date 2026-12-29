@@ -110,6 +110,84 @@ async def test_debit_retries_transient_wallet_conflicts_without_losing_allocatio
     assert user["balance_tracking_unclassified"] == 62
 
 
+@pytest.mark.asyncio
+async def test_debit_repairs_missing_bucket_on_already_tracked_user():
+    db = AsyncMongoMockClient().finance_tracking_partial_schema_test
+    await db.users.insert_one({
+        "id": "member", "balance_profit": 241094,
+        "balance_tracking_version": 1,
+        "balance_tracking_unclassified": 241094,
+        "balance_tracking_referral": 0,
+        "balance_tracking_tasks": 0,
+        # A partially migrated record can be missing the newer salary bucket.
+    })
+
+    allocation = await debit_profit_balance(db, "member", 700)
+
+    user = await db.users.find_one({"id": "member"})
+    assert allocation == pytest.approx({
+        "unclassified": 700, "referral": 0, "tasks": 0, "promoter_salary": 0,
+    })
+    assert user["balance_profit"] == 240394
+    assert user["balance_tracking_promoter_salary"] == 0
+
+
+@pytest.mark.asyncio
+async def test_withdrawal_with_missing_bucket_reaches_provider_submission(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import moneyfusion
+    import server
+
+    db = AsyncMongoMockClient().finance_tracking_withdrawal_submission_test
+    user = {
+        "id": "member", "username": "member", "role": "user",
+        "status": "active", "max_level": 1, "balance_profit": 241094,
+        "balance_tracking_version": 1,
+        "balance_tracking_unclassified": 241094,
+        "balance_tracking_referral": 0,
+        "balance_tracking_tasks": 0,
+        # The record is missing the bucket that the old debit query required.
+    }
+    await db.users.insert_one(user)
+    await db.wallets.insert_one({
+        "user_id": "member", "method": "mobile",
+        "operator": "tmoney-tg", "phone": "+22890123456",
+        "full_name": "Test User", "country": "TG",
+    })
+    provider_calls = []
+
+    async def dispatch_withdrawal(database, withdrawal):
+        provider_calls.append((database, withdrawal))
+        return {"auto_dispatched": True}
+
+    monkeypatch.setattr(server, "_get_withdrawal_settings", AsyncMock(return_value={
+        "enabled": True, "min_amount": 0, "max_amount": None,
+        "fee_percent": 10, "fee_flat": 0,
+    }))
+    monkeypatch.setattr(server, "_check_withdrawal_window", lambda _: None)
+    monkeypatch.setattr(
+        server, "resolve_payout_gateway_for_country",
+        AsyncMock(return_value={"provider_id": "moneyfusion"}),
+    )
+    monkeypatch.setattr(moneyfusion, "dispatch_withdrawal", dispatch_withdrawal)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=db)))
+
+    result = await server.request_withdrawal(
+        server.WithdrawalIn(amount=700, method="mobile"),
+        request,
+        user,
+    )
+
+    updated_user = await db.users.find_one({"id": "member"})
+    withdrawal = await db.withdrawals.find_one({"user_id": "member"})
+    assert result["auto_dispatched"] is True
+    assert len(provider_calls) == 1
+    assert provider_calls[0][1]["net_payout"] == 630
+    assert withdrawal["status"] == "pending"
+    assert updated_user["balance_profit"] == 240394
+
+
 def test_salary_funds_keep_a_distinct_proportional_wallet_category():
     allocation = allocate_profit_debit({
         "balance_profit": 100,

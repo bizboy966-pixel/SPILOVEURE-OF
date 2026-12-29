@@ -69,14 +69,34 @@ def allocate_profit_debit(user: dict, amount: float) -> dict[str, float]:
 
 
 async def ensure_user_tracking(db, user_id: str) -> None:
-    """Initialize a user's pre-existing profit balance as unclassified once."""
+    """Initialize balances once and backfill buckets added after the first rollout."""
     for _ in range(8):
         user = await db.users.find_one(
             {"id": user_id},
-            {"_id": 0, "balance_profit": 1, "balance_tracking_version": 1},
+            {
+                "_id": 0, "balance_profit": 1, "balance_tracking_version": 1,
+                **{field: 1 for field in TRACKING_FIELDS},
+            },
         )
-        if not user or user.get("balance_tracking_version") == TRACKING_VERSION:
+        if not user:
             return
+        if user.get("balance_tracking_version") == TRACKING_VERSION:
+            missing_fields = [field for field in TRACKING_FIELDS if field not in user]
+            if not missing_fields:
+                return
+            repaired = await db.users.update_one(
+                {
+                    "id": user_id,
+                    "balance_tracking_version": TRACKING_VERSION,
+                    **{field: {"$exists": False} for field in missing_fields},
+                },
+                {"$set": {field: 0 for field in missing_fields}},
+            )
+            if repaired.modified_count:
+                return
+            # Another wallet update may have created one of the missing
+            # buckets. Reread and repair only fields that are still absent.
+            continue
         expected = {
             "id": user_id,
             "balance_tracking_version": {"$ne": TRACKING_VERSION},
