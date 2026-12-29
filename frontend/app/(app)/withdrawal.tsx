@@ -270,6 +270,12 @@ export default function Withdrawal() {
       void refresh().catch(() => {});
       void load().catch(() => {});
     } catch (e: any) {
+      if (e?.status === 409) {
+        await Promise.all([
+          refresh().catch(() => {}),
+          load().catch(() => {}),
+        ]);
+      }
       const responseIsDefinitive = typeof e?.status === "number" && e.status < 500;
       showSubmitFeedback(
         responseIsDefinitive ? "error" : "warning",

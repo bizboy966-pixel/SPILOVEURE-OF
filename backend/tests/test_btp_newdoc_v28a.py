@@ -222,10 +222,12 @@ def test_payout_tg_moov_uses_catalog_code(env):
         "operator_label": "Moov Money", "status": "active",
     }))
     wd = _wd("TG", "Moov Money (Flooz)")
+    wd.update({"amount": 2800, "net_payout": 2520})
     loop.run_until_complete(db.withdrawals.insert_one(dict(wd)))
     r = loop.run_until_complete(b.dispatch_biztranspay_withdrawal(db, wd))
     po = [c for c in CALLS if c[1] == "/payouts"][0]
     assert r["auto_dispatched"] and po[2]["operator"] == "moov-togo" and po[2]["recipient"] == "+22890000000"
+    assert po[2]["amount"] == 2520
     assert po[3] == f"wd-{wd['id']}" and len([c for c in CALLS if c[1] == "/payouts"]) == 1
 
 

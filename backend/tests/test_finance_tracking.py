@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from mongomock_motor import AsyncMongoMockClient
 
@@ -59,6 +61,53 @@ async def test_legacy_balance_stays_available_and_refund_restores_categories():
     assert user["balance_profit"] == 60
     assert user["balance_tracking_referral"] == 40
     assert user["balance_tracking_tasks"] == 20
+
+
+@pytest.mark.asyncio
+async def test_debit_retries_transient_wallet_conflicts_without_losing_allocation():
+    db = AsyncMongoMockClient().finance_tracking_retry_test
+    await db.users.insert_one({
+        "id": "member", "balance_profit": 100,
+        "balance_tracking_version": 1,
+        "balance_tracking_unclassified": 100,
+        "balance_tracking_referral": 0,
+        "balance_tracking_tasks": 0,
+        "balance_tracking_promoter_salary": 0,
+    })
+    users = db.users
+    original_update_one = users.update_one
+    conflicts_left = 12
+    debit_attempts = 0
+
+    async def update_one(query, update, *args, **kwargs):
+        nonlocal conflicts_left, debit_attempts
+        if update.get("$inc", {}).get("balance_profit", 0) < 0:
+            debit_attempts += 1
+            if conflicts_left:
+                conflicts_left -= 1
+                await original_update_one(
+                    {"id": "member"},
+                    {"$inc": {
+                        "balance_profit": 1,
+                        "balance_tracking_unclassified": 1,
+                    }},
+                )
+                return SimpleNamespace(modified_count=0)
+        return await original_update_one(query, update, *args, **kwargs)
+
+    db_proxy = SimpleNamespace(users=SimpleNamespace(
+        find_one=users.find_one,
+        update_one=update_one,
+    ))
+    allocation = await debit_profit_balance(db_proxy, "member", 50)
+
+    user = await db.users.find_one({"id": "member"})
+    assert debit_attempts == 13
+    assert allocation == pytest.approx({
+        "unclassified": 50, "referral": 0, "tasks": 0, "promoter_salary": 0,
+    })
+    assert user["balance_profit"] == 62
+    assert user["balance_tracking_unclassified"] == 62
 
 
 def test_salary_funds_keep_a_distinct_proportional_wallet_category():

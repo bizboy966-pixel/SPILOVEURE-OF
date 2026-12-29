@@ -6,6 +6,7 @@ unclassified balance first, then the tracked buckets proportionally.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Optional
 
 TRACKING_VERSION = 1
@@ -142,14 +143,14 @@ async def debit_profit_balance(
     amount: float,
     *,
     extra_increments: Optional[dict[str, float]] = None,
-    retries: int = 8,
+    retries: int = 32,
 ) -> Optional[dict[str, float]]:
     """Atomically debit the XOF wallet and tracked buckets, retrying races."""
     amount = float(amount)
     if amount <= 0:
         raise ValueError("Profit debits must be positive.")
     await ensure_user_tracking(db, user_id)
-    for _ in range(retries):
+    for attempt in range(retries):
         user = await db.users.find_one(
             {"id": user_id},
             {"_id": 0, "balance_profit": 1, **{field: 1 for field in TRACKING_FIELDS}},
@@ -167,6 +168,8 @@ async def debit_profit_balance(
         result = await db.users.update_one(expected, {"$inc": increments})
         if result.modified_count:
             return allocation
+        if attempt + 1 < retries:
+            await asyncio.sleep(0.005)
     # A busy wallet must fail rather than silently misclassify a debit.
     raise RuntimeError("Could not allocate the wallet debit after concurrent updates.")
 

@@ -117,7 +117,9 @@ assert.match(api, /export function getApiBaseUrl/);
 const performStart = withdrawal.indexOf("const performSubmission = async (token: string, draft: WithdrawalDraft) => {");
 const submitStart = withdrawal.indexOf("const submit = (token: string) => {", performStart);
 const submitEnd = withdrawal.indexOf("\n  return (", submitStart);
+const submitCatch = withdrawal.indexOf("} catch (e: any) {", performStart);
 assert.ok(performStart >= 0 && submitStart > performStart && submitEnd > submitStart, "withdrawal submit flow should remain present");
+assert.ok(submitCatch > performStart && submitCatch < submitStart, "withdrawal result handler should remain present");
 assert.doesNotMatch(
   withdrawal.slice(performStart, submitEnd),
   /Alert\.alert\(/,
@@ -129,9 +131,14 @@ assert.match(withdrawal, /void performSubmission\(token, draft\)/);
 assert.match(withdrawal, /submissionPollTimer\.current = setInterval/);
 assert.match(withdrawal, /if \(hasPendingHistory\.current\) void refreshHistory\(\);\s*\}, 5000\)/);
 assert.match(withdrawal, /ACTIVE_WITHDRAWAL_STATUSES\.has\(String\(h\.status/);
+assert.match(
+  withdrawal.slice(submitCatch, submitStart),
+  /if \(e\?\.status === 409\) \{\s*await Promise\.all\(\[\s*refresh\(\)\.catch\(\(\) => \{\}\),\s*load\(\)\.catch\(\(\) => \{\}\),/,
+  "a changed-balance conflict must refresh the wallet before asking the user to retry",
+);
 assert.match(withdrawal, /auto_dispatched === true/);
 assert.doesNotMatch(
-  withdrawal.slice(performStart, submitEnd),
+  withdrawal.slice(performStart, submitCatch),
   /await (?:refresh|load)\(/,
   "show the pending request without blocking on screen refreshes",
 );
