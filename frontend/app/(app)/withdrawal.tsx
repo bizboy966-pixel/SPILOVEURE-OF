@@ -1,6 +1,6 @@
 import { leaveWithdrawal } from "@/src/openWithdrawal";
 import React, { useCallback, useRef, useState } from "react";
-import { Alert, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, RefreshControl } from "react-native";
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -33,6 +33,14 @@ type WithdrawalNotice = {
   message: string;
 };
 
+type WithdrawalDraft = {
+  amount: number;
+  method: "mobile" | "crypto";
+  asset: string;
+  netPreview: number;
+  startedAt: number;
+};
+
 export default function Withdrawal() {
   const router = useRouter();
   const { user, refresh } = useAuth();
@@ -47,7 +55,10 @@ export default function Withdrawal() {
   const [refreshing, setRefreshing] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [submitNotice, setSubmitNotice] = useState<WithdrawalNotice | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionDraft, setSubmissionDraft] = useState<WithdrawalDraft | null>(null);
   const cryptoRequestId = useRef("");
+  const submissionPollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasPendingHistory = useRef(false);
   const [wdSettings, setWdSettings] = useState<{ fee_percent: number; fee_flat: number; min_amount: number; max_amount: number | null; enabled: boolean; allowed_days?: number[]; open_time?: string; close_time?: string; timezone?: string; crypto_fee_percent?: number; crypto_fee_flat?: number; crypto_min_amount?: number; crypto_payout_available?: boolean; crypto_payout_unavailable_reason?: string }>(() => peek("/settings/withdrawal") || {
     fee_percent: 0, fee_flat: 0, min_amount: 0, max_amount: null, enabled: true,
@@ -97,7 +108,13 @@ export default function Withdrawal() {
     const timer = setInterval(() => {
       if (hasPendingHistory.current) void refreshHistory();
     }, 15000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      if (submissionPollTimer.current) {
+        clearInterval(submissionPollTimer.current);
+        submissionPollTimer.current = null;
+      }
+    };
   }, [load, refreshHistory]));
 
   // Never touches the selected method or what the member is typing.
@@ -135,6 +152,17 @@ export default function Withdrawal() {
     ? Number(wdSettings.crypto_min_amount || 0)
     : Number(wdSettings.min_amount || 0);
   const cryptoUnavailable = selectedMethod === "crypto" && !wdSettings.crypto_payout_available;
+  const draftAlreadyInHistory = submissionDraft
+    ? history.some((item) => {
+        const itemTime = new Date(item.created_at || 0).getTime();
+        const sameAmount = Math.abs(
+          Number(item.amount || 0) - submissionDraft.amount,
+        ) < (submissionDraft.method === "crypto" ? 0.000001 : 0.5);
+        return item.method === submissionDraft.method
+          && sameAmount
+          && itemTime >= submissionDraft.startedAt - 5000;
+      })
+    : false;
 
   const formatWalletAmount = (value: number, asset: string) => {
     const formatted = new Intl.NumberFormat("fr-FR", {
@@ -177,7 +205,86 @@ export default function Withdrawal() {
   const timeOk = openMin <= closeMin ? (curMin >= openMin && curMin < closeMin) : (curMin >= openMin || curMin < closeMin);
   const windowOpen = wdSettings.enabled !== false && dayOk && timeOk;
 
-  const submit = async (token: string) => {
+  const performSubmission = async (token: string, draft: WithdrawalDraft) => {
+    try {
+      const result = await api.post<any>("/withdrawals", {
+        amount: draft.amount,
+        method: draft.method,
+        ...(draft.method === "crypto" ? {
+          asset_code: draft.asset,
+          request_id: cryptoRequestId.current,
+        } : {}),
+      }, { pwdConfirm: token });
+      if (draft.method === "crypto" && result?.status !== "unknown") {
+        cryptoRequestId.current = "";
+      }
+      if (result?.status === "rejected") {
+        showSubmitFeedback(
+          "error",
+          t("common.error"),
+          result.message || t("withdrawal.dispatch_failed"),
+        );
+      } else if (draft.method === "crypto") {
+        const uncertain = result?.status === "unknown" || !result?.status;
+        showSubmitFeedback(
+          uncertain ? "warning" : "success",
+          uncertain ? t("withdrawal.crypto_unknown_title") : t("withdrawal.request_sent_title"),
+          uncertain
+            ? t("withdrawal.crypto_unknown_message")
+            : t("withdrawal.crypto_sent_message", {
+                status: CRYPTO_STATUS_LABEL[result.status] || result.status,
+                amount: formatWalletAmount(result.net_payout ?? draft.netPreview, draft.asset),
+              }),
+        );
+      } else {
+        const dispatched = result?.auto_dispatched === true;
+        showSubmitFeedback(
+          dispatched ? "success" : "warning",
+          dispatched ? t("withdrawal.mobile_transmitted_title") : t("withdrawal.dispatch_unconfirmed_title"),
+          dispatched
+            ? t("withdrawal.mobile_transmitted_message", {
+                amount: formatFCFA(result?.net_payout ?? draft.netPreview),
+              })
+            : t("withdrawal.dispatch_unconfirmed_message"),
+        );
+      }
+      setAmount("");
+      if (result?.id) {
+        const row = {
+          id: result.id,
+          amount: result.amount ?? draft.amount,
+          fee: result.fee,
+          net_payout: result.net_payout,
+          status: result.status || "pending",
+          method: draft.method,
+          asset_code: draft.method === "crypto" ? draft.asset : undefined,
+          created_at: new Date().toISOString(),
+        };
+        setHistory((current) => [row, ...current.filter((item) => item.id !== row.id)]);
+      }
+      void refresh().catch(() => {});
+      void load().catch(() => {});
+    } catch (e: any) {
+      const responseIsDefinitive = typeof e?.status === "number" && e.status < 500;
+      showSubmitFeedback(
+        responseIsDefinitive ? "error" : "warning",
+        responseIsDefinitive ? t("common.error") : t("withdrawal.result_uncertain_title"),
+        responseIsDefinitive
+          ? e?.detail || t("common.error")
+          : t("withdrawal.result_uncertain_message"),
+      );
+      void refreshHistory();
+    } finally {
+      if (submissionPollTimer.current) {
+        clearInterval(submissionPollTimer.current);
+        submissionPollTimer.current = null;
+      }
+      setSubmitting(false);
+      setSubmissionDraft(null);
+    }
+  };
+
+  const submit = (token: string) => {
     if (selectedMethod === "crypto") {
       if (cryptoUnavailable) {
         showSubmitFeedback(
@@ -200,57 +307,24 @@ export default function Withdrawal() {
       showSubmitFeedback("error", t("common.error"), t("withdrawal.invalid_amount"));
       return;
     }
-    try {
-      if (selectedMethod === "crypto" && !cryptoRequestId.current) {
-        cryptoRequestId.current = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-      }
-      const result = await api.post<any>("/withdrawals", {
-        amount: amt,
-        method: selectedMethod,
-        ...(selectedMethod === "crypto" ? {
-          asset_code: cryptoAsset,
-          request_id: cryptoRequestId.current,
-        } : {}),
-      }, { pwdConfirm: token });
-      if (selectedMethod === "crypto" && result?.status !== "unknown") {
-        cryptoRequestId.current = "";
-      }
-      if (result?.status === "rejected") {
-        showSubmitFeedback(
-          "error",
-          t("common.error"),
-          result.message || t("withdrawal.dispatch_failed"),
-        );
-      } else if (selectedMethod === "crypto") {
-        const uncertain = result?.status === "unknown" || !result?.status;
-        showSubmitFeedback(
-          uncertain ? "warning" : "success",
-          uncertain ? t("withdrawal.crypto_unknown_title") : t("withdrawal.request_sent_title"),
-          uncertain
-            ? t("withdrawal.crypto_unknown_message")
-            : t("withdrawal.crypto_sent_message", {
-                status: CRYPTO_STATUS_LABEL[result.status] || result.status,
-                amount: formatWalletAmount(result.net_payout ?? netPreview, cryptoAsset),
-              }),
-        );
-      } else {
-        const dispatched = result?.auto_dispatched === true;
-        showSubmitFeedback(
-          dispatched ? "success" : "warning",
-          dispatched ? t("withdrawal.mobile_transmitted_title") : t("withdrawal.dispatch_unconfirmed_title"),
-          dispatched
-            ? t("withdrawal.mobile_transmitted_message", {
-                amount: formatFCFA(result?.net_payout ?? netPreview),
-              })
-            : t("withdrawal.dispatch_unconfirmed_message"),
-        );
-      }
-      setAmount("");
-      void refresh().catch(() => {});
-      void load().catch(() => {});
-    } catch (e: any) {
-      showSubmitFeedback("error", t("common.error"), e?.detail || t("common.error"));
+    const draft: WithdrawalDraft = {
+      amount: amt,
+      method: selectedMethod,
+      asset: cryptoAsset,
+      netPreview,
+      startedAt: Date.now(),
+    };
+    if (draft.method === "crypto" && !cryptoRequestId.current) {
+      cryptoRequestId.current = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
     }
+    setSubmitting(true);
+    setSubmissionDraft(draft);
+    setSubmitNotice({ tone: "warning", message: t("withdrawal.initiating") });
+    void refreshHistory();
+    submissionPollTimer.current = setInterval(() => {
+      void refreshHistory();
+    }, 3000);
+    void performSubmission(token, draft);
   };
 
   return (
@@ -283,6 +357,7 @@ export default function Withdrawal() {
                 <TouchableOpacity
                   key={method}
                   style={[styles.methodChoice, active && styles.methodChoiceActive]}
+                  disabled={submitting}
                   onPress={() => {
                     setSelectedMethod(method);
                     setAmount("");
@@ -382,6 +457,7 @@ export default function Withdrawal() {
                 icon="cash-outline"
                 placeholder={selectedMethod === "crypto" ? "Ex. 12,50" : "Ex: 50000"}
                 value={amount}
+                editable={!submitting}
                 onChangeText={(value) => {
                   setAmount(value);
                   setSubmitNotice(null);
@@ -447,6 +523,7 @@ export default function Withdrawal() {
                   : windowOpen ? t("withdrawal.submit_button") : t("withdrawal.closed_button")}
                 icon={<Ionicons name={(selectedMethod === "crypto" && cryptoUnavailable) || !windowOpen ? "lock-closed" : "arrow-up-circle"} size={18} color="#fff" />}
                 onPress={() => {
+                  if (submitting) return;
                   if (selectedMethod === "crypto") {
                     if (cryptoUnavailable) {
                       Alert.alert("Retrait crypto indisponible", wdSettings.crypto_payout_unavailable_reason || "Aucun montant n’a été débité.");
@@ -460,7 +537,8 @@ export default function Withdrawal() {
                   }
                   setShowPwd(true);
                 }}
-                disabled={!windowOpen || cryptoUnavailable}
+                loading={submitting}
+                disabled={!windowOpen || cryptoUnavailable || submitting}
                 testID="wd-submit"
               />
               {submitNotice ? (
@@ -492,6 +570,21 @@ export default function Withdrawal() {
 
         <Card style={{ marginTop: 12 }}>
           <Text style={styles.section}>{t("withdrawal.history")}</Text>
+          {submissionDraft && !draftAlreadyInHistory ? (
+            <View style={styles.submittingRow} testID="withdrawal-submitting-row">
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: "700", color: theme.colors.textPrimary }}>
+                  {submissionDraft.method === "crypto"
+                    ? formatWalletAmount(submissionDraft.amount, submissionDraft.asset)
+                    : formatFCFA(submissionDraft.amount)}
+                </Text>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginTop: 3 }}>
+                  {t("withdrawal.initiating")}
+                </Text>
+              </View>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            </View>
+          ) : null}
           {history.length === 0 ? (
             <Text style={{ color: theme.colors.textSecondary, textAlign: "center", padding: 16 }}>
               {t("withdrawal.empty")}
@@ -596,6 +689,7 @@ const styles = StyleSheet.create({
   submitNoticeWarning: { backgroundColor: theme.colors.warningBg, borderColor: theme.colors.warning },
   submitNoticeError: { backgroundColor: theme.colors.dangerBg, borderColor: theme.colors.danger },
   submitNoticeText: { fontSize: 13, fontWeight: "600", lineHeight: 19 },
+  submittingRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   closedBanner: { padding: 12, borderRadius: 14, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: theme.colors.danger, marginBottom: 12 },
   closedTitle: { color: theme.colors.danger, fontWeight: "800", fontSize: 14, marginBottom: 4 },
   closedBody: { color: theme.colors.textPrimary, fontSize: 12, marginTop: 2 },

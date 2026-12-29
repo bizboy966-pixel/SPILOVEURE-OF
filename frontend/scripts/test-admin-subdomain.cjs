@@ -90,6 +90,7 @@ const backendAuth = read("backend/auth.py");
 const backendLogin = read("backend/account_login.py");
 const corsPolicy = read("backend/cors_policy.py");
 const messenger = read("backend/messenger.py");
+const serverSource = read("backend/server.py");
 
 assert.match(rootLayout, /isAdminConsoleHost\(window\.location\.hostname\)/);
 assert.match(rootLayout, /isAllowedAdminConsoleRoute\(segments, !!getAdminStepUpToken\(\), hasAdminOpenRequest\(\)\)/);
@@ -113,20 +114,33 @@ assert.match(api, /isAdminConsoleHost\(hostname\)/);
 assert.match(api, /getUserSubdomainDestination\(hostname\)/);
 assert.match(api, /return window\.location\.origin/);
 assert.match(api, /export function getApiBaseUrl/);
-const submitStart = withdrawal.indexOf("const submit = async (token: string) => {");
+const performStart = withdrawal.indexOf("const performSubmission = async (token: string, draft: WithdrawalDraft) => {");
+const submitStart = withdrawal.indexOf("const submit = (token: string) => {", performStart);
 const submitEnd = withdrawal.indexOf("\n  return (", submitStart);
-assert.ok(submitStart >= 0 && submitEnd > submitStart, "withdrawal submit handler should remain present");
+assert.ok(performStart >= 0 && submitStart > performStart && submitEnd > submitStart, "withdrawal submit flow should remain present");
 assert.doesNotMatch(
-  withdrawal.slice(submitStart, submitEnd),
+  withdrawal.slice(performStart, submitEnd),
   /Alert\.alert\(/,
   "web withdrawal feedback must not depend on React Native Alert, which is a no-op on web",
 );
 assert.match(withdrawal, /testID="withdrawal-submit-feedback"/);
+assert.match(withdrawal, /testID="withdrawal-submitting-row"/);
+assert.match(withdrawal, /void performSubmission\(token, draft\)/);
+assert.match(withdrawal, /submissionPollTimer\.current = setInterval/);
 assert.match(withdrawal, /auto_dispatched === true/);
 assert.doesNotMatch(
-  withdrawal.slice(submitStart, submitEnd),
+  withdrawal.slice(performStart, submitEnd),
   /await (?:refresh|load)\(/,
-  "show the response and close confirmation without waiting for screen refreshes",
+  "show the pending request without blocking on screen refreshes",
+);
+const withdrawalRouteStart = serverSource.indexOf('@api.post("/withdrawals")');
+const withdrawalRouteEnd = serverSource.indexOf('@api.get("/withdrawals/mine")', withdrawalRouteStart);
+const withdrawalRoute = serverSource.slice(withdrawalRouteStart, withdrawalRouteEnd);
+assert.ok(
+  withdrawalRoute.indexOf("await db.withdrawals.insert_one(wd_doc)") >= 0
+    && withdrawalRoute.indexOf("await db.withdrawals.insert_one(wd_doc)")
+      < withdrawalRoute.indexOf("dispatch_withdrawal(db, wd_doc)"),
+  "the request must be stored before the provider call so the page can show it in progress",
 );
 assert.match(bottomNav, /getApiBaseUrl\(\)/);
 assert.match(bottomNav, /getUserSubdomainRedirectUrl\(window\.location\.href, CHAT_SUBDOMAIN_HOST, route\)/);
