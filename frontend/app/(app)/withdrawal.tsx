@@ -1,6 +1,6 @@
 import { leaveWithdrawal } from "@/src/openWithdrawal";
 import React, { useCallback, useRef, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View, TouchableOpacity, RefreshControl } from "react-native";
+import { Alert, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -28,6 +28,11 @@ const CRYPTO_STATUS_LABEL: Record<string, string> = {
   rejected: "Rejeté",
 };
 
+type WithdrawalNotice = {
+  tone: "success" | "warning" | "error";
+  message: string;
+};
+
 export default function Withdrawal() {
   const router = useRouter();
   const { user, refresh } = useAuth();
@@ -41,6 +46,7 @@ export default function Withdrawal() {
   const [history, setHistory] = useState<any[]>(() => peek<any[]>("/withdrawals/mine") || peek<any[]>("/withdrawals/mine?refresh_provider=false") || []);
   const [refreshing, setRefreshing] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
+  const [submitNotice, setSubmitNotice] = useState<WithdrawalNotice | null>(null);
   const cryptoRequestId = useRef("");
   const hasPendingHistory = useRef(false);
   const [wdSettings, setWdSettings] = useState<{ fee_percent: number; fee_flat: number; min_amount: number; max_amount: number | null; enabled: boolean; allowed_days?: number[]; open_time?: string; close_time?: string; timezone?: string; crypto_fee_percent?: number; crypto_fee_flat?: number; crypto_min_amount?: number; crypto_payout_available?: boolean; crypto_payout_unavailable_reason?: string }>(() => peek("/settings/withdrawal") || {
@@ -137,6 +143,15 @@ export default function Withdrawal() {
     return `${formatted} ${asset}`;
   };
 
+  const showSubmitFeedback = (
+    tone: WithdrawalNotice["tone"],
+    title: string,
+    message: string,
+  ) => {
+    setSubmitNotice({ tone, message });
+    if (Platform.OS !== "web") Alert.alert(title, message);
+  };
+
   // Withdrawal window helpers (Africa/Lome — UTC+0)
   const DAY_NAMES_FULL = lang === "en"
     ? ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
@@ -165,13 +180,26 @@ export default function Withdrawal() {
   const submit = async (token: string) => {
     if (selectedMethod === "crypto") {
       if (cryptoUnavailable) {
-        Alert.alert("Retrait crypto indisponible", wdSettings.crypto_payout_unavailable_reason || "Aucun montant n’a été débité.");
+        showSubmitFeedback(
+          "error",
+          "Retrait crypto indisponible",
+          wdSettings.crypto_payout_unavailable_reason || "Aucun montant n’a été débité.",
+        );
         return;
       }
-      if (!amt || amt <= 0) return Alert.alert(t("common.error"), "Saisissez un montant crypto valide.");
-      if (amt > cryptoBalance) return Alert.alert(t("common.error"), "Solde crypto USDT.BEP20 insuffisant.");
+      if (!amt || amt <= 0) {
+        showSubmitFeedback("error", t("common.error"), t("withdrawal.crypto_invalid_amount"));
+        return;
+      }
+      if (amt > cryptoBalance) {
+        showSubmitFeedback("error", t("common.error"), t("withdrawal.crypto_insufficient_balance"));
+        return;
+      }
     }
-    if (!amt || amt <= 0) return Alert.alert(t("common.error"), t("withdrawal.invalid_amount"));
+    if (!amt || amt <= 0) {
+      showSubmitFeedback("error", t("common.error"), t("withdrawal.invalid_amount"));
+      return;
+    }
     try {
       if (selectedMethod === "crypto" && !cryptoRequestId.current) {
         cryptoRequestId.current = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
@@ -188,23 +216,40 @@ export default function Withdrawal() {
         cryptoRequestId.current = "";
       }
       if (result?.status === "rejected") {
-        Alert.alert(
+        showSubmitFeedback(
+          "error",
           t("common.error"),
-          result.message || "Le retrait n’a pas pu être envoyé. Le montant a été recrédité sur votre solde.",
+          result.message || t("withdrawal.dispatch_failed"),
         );
       } else if (selectedMethod === "crypto") {
-        Alert.alert(
-          "Demande de retrait envoyée",
-          `Statut : ${CRYPTO_STATUS_LABEL[result?.status] || result?.status || "en cours"}. Montant net : ${formatWalletAmount(result?.net_payout ?? netPreview, cryptoAsset)}.`,
+        const uncertain = result?.status === "unknown" || !result?.status;
+        showSubmitFeedback(
+          uncertain ? "warning" : "success",
+          uncertain ? t("withdrawal.crypto_unknown_title") : t("withdrawal.request_sent_title"),
+          uncertain
+            ? t("withdrawal.crypto_unknown_message")
+            : t("withdrawal.crypto_sent_message", {
+                status: CRYPTO_STATUS_LABEL[result.status] || result.status,
+                amount: formatWalletAmount(result.net_payout ?? netPreview, cryptoAsset),
+              }),
         );
       } else {
-        Alert.alert("✅", t("withdrawal.request_saved", { amount: formatFCFA(netPreview) }));
+        const dispatched = result?.auto_dispatched === true;
+        showSubmitFeedback(
+          dispatched ? "success" : "warning",
+          dispatched ? t("withdrawal.mobile_transmitted_title") : t("withdrawal.dispatch_unconfirmed_title"),
+          dispatched
+            ? t("withdrawal.mobile_transmitted_message", {
+                amount: formatFCFA(result?.net_payout ?? netPreview),
+              })
+            : t("withdrawal.dispatch_unconfirmed_message"),
+        );
       }
       setAmount("");
-      await refresh();
-      await load();
+      void refresh().catch(() => {});
+      void load().catch(() => {});
     } catch (e: any) {
-      Alert.alert(t("common.error"), e?.detail || t("common.error"));
+      showSubmitFeedback("error", t("common.error"), e?.detail || t("common.error"));
     }
   };
 
@@ -241,6 +286,7 @@ export default function Withdrawal() {
                   onPress={() => {
                     setSelectedMethod(method);
                     setAmount("");
+                    setSubmitNotice(null);
                     cryptoRequestId.current = "";
                   }}
                   accessibilityRole="radio"
@@ -336,7 +382,10 @@ export default function Withdrawal() {
                 icon="cash-outline"
                 placeholder={selectedMethod === "crypto" ? "Ex. 12,50" : "Ex: 50000"}
                 value={amount}
-                onChangeText={setAmount}
+                onChangeText={(value) => {
+                  setAmount(value);
+                  setSubmitNotice(null);
+                }}
                 keyboardType={selectedMethod === "crypto" ? "decimal-pad" : "numeric"}
                 testID="wd-amount"
               />
@@ -414,6 +463,29 @@ export default function Withdrawal() {
                 disabled={!windowOpen || cryptoUnavailable}
                 testID="wd-submit"
               />
+              {submitNotice ? (
+                <View
+                  accessibilityRole="alert"
+                  style={[
+                    styles.submitNotice,
+                    submitNotice.tone === "success" ? styles.submitNoticeSuccess : null,
+                    submitNotice.tone === "warning" ? styles.submitNoticeWarning : null,
+                    submitNotice.tone === "error" ? styles.submitNoticeError : null,
+                  ]}
+                  testID="withdrawal-submit-feedback"
+                >
+                  <Text
+                    style={[
+                      styles.submitNoticeText,
+                      submitNotice.tone === "success" ? { color: theme.colors.success } : null,
+                      submitNotice.tone === "warning" ? { color: theme.colors.warning } : null,
+                      submitNotice.tone === "error" ? { color: theme.colors.danger } : null,
+                    ]}
+                  >
+                    {submitNotice.message}
+                  </Text>
+                </View>
+              ) : null}
             </Card>
           </>
         )}
@@ -519,6 +591,11 @@ const styles = StyleSheet.create({
   statusOpen: { backgroundColor: "#ECFDF5", borderColor: "#10B981" },
   statusClosed: { backgroundColor: "#FEF2F2", borderColor: theme.colors.danger },
   statusTxt: { fontWeight: "700", fontSize: 12 },
+  submitNotice: { marginTop: 12, padding: 12, borderRadius: 12, borderWidth: 1 },
+  submitNoticeSuccess: { backgroundColor: theme.colors.successBg, borderColor: theme.colors.success },
+  submitNoticeWarning: { backgroundColor: theme.colors.warningBg, borderColor: theme.colors.warning },
+  submitNoticeError: { backgroundColor: theme.colors.dangerBg, borderColor: theme.colors.danger },
+  submitNoticeText: { fontSize: 13, fontWeight: "600", lineHeight: 19 },
   closedBanner: { padding: 12, borderRadius: 14, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: theme.colors.danger, marginBottom: 12 },
   closedTitle: { color: theme.colors.danger, fontWeight: "800", fontSize: 14, marginBottom: 4 },
   closedBody: { color: theme.colors.textPrimary, fontSize: 12, marginTop: 2 },

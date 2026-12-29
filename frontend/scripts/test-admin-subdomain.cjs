@@ -81,6 +81,7 @@ const index = read("frontend/app/index.tsx");
 const login = read("frontend/app/(auth)/login.tsx");
 const adminEntry = read("frontend/app/admin-entry.tsx");
 const api = read("frontend/src/api.ts");
+const withdrawal = read("frontend/app/(app)/withdrawal.tsx");
 const bottomNav = read("frontend/src/components/BottomNav.tsx");
 const sideMenu = read("frontend/src/components/SideMenu.tsx");
 const caddy = read("deploy/hostinger/Caddyfile");
@@ -112,6 +113,21 @@ assert.match(api, /isAdminConsoleHost\(hostname\)/);
 assert.match(api, /getUserSubdomainDestination\(hostname\)/);
 assert.match(api, /return window\.location\.origin/);
 assert.match(api, /export function getApiBaseUrl/);
+const submitStart = withdrawal.indexOf("const submit = async (token: string) => {");
+const submitEnd = withdrawal.indexOf("\n  return (", submitStart);
+assert.ok(submitStart >= 0 && submitEnd > submitStart, "withdrawal submit handler should remain present");
+assert.doesNotMatch(
+  withdrawal.slice(submitStart, submitEnd),
+  /Alert\.alert\(/,
+  "web withdrawal feedback must not depend on React Native Alert, which is a no-op on web",
+);
+assert.match(withdrawal, /testID="withdrawal-submit-feedback"/);
+assert.match(withdrawal, /auto_dispatched === true/);
+assert.doesNotMatch(
+  withdrawal.slice(submitStart, submitEnd),
+  /await (?:refresh|load)\(/,
+  "show the response and close confirmation without waiting for screen refreshes",
+);
 assert.match(bottomNav, /getApiBaseUrl\(\)/);
 assert.match(bottomNav, /getUserSubdomainRedirectUrl\(window\.location\.href, CHAT_SUBDOMAIN_HOST, route\)/);
 assert.doesNotMatch(bottomNav, /process\.env\.EXPO_PUBLIC_BACKEND_URL/);
