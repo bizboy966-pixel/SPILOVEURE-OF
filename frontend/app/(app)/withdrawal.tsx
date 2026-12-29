@@ -28,6 +28,11 @@ const CRYPTO_STATUS_LABEL: Record<string, string> = {
   rejected: "Rejeté",
 };
 
+const ACTIVE_WITHDRAWAL_STATUSES = new Set([
+  "pending", "processing", "dispatched", "unknown",
+  "settling_completed", "settling_rejected",
+]);
+
 type WithdrawalNotice = {
   tone: "success" | "warning" | "error";
   message: string;
@@ -107,7 +112,7 @@ export default function Withdrawal() {
     void load();
     const timer = setInterval(() => {
       if (hasPendingHistory.current) void refreshHistory();
-    }, 15000);
+    }, 5000);
     return () => {
       clearInterval(timer);
       if (submissionPollTimer.current) {
@@ -608,6 +613,9 @@ export default function Withdrawal() {
                   ) : null}
                   <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>{formatDateTime(h.created_at)}</Text>
                 </View>
+                {ACTIVE_WITHDRAWAL_STATUSES.has(String(h.status || "").toLowerCase()) ? (
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                ) : null}
                 <StatusBadge status={h.reconciliation_required ? "reconciliation_required" : h.status} />
               </View>
             ))

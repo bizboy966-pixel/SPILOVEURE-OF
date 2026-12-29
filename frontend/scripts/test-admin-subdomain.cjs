@@ -127,6 +127,8 @@ assert.match(withdrawal, /testID="withdrawal-submit-feedback"/);
 assert.match(withdrawal, /testID="withdrawal-submitting-row"/);
 assert.match(withdrawal, /void performSubmission\(token, draft\)/);
 assert.match(withdrawal, /submissionPollTimer\.current = setInterval/);
+assert.match(withdrawal, /if \(hasPendingHistory\.current\) void refreshHistory\(\);\s*\}, 5000\)/);
+assert.match(withdrawal, /ACTIVE_WITHDRAWAL_STATUSES\.has\(String\(h\.status/);
 assert.match(withdrawal, /auto_dispatched === true/);
 assert.doesNotMatch(
   withdrawal.slice(performStart, submitEnd),
