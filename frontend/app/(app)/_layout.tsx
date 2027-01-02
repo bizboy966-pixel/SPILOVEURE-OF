@@ -47,6 +47,8 @@ const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "dashboard", "transactions", "advertising", "ads", "tasks", "tasks-more", "task-earnings", "marketplace", "community",
   "ad-create", "special-task-create", "campaign-history", "purchase-payment",
   "profile",
+  // Deposits and sends are open before activation; the server enforces limits.
+  "depot", "envoyer", "echanger",
 ]);
 
 /** Download the site's program from another of our addresses, once. */

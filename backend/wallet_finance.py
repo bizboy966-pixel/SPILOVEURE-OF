@@ -418,6 +418,13 @@ def _assert_transaction_user(user: dict) -> None:
         raise HTTPException(403, "ACTIVATION_REQUIRED")
 
 
+def _assert_wallet_operation_user(user: dict) -> None:
+    """Deposits and sends are also open before activation; conversion is not."""
+    if user.get("status") == "pending" and int(user.get("max_level") or 0) == 0:
+        return
+    _assert_transaction_user(user)
+
+
 async def _require_wallet_operation_enabled(db, direction: str) -> None:
     feature_key = {
         "deposit": "wallet_deposit",
@@ -526,7 +533,7 @@ async def wallet_profile_catalog(request: Request, _=Depends(get_current_user)):
 
 @router.post("/api/wallet-operations/quote")
 async def create_wallet_quote(data: QuoteIn, request: Request, user=Depends(get_current_user)):
-    _assert_transaction_user(user)
+    _assert_wallet_operation_user(user)
     db = request.app.state.db
     if data.direction not in {"deposit", "send"}:
         raise HTTPException(400, "Sens invalide.")
@@ -1355,7 +1362,7 @@ async def _dispatch_moneyfusion_send(db, send: dict) -> dict:
 
 @router.post("/api/wallet-operations/submit")
 async def submit_wallet_operation(data: SubmitIn, request: Request, user=Depends(get_current_user)):
-    _assert_transaction_user(user)
+    _assert_wallet_operation_user(user)
     db = request.app.state.db
     quote = await db.wallet_quotes.find_one({"id": data.quote_id, "user_id": user["id"]}, {"_id": 0})
     if not quote:

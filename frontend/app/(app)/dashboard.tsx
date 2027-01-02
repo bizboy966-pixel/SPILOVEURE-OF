@@ -219,6 +219,10 @@ export default function Dashboard() {
             onCampaignPress={() => guardedNavigate("/(app)/advertising")}
             onSeeAllPress={() => guardedNavigate("/(app)/services-all")}
             onMarketplacePress={() => guardedNavigate("/(app)/marketplace")}
+            onDepositPress={() => guardedNavigate("/(app)/depot")}
+            onWithdrawalPress={() => guardedNavigate("/(app)/withdrawal", () => openWithdrawal(router))}
+            onSendPress={() => guardedNavigate("/(app)/envoyer")}
+            onExchangePress={() => guardedNavigate("/(app)/echanger")}
           />
         ) : (
         <>
@@ -246,11 +250,8 @@ export default function Dashboard() {
         {/* ─── Quick Actions ─── */}
         <View style={styles.quickActionsRow} testID="dashboard-quick-actions">
           {QUICK_ACTIONS.map((a) => {
-            // v24 (2026-02-14) — for pending users, ONLY Tasks-family paths
-            // are open. Dépôt/Retrait/Envoyer/Échanger all trigger the
-            // activation modal (Retrait was the only one before). Active
-            // users navigate normally through guardedNavigate() which is
-            // a no-op on the allow check when the account is active.
+            // This block serves activated accounts; pending users use the
+            // dedicated wallet shortcuts above.
             const handle = () => {
               if (a.route) guardedNavigate(a.route, a.key === "withdraw" ? () => openWithdrawal(router) : undefined);
               else showModal();

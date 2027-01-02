@@ -16,6 +16,10 @@ type UnactivatedHomeSectionsProps = {
   onCampaignPress: () => void;
   onSeeAllPress: () => void;
   onMarketplacePress: () => void;
+  onDepositPress: () => void;
+  onWithdrawalPress: () => void;
+  onSendPress: () => void;
+  onExchangePress: () => void;
 };
 
 const PROMO_DURATION_MS = 4700;
@@ -92,6 +96,10 @@ export function UnactivatedHomeSections({
   onCampaignPress,
   onSeeAllPress,
   onMarketplacePress,
+  onDepositPress,
+  onWithdrawalPress,
+  onSendPress,
+  onExchangePress,
 }: UnactivatedHomeSectionsProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const fade = useRef(new Animated.Value(1)).current;
@@ -203,37 +211,29 @@ export function UnactivatedHomeSections({
         </Animated.View>
       </View>
 
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="Découvrir les campagnes"
-        activeOpacity={0.88}
-        onPress={onCampaignPress}
-        style={styles.campaignCard}
-        testID="unactivated-campaign-card"
-      >
-        <LinearGradient
-          colors={theme.colors.primaryGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.campaignGradient}
-        >
-          <View style={styles.campaignCopy}>
-            <View style={styles.campaignLabelRow}>
-              <View style={styles.campaignIcon}>
-                <Ionicons name="megaphone-outline" size={19} color={theme.colors.brandGold} />
-              </View>
-              <Text style={styles.campaignTitle}>Campagne publicitaire</Text>
+      <View style={styles.quickActionsRow} testID="unactivated-wallet-actions">
+        {([
+          ["deposit", "Dépôt", "arrow-down-circle", "#10B981", "#D1FAE5", onDepositPress],
+          ["withdraw", "Retrait", "arrow-up-circle", "#EF4444", "#FEE2E2", onWithdrawalPress],
+          ["send", "Envoyer", "paper-plane", "#1B5BFF", "#DBEAFE", onSendPress],
+          ["exchange", "Échanger", "swap-horizontal", "#F59E0B", "#FEF3C7", onExchangePress],
+        ] as const).map(([key, label, icon, color, bg, onPress]) => (
+          <TouchableOpacity
+            key={key}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            style={styles.quickAction}
+            onPress={onPress}
+            activeOpacity={0.85}
+            testID={`unactivated-quick-action-${key}`}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: bg }]}>
+              <Ionicons name={icon} size={22} color={color} />
             </View>
-            <Text style={styles.campaignDescription}>
-              Développez votre visibilité et faites connaître vos produits, services et activités.
-            </Text>
-          </View>
-          <View style={styles.campaignArrow}>
-            <Ionicons name="arrow-forward" size={18} color={theme.colors.primaryDark} />
-          </View>
-          <View pointerEvents="none" style={styles.campaignGoldAccent} />
-        </LinearGradient>
-      </TouchableOpacity>
+            <Text style={styles.quickActionLabel}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
 
       <View style={styles.sectionHead}>
         <Text style={styles.sectionTitle}>Nos services</Text>
@@ -261,6 +261,27 @@ export function UnactivatedHomeSections({
             <Ionicons name="cart" size={22} color="#F59E0B" />
           </View>
           <Text style={styles.marketplaceTitle} numberOfLines={2}>Marketplace</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Découvrir les campagnes"
+          activeOpacity={0.88}
+          onPress={onCampaignPress}
+          style={styles.campaignCard}
+          testID="unactivated-campaign-card"
+        >
+          <LinearGradient
+            colors={theme.colors.primaryGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.campaignGradient}
+          >
+            <View style={styles.campaignIcon}>
+              <Ionicons name="megaphone-outline" size={19} color={theme.colors.brandGold} />
+            </View>
+            <Text style={styles.campaignTitle}>Campagne publicitaire</Text>
+            <Ionicons name="arrow-forward" size={17} color={theme.colors.brandGold} />
+          </LinearGradient>
         </TouchableOpacity>
       </View>
     </View>
@@ -385,25 +406,15 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.32)",
   },
   campaignCard: {
-    marginTop: 14,
-    borderRadius: theme.radius.lg,
+    width: "74%",
+    marginBottom: 10,
+    borderRadius: 16,
     overflow: "hidden",
     ...theme.shadow.card,
   },
   campaignGradient: {
-    minHeight: 116,
-    paddingVertical: 15,
-    paddingHorizontal: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    overflow: "hidden",
-  },
-  campaignCopy: {
     flex: 1,
-    paddingRight: 12,
-  },
-  campaignLabelRow: {
+    paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -419,38 +430,11 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.2)",
   },
   campaignTitle: {
+    flex: 1,
     color: theme.colors.textInverse,
-    fontSize: 17,
-    lineHeight: 21,
+    fontSize: 13,
+    lineHeight: 17,
     fontWeight: "900",
-    letterSpacing: 0.15,
-    textTransform: "uppercase",
-  },
-  campaignDescription: {
-    color: "rgba(255,255,255,0.86)",
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 9,
-    maxWidth: 315,
-  },
-  campaignArrow: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.colors.brandGold,
-  },
-  campaignGoldAccent: {
-    position: "absolute",
-    width: 118,
-    height: 118,
-    borderRadius: 59,
-    right: -70,
-    top: -73,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
   },
   sectionHead: {
     marginTop: 19,
@@ -481,6 +465,33 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
+  },
+  quickActionsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 14,
+    gap: 8,
+  },
+  quickAction: {
+    flex: 1,
+    alignItems: "center",
+    backgroundColor: theme.colors.surface,
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    ...theme.shadow.card,
+  },
+  quickActionIcon: {
+    width: 42, height: 42, borderRadius: 21,
+    alignItems: "center", justifyContent: "center",
+    marginBottom: 6,
+  },
+  quickActionLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: theme.colors.textPrimary,
   },
   marketplaceCard: {
     width: "23%",

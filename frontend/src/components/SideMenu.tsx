@@ -8,7 +8,8 @@ import { theme } from "@/src/theme";
 import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
-import { setAdminStepUpToken } from "@/src/api";
+import { api, peek, setAdminStepUpToken } from "@/src/api";
+import { formatAssetAmount, formatFCFA } from "@/src/utils/format";
 
 export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { user, signOut, refresh } = useAuth();
@@ -16,12 +17,40 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
   const router = useRouter();
   const isPending = user?.role !== "admin" && user?.status === "pending" && Number(user?.max_level ?? 0) === 0;
   const [adminGateOpen, setAdminGateOpen] = useState(false);
+  const [portfolio, setPortfolio] = useState<any>(() => peek("/dashboard"));
+  const [selectedAsset, setSelectedAsset] = useState("XOF");
+  const [assetSelectorOpen, setAssetSelectorOpen] = useState(false);
   const levelTaps = useRef(0);
   const levelTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (visible) void refresh();
-  }, [visible, refresh]);
+    if (!visible) return;
+    void refresh();
+    if (!isPending) return;
+    let mounted = true;
+    api.get<any>("/dashboard")
+      .then((result) => { if (mounted) setPortfolio(result); })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, [visible, refresh, isPending]);
+
+  const currencyOptions = (() => {
+    const balances = portfolio?.wallet_balances || {};
+    const options = [
+      { asset_code: "XOF", balance: Number(portfolio?.wallet_deposit_balance || 0) },
+      ...Object.entries(balances).map(([asset_code, balance]) => ({
+        asset_code, balance: Number(balance) || 0,
+      })),
+    ];
+    if (!options.some((item) => item.asset_code === "XAF")) {
+      options.push({ asset_code: "XAF", balance: 0 });
+    }
+    return options.filter((item, index, all) =>
+      all.findIndex((other) => other.asset_code === item.asset_code) === index,
+    );
+  })();
+  const selectedBalance = currencyOptions.find((item) => item.asset_code === selectedAsset)
+    || currencyOptions[0];
 
   const openAdminGate = () => {
     if (user?.role !== "admin") return;
@@ -113,28 +142,77 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
             <View style={styles.avatar}>
               <Ionicons name="person" size={28} color="#fff" />
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.username}>{user?.username}</Text>
-              {user?.role === "admin" ? (
-                <TouchableOpacity
-                  onPress={onLevelPress}
-                  style={styles.levelPill}
-                  accessibilityRole="button"
-                  accessibilityLabel={t("menu.level", { level: user?.max_level ?? 0 })}
-                  accessibilityHint="Appuyez quatre fois rapidement pour demander la vérification administrateur."
-                  accessibilityActions={[{ name: "verify-admin-access", label: "Vérifier l’accès administrateur" }]}
-                  onAccessibilityAction={(event) => {
-                    if (event.nativeEvent.actionName === "verify-admin-access") openAdminGate();
-                  }}
-                  testID="menu-admin-level-trigger"
-                >
-                  <Text style={styles.levelPillText}>{t("menu.level", { level: user?.max_level ?? 0 })}</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={styles.levelPill}>
-                  <Text style={styles.levelPillText}>{t("menu.level", { level: user?.max_level ?? 0 })}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View>
+                  <Text style={styles.username} numberOfLines={1}>{user?.username}</Text>
+                  {user?.role === "admin" ? (
+                    <TouchableOpacity
+                      onPress={onLevelPress}
+                      style={styles.levelPill}
+                      accessibilityRole="button"
+                      accessibilityLabel={t("menu.level", { level: user?.max_level ?? 0 })}
+                      accessibilityHint="Appuyez quatre fois rapidement pour demander la vérification administrateur."
+                      accessibilityActions={[{ name: "verify-admin-access", label: "Vérifier l’accès administrateur" }]}
+                      onAccessibilityAction={(event) => {
+                        if (event.nativeEvent.actionName === "verify-admin-access") openAdminGate();
+                      }}
+                      testID="menu-admin-level-trigger"
+                    >
+                      <Text style={styles.levelPillText}>{t("menu.level", { level: user?.max_level ?? 0 })}</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={styles.levelPill}>
+                      <Text style={styles.levelPillText}>{t("menu.level", { level: user?.max_level ?? 0 })}</Text>
+                    </View>
+                  )}
+              </View>
+              {isPending && !portfolio ? (
+                <Text style={[styles.balanceBreakdownText, { marginTop: 9 }]} testID="menu-balance-loading">
+                  Soldes en cours de chargement…
+                </Text>
+              ) : null}
+              {isPending && portfolio ? (<>
+              <TouchableOpacity
+                style={styles.balanceSelector}
+                onPress={() => setAssetSelectorOpen((open) => !open)}
+                accessibilityRole="button"
+                accessibilityLabel="Choisir la devise du solde affiché"
+                testID="menu-balance-selector"
+              >
+                <Text style={styles.selectedBalance} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatAssetAmount(selectedBalance?.balance || 0, selectedBalance?.asset_code || "XOF")}
+                </Text>
+                <Ionicons name={assetSelectorOpen ? "chevron-up" : "chevron-down"} size={16} color={theme.colors.primary} />
+              </TouchableOpacity>
+              {assetSelectorOpen ? (
+                <View style={styles.balanceOptions} testID="menu-balance-options">
+                  {currencyOptions.map((option) => (
+                    <TouchableOpacity
+                      key={option.asset_code}
+                      onPress={() => { setSelectedAsset(option.asset_code); setAssetSelectorOpen(false); }}
+                      style={styles.balanceOption}
+                      testID={`menu-balance-option-${option.asset_code}`}
+                    >
+                      <Text style={styles.balanceOptionText}>{option.asset_code}</Text>
+                      <Text style={styles.balanceOptionValue}>
+                        {formatAssetAmount(option.balance, option.asset_code)}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
-              )}
+              ) : null}
+              <View style={styles.balanceBreakdown}>
+                <Text style={styles.balanceBreakdownText}>
+                  Dépôts confirmés · XOF  {formatFCFA(Number(portfolio?.wallet_deposit_balance || 0))}
+                </Text>
+                <Text style={styles.balanceBreakdownText}>
+                  Revenus  {formatFCFA(Number(portfolio?.balance_profit || 0))}
+                </Text>
+                <Text style={styles.balanceBreakdownText}>
+                  Crypto dédié · USDT.BEP20  {formatAssetAmount(Number(portfolio?.balance_crypto || 0), "USDT.BEP20")}
+                </Text>
+              </View>
+              </>) : null}
             </View>
           </View>
           <ScrollView style={{ flex: 1 }}>
@@ -217,7 +295,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   title: { fontSize: theme.font.h2, fontWeight: theme.font.bold, color: theme.colors.textPrimary },
   userCard: {
-    flexDirection: "row", alignItems: "center", gap: 12,
+    flexDirection: "row", alignItems: "flex-start", gap: 12,
     backgroundColor: theme.colors.surfaceSecondary,
     borderRadius: theme.radius.lg, padding: 12, marginBottom: 16,
   },
@@ -233,6 +311,24 @@ const styles = StyleSheet.create({
     borderRadius: 14, marginTop: 4,
   },
   levelPillText: { color: theme.colors.primary, fontWeight: theme.font.semibold, fontSize: 12 },
+  balanceSelector: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    gap: 6, marginTop: 9, paddingHorizontal: 9, paddingVertical: 7,
+    backgroundColor: "#fff", borderRadius: theme.radius.md,
+  },
+  selectedBalance: { flex: 1, color: theme.colors.primaryDark, fontSize: 14, fontWeight: "900" },
+  balanceOptions: {
+    marginTop: 4, paddingVertical: 3, borderRadius: theme.radius.md,
+    backgroundColor: "#fff", borderWidth: 1, borderColor: theme.colors.border,
+  },
+  balanceOption: {
+    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    paddingHorizontal: 9, paddingVertical: 7, gap: 8,
+  },
+  balanceOptionText: { color: theme.colors.textPrimary, fontSize: 11, fontWeight: "800" },
+  balanceOptionValue: { color: theme.colors.textSecondary, fontSize: 10, fontWeight: "700" },
+  balanceBreakdown: { marginTop: 7, gap: 3 },
+  balanceBreakdownText: { color: theme.colors.textSecondary, fontSize: 9, fontWeight: "600" },
   item: {
     flexDirection: "row", alignItems: "center",
     paddingVertical: 12, paddingHorizontal: 10,

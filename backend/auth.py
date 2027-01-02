@@ -84,7 +84,9 @@ async def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expirée.")
     if user.get("status") == "banned":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Compte banni.")
-    from identity_policy import main_ready, onboarding_path_allowed
+    from identity_policy import (
+        main_ready, onboarding_path_allowed, pending_wallet_path_allowed,
+    )
     scope = payload.get("scope")
     onboarding = scope == "onboarding"
     # Account onboarding credentials stay narrow until activation. The Chat
@@ -99,7 +101,11 @@ async def get_current_user(
         (scope in ("onboarding", "main_onboarding") and not promote_account_session)
         or (user.get("auth_flow_version") == 2 and not main_ready(user))
     )
-    if restricted and not onboarding_path_allowed(request.url.path, request.method):
+    if restricted and not (
+        onboarding_path_allowed(request.url.path, request.method)
+        # The narrow "onboarding" credential never reaches a wallet.
+        or (not onboarding and pending_wallet_path_allowed(user, request.url.path, request.method))
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "MAIN_AUTHENTICATION_REQUIRED")
     user["session_scope"] = "onboarding" if restricted else "main"
     return user

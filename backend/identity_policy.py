@@ -55,6 +55,28 @@ def onboarding_path_allowed(path, method="GET"):
     ))
 
 
+def pending_wallet_path_allowed(user, path, method="GET"):
+    """Own-account wallet routes opened to accounts that are not activated yet.
+
+    Crypto conversion (quote/execute) and admin routes are deliberately absent.
+    """
+    if not (
+        user.get("role") != "admin"
+        and user.get("status") == "pending"
+        and int(user.get("max_level") or 0) == 0
+        and password_created(user)
+    ):
+        return False
+    if method == "GET":
+        return path in (
+            "/api/dashboard", "/api/wallet-operations/catalog",
+            "/api/wallet-operations/mine",
+        ) or path.startswith("/api/wallet-operations/transactions/")
+    return method == "POST" and path in (
+        "/api/wallet-operations/quote", "/api/wallet-operations/submit",
+    )
+
+
 def main_ready(user):
     # Email ownership gates SPILOVEURE Chat only. Main-platform access is
     # granted after payment activation and password creation.
