@@ -114,7 +114,7 @@ function SpecialTaskCreateInner() {
       pathname: "/(app)/purchase-payment" as any,
       params: {
         kind: "special_task", target_id: taskId, amount: String(totalPrice),
-        title: t("special.payment_title"), return_to: "/(app)/tasks",
+        title: t("special.payment_title"), return_to: "/(app)/campaign-history",
       },
     });
   };
@@ -251,7 +251,7 @@ function SpecialTaskCreateInner() {
                   target_id: taskId!,
                   amount: String(totalPrice),
                   title: "Paiement Tâche Spéciale",
-                  return_to: "/(app)/tasks",
+                  return_to: "/(app)/campaign-history",
                 },
               })}
               testID="stc-pay-mobile-money"

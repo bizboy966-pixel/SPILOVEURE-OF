@@ -308,7 +308,7 @@ function AdCreateScreenInner() {
       pathname: "/(app)/purchase-payment" as any,
       params: {
         kind: "ads", target_id: adId, amount: String(pricing?.price_per_day && duration ? pricing.price_per_day * duration : 0),
-        title: t("ads.payment_title"), return_to: "/(app)/ads",
+        title: t("ads.payment_title"), return_to: "/(app)/campaign-history",
       },
     });
   };
@@ -692,7 +692,7 @@ function AdCreateScreenInner() {
                       target_id: adId!,
                       amount: String(totalPrice),
                       title: t("ads.payment_title"),
-                      return_to: "/(app)/ads",
+                      return_to: "/(app)/campaign-history",
                     },
                   })}
                   testID="ad-pay-mobile-money"

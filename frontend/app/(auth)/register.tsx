@@ -239,6 +239,22 @@ export default function Register() {
               <Ionicons name={params.country ? "lock-closed-outline" : "chevron-down"} size={18} color={theme.colors.textSecondary} />
             </TouchableOpacity>
 
+            <Text style={styles.lbl}>{t("auth.phone_number")}</Text>
+            <View style={styles.phoneRow}>
+              <View style={styles.dialBox}>
+                <Text style={styles.dialText}>{country?.flag} {country?.dial}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Input
+                  placeholder="90 00 00 00"
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  testID="register-phone"
+                />
+              </View>
+            </View>
+
             <Input
               label={t("auth.create_password")}
               icon="lock-closed-outline"
@@ -267,21 +283,6 @@ export default function Register() {
               onRightIconPress={() => setShowPasswordConfirm(value => !value)}
               testID="register-password-confirm"
             />
-            <Text style={styles.lbl}>{t("auth.phone_number")}</Text>
-            <View style={styles.phoneRow}>
-              <View style={styles.dialBox}>
-                <Text style={styles.dialText}>{country?.flag} {country?.dial}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Input
-                  placeholder="90 00 00 00"
-                  value={phone}
-                  onChangeText={setPhone}
-                  keyboardType="phone-pad"
-                  testID="register-phone"
-                />
-              </View>
-            </View>
 
             <Input
               label="Vendeur"

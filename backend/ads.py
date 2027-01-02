@@ -353,7 +353,7 @@ async def ads_pricing_public(request: Request, user=Depends(get_current_user)):
 
 
 @public.post("/ads")
-async def create_draft(data: AdCreate, request: Request, user=Depends(require_active_user)):
+async def create_draft(data: AdCreate, request: Request, user=Depends(get_current_user)):
     """Step 1 → save the draft with cover + video + description. Status=draft."""
     db = request.app.state.db
     if not await feature_enabled(db, "ads"):
@@ -445,7 +445,7 @@ async def set_duration(ad_id: str, data: AdDuration, request: Request, user=Depe
 
 
 @public.post("/ads/{ad_id}/publish")
-async def publish_ad(ad_id: str, request: Request, user=Depends(require_active_user)):
+async def publish_ad(ad_id: str, request: Request, user=Depends(get_current_user)):
     """Step 4 → move ad to `pending_payment` and return the amount to be paid.
     The actual payment happens through a supported automatic payment flow —
     the frontend redirects to the payment page carrying `ad_id` in metadata.
@@ -600,7 +600,7 @@ async def pay_ad(ad_id: str, data: AdPayIn, request: Request, user=Depends(get_c
 
 
 @public.post("/ads/{ad_id}/confirm-payment")
-async def confirm_payment_manual(ad_id: str, request: Request, user=Depends(get_current_user)):
+async def confirm_payment_manual(ad_id: str, request: Request, user=Depends(require_active_user)):
     """Simulated payment confirmation — flips ad to `pending_admin_review`.
 
     In production, this should be called by the payment gateway webhook after

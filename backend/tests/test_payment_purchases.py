@@ -1,7 +1,37 @@
 import pytest
+from fastapi import HTTPException
 from mongomock_motor import AsyncMongoMockClient
 
-from payment_purchases import complete_paid_purchase
+from payment_purchases import (
+    _ensure_pending_campaign_purchase_allowed,
+    complete_paid_purchase,
+)
+from auth import get_current_user, require_active_user
+from ads import public as ads_router
+from special_tasks import public as special_tasks_router
+
+
+def _route_dependencies(router, path: str, method: str):
+    route = next(
+        route for route in router.routes
+        if getattr(route, "path", None) == path and method in getattr(route, "methods", set())
+    )
+    return {dependency.call for dependency in route.dependant.dependencies}
+
+
+def test_only_campaign_creation_and_publish_routes_are_open_before_activation():
+    assert get_current_user in _route_dependencies(ads_router, "/api/ads", "POST")
+    assert get_current_user in _route_dependencies(ads_router, "/api/ads/{ad_id}/publish", "POST")
+    assert get_current_user in _route_dependencies(special_tasks_router, "/api/special-tasks", "POST")
+    assert get_current_user in _route_dependencies(
+        special_tasks_router, "/api/special-tasks/{task_id}/publish", "POST",
+    )
+    assert require_active_user in _route_dependencies(
+        ads_router, "/api/ads/{ad_id}/comment", "POST",
+    )
+    assert require_active_user in _route_dependencies(
+        ads_router, "/api/ads/{ad_id}/confirm-payment", "POST",
+    )
 
 
 @pytest.mark.asyncio
@@ -57,3 +87,26 @@ async def test_paid_ticket_for_closed_draw_is_flagged_for_manual_refund():
     assert result["manual_refund_required"] is True
     assert payment["status"] == "refund_required"
     assert participant["status"] == "refund_required"
+
+
+def test_pending_users_can_pay_campaigns_but_not_other_purchases():
+    pending = {"id": "pending-1", "status": "pending", "max_level": 0, "role": "user"}
+
+    _ensure_pending_campaign_purchase_allowed(pending, "ads")
+    _ensure_pending_campaign_purchase_allowed(pending, "special_task")
+
+    with pytest.raises(HTTPException) as error:
+        _ensure_pending_campaign_purchase_allowed(pending, "lottery_entry")
+    assert error.value.status_code == 403
+    assert error.value.detail == "ACTIVATION_REQUIRED"
+
+
+def test_activated_users_and_admins_keep_existing_purchase_access():
+    _ensure_pending_campaign_purchase_allowed(
+        {"id": "active-1", "status": "active", "max_level": 1, "role": "user"},
+        "lottery_entry",
+    )
+    _ensure_pending_campaign_purchase_allowed(
+        {"id": "admin-1", "status": "pending", "max_level": 0, "role": "admin"},
+        "lottery_entry",
+    )

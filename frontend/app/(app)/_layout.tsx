@@ -28,7 +28,10 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
  *   - /activation, /activation-ashtec, /activation-crypto-auto
  *   - /dashboard (accueil gratuit)
  *   - /transactions (historique)
- *   - /advertising (section Campagne; les créations payantes restent protégées)
+ *   - /advertising + /ad-create + /special-task-create (campagnes ouvertes
+ *     jusqu'au paiement; leur diffusion reste soumise au paiement et à la validation)
+ *   - /purchase-payment uniquement pour les campagnes (ads/special_task)
+ *   - /campaign-history (historique des campagnes lancées)
  *   - /profile (permet à l'utilisateur de vérifier/modifier ses infos)
  * Toute autre route protégée bounce automatiquement vers `/(app)/pay`.
  *
@@ -40,6 +43,7 @@ const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "pay", "pay-ashtec",
   "activation", "activation-ashtec", "activation-crypto-auto",
   "dashboard", "transactions", "advertising",
+  "ad-create", "special-task-create", "campaign-history", "purchase-payment",
   "profile",
 ]);
 
@@ -100,6 +104,9 @@ export default function AppLayout() {
   // An off-screen payment guard must not redirect that route back to /pay.
   const inAppGroup = segments[0] === "(app)";
   const currentSeg = inAppGroup ? (segments[1] || "") : "";
+  const globalParams = useGlobalSearchParams<{ kind?: string }>();
+  const pendingCampaignCheckoutAllowed = currentSeg !== "purchase-payment" ||
+    ["ads", "special_task"].includes(String(globalParams.kind || ""));
   const isMessenger = currentSeg === "messenger";
   const isDashboard = inAppGroup && currentSeg === "dashboard";
   const subdomainTargetHost = Platform.OS === "web" && typeof window !== "undefined"
@@ -143,7 +150,8 @@ export default function AppLayout() {
     return () => { active = false; };
   }, [loading, user, currentSeg, router]);
   const shouldBounceToPay = inAppGroup &&
-    !loading && !!user && isPending && !isMessenger && !PENDING_ALLOWED_SEGMENTS.has(currentSeg);
+    !loading && !!user && isPending && !isMessenger &&
+    (!PENDING_ALLOWED_SEGMENTS.has(currentSeg) || !pendingCampaignCheckoutAllowed);
 
   // Once the dashboard is up, fetch the files of the pages opened most, then
   // make them available to retrait.*, another address of the same site.

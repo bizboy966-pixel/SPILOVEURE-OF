@@ -93,7 +93,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
   useEffect(() => () => register(navMeasurementKey, null), [navMeasurementKey, register]);
 
   const homeActive = pathname.includes("/dashboard") || pathname === "/(app)";
-  const historyActive = pathname.includes("/transactions");
+  const historyActive = pathname.includes("/campaign-history");
 
   return (
     <Animated.View
@@ -133,7 +133,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
 
         <TouchableOpacity
           style={styles.item}
-          onPress={() => router.push("/(app)/transactions" as any)}
+          onPress={() => router.push("/(app)/campaign-history" as any)}
           accessibilityRole="button"
           accessibilityLabel="Historique"
           testID="bottom-nav-history"

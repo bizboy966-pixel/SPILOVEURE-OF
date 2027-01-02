@@ -59,15 +59,19 @@ def test_pending_user_cannot_create_marketplace_listing():
     assert "ACTIVATION_REQUIRED" in r.text
 
 
-def test_pending_user_cannot_create_special_task():
+def test_pending_user_can_start_special_task_campaign():
     token, _ = _new_pending_user()
     hdr = {"Authorization": f"Bearer {token}"}
     r = requests.post(f"{API}/special-tasks", json={
         "action_type": "like", "network": "tiktok", "link": "https://x",
-        "reward_per_action": 50, "quantity_target": 10,
+        "description": "pending campaign access regression",
     }, headers=hdr, timeout=15)
-    assert r.status_code == 403, r.text
-    assert "ACTIVATION_REQUIRED" in r.text
+    # The feature may be disabled or the selected action may be unconfigured
+    # in this test environment. It must no longer be rejected by the
+    # activation gate before the campaign-specific checks run.
+    assert r.status_code in (200, 400, 503), r.text
+    if r.status_code == 200:
+        assert r.json().get("status") == "draft"
 
 
 def test_pending_user_cannot_comment_ad():

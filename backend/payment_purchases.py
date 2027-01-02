@@ -14,6 +14,19 @@ router = APIRouter(prefix="/api", tags=["payment_purchases"])
 
 PENDING_STATUSES = ["pending", "processing", "unknown", "otp_required"]
 RELEASED_ENTRY_STATES = ["failed", "expired", "refund_required", "cancelled"]
+PENDING_CAMPAIGN_PURCHASES = {"ads", "special_task"}
+
+
+def _ensure_pending_campaign_purchase_allowed(user: dict, kind: str) -> None:
+    """Allow pending users to pay for campaigns, but not unrelated purchases."""
+    if user.get("role") == "admin":
+        return
+    is_pending = (
+        user.get("status") != "active"
+        and int(user.get("max_level") or 0) < 1
+    )
+    if is_pending and kind not in PENDING_CAMPAIGN_PURCHASES:
+        raise HTTPException(403, "ACTIVATION_REQUIRED")
 
 
 class PurchasePaymentIn(BaseModel):
@@ -301,6 +314,7 @@ async def _existing_payment_response(payment: dict) -> dict:
 async def start_purchase(request: Request, user: dict, body: PurchasePaymentIn) -> dict:
     db = request.app.state.db
     kind, target_id = body.kind, body.target_id
+    _ensure_pending_campaign_purchase_allowed(user, kind)
     target, amount_xof = await _purchase_target(db, user, kind, target_id)
 
     target_fields = {"target_id": target_id}

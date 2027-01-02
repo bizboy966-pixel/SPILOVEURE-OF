@@ -96,6 +96,18 @@ function AdvertisingScreenInner() {
             <Ionicons name="chevron-forward" size={19} color={theme.colors.textMuted} />
           </TouchableOpacity>
         ))}
+        <TouchableOpacity
+          style={styles.historyLink}
+          onPress={() => router.push("/(app)/campaign-history" as any)}
+          activeOpacity={0.8}
+          testID="adv-campaign-history"
+        >
+          <View style={styles.historyIcon}>
+            <Ionicons name="time-outline" size={18} color={theme.colors.primary} />
+          </View>
+          <Text style={styles.historyText}>Voir mes campagnes lancées</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -165,6 +177,15 @@ const styles = StyleSheet.create({
   cardCopy: { flex: 1 },
   cardTitle: { color: theme.colors.textPrimary, fontWeight: "800", fontSize: 14, lineHeight: 19 },
   cardSub: { color: theme.colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 5 },
+  historyLink: {
+    minHeight: 54, flexDirection: "row", alignItems: "center", gap: 10,
+    backgroundColor: theme.colors.primaryBg, borderRadius: 16, paddingHorizontal: 13,
+  },
+  historyIcon: {
+    width: 31, height: 31, borderRadius: 10, backgroundColor: "#fff",
+    alignItems: "center", justifyContent: "center",
+  },
+  historyText: { flex: 1, color: theme.colors.primaryDark, fontSize: 13, fontWeight: "800" },
 });
 
 export default function AdvertisingScreen() {

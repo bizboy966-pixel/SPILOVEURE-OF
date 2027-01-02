@@ -66,10 +66,9 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const hideModal = useCallback(() => setOpen(false), []);
 
   // v23 (2026-02-14) — wire the global 403 ACTIVATION_REQUIRED interceptor.
-  // Any protected backend endpoint (POST /ads, /marketplace, /special-tasks,
-  // /me/mission-withdrawals, /withdrawals, /ads/{id}/comment...) that
-  // rejects a pending user opens the modal automatically, no matter which
-  // screen fired the request.
+  // Protected backend endpoints (marketplace, withdrawals, ad interactions,
+  // etc.) open the activation modal for pending users. Campaign creation and
+  // checkout are explicit exceptions; payment and moderation still gate delivery.
   useEffect(() => {
     setActivationRequiredHandler(() => setOpen(true));
     return () => setActivationRequiredHandler(null);
@@ -92,6 +91,10 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     "/(app)/dashboard",
     "/(app)/transactions",
     "/(app)/advertising",
+    "/(app)/ad-create",
+    "/(app)/special-task-create",
+    "/(app)/campaign-history",
+    "/(app)/purchase-payment",
     "/(app)/pay",
     "/(app)/pay-ashtec",
     "/(app)/activation",
