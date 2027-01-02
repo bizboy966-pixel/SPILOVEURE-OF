@@ -308,9 +308,11 @@ function AdsScreenInner() {
           <Ionicons name="arrow-back" size={22} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.title}>{t("ads.title")}</Text>
-        <TouchableOpacity onPress={() => router.push("/(app)/ad-create" as any)} style={styles.createBtn} testID="ads-create">
-          <Ionicons name="add" size={22} color="#fff" />
-        </TouchableOpacity>
+        {!isPending ? (
+          <TouchableOpacity onPress={() => router.push("/(app)/ad-create" as any)} style={styles.createBtn} testID="ads-create">
+            <Ionicons name="add" size={22} color="#fff" />
+          </TouchableOpacity>
+        ) : null}
       </View>
       {loading ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>

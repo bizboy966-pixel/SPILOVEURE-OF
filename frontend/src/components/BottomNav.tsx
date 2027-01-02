@@ -93,6 +93,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
   useEffect(() => () => register(navMeasurementKey, null), [navMeasurementKey, register]);
 
   const homeActive = pathname.includes("/dashboard") || pathname === "/(app)";
+  const activationActive = pathname.includes("/pay") || pathname.includes("/activation");
   const tasksActive = pathname.includes("/tasks") || pathname.includes("/task-earnings");
   const historyActive = pathname.includes("/campaign-history");
 
@@ -118,19 +119,16 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
           <Text style={[styles.label, homeActive && styles.labelActive]}>Accueil</Text>
         </TouchableOpacity>
 
-        <View style={styles.centreSlot}>
-          <TouchableOpacity
-            style={[styles.centreBtn, pathname.includes("/pay") && styles.centreBtnActive]}
-            onPress={() => router.push("/(app)/pay" as any)}
-            accessibilityRole="button"
-            accessibilityLabel="Activation"
-            testID="bottom-nav-activation"
-            activeOpacity={0.88}
-          >
-            <Ionicons name="flash" size={25} color="#fff" />
-          </TouchableOpacity>
-          <Text style={styles.centreLabel}>Activation</Text>
-        </View>
+        <TouchableOpacity
+          style={styles.item}
+          onPress={() => router.push("/(app)/pay" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Activation"
+          testID="bottom-nav-activation"
+        >
+          <Ionicons name="flash" size={22} color={activationActive ? theme.colors.primary : "#8FA6C4"} />
+          <Text style={[styles.label, activationActive && styles.labelActive]}>Activation</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.item}

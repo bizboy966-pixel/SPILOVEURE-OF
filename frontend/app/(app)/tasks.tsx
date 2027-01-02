@@ -90,7 +90,7 @@ export default function TasksScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.cardTitle}>
                 {isPending && c.key === "ads-rewards"
-                  ? "Publicités sans rémunération"
+                  ? "Publicité rémunérée"
                   : t(`tasks.${c.key === "ads-rewards" ? "ads" : c.key === "special-tasks" ? "special" : "missions"}`)}
               </Text>
               <Text style={styles.cardSub} numberOfLines={2}>

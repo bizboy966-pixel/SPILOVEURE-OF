@@ -11,20 +11,44 @@ test("pending users get four nav destinations and no paid missions card", () => 
   const tasks = read("frontend/app/(app)/tasks.tsx");
   const layout = read("frontend/app/(app)/_layout.tsx");
   const activationGuard = read("frontend/src/components/ActivationGuard.tsx");
+  const pendingNav = nav.split("const PendingBottomNav")[1].split("const ActiveBottomNav")[0];
 
   for (const id of ["bottom-nav-home", "bottom-nav-activation", "bottom-nav-tasks", "bottom-nav-history"]) {
     assert.ok(nav.includes(`testID="${id}"`), `missing pending nav item ${id}`);
   }
+  assert.match(pendingNav, /style=\{styles\.item\}[\s\S]{0,180}accessibilityLabel="Activation"/);
+  assert.doesNotMatch(pendingNav, /styles\.centreSlot|styles\.centreBtn|styles\.centreLabel/);
   assert.match(nav, /router\.push\("\/\(app\)\/tasks" as any\)/);
   assert.match(tasks, /MAIN_CARDS\.filter\(\(card\) => card\.key !== "missions"\)/);
   assert.match(tasks, /Vous pouvez aimer et commenter, sans rémunération/);
-  assert.match(tasks, /Publicités sans rémunération/);
+  assert.match(tasks, /Publicité rémunérée/);
   assert.match(tasks, /paiement suit la validation admin/);
   assert.match(layout, /"ads", "tasks", "tasks-more", "task-earnings"/);
   assert.match(activationGuard, /"\/\(app\)\/ads"/);
   assert.match(activationGuard, /"\/\(app\)\/tasks-more"/);
   assert.match(activationGuard, /"\/\(app\)\/task-earnings"/);
   assert.doesNotMatch(activationGuard, /"\/\(app\)\/missions"/);
+});
+
+test("pending users can browse Marketplace but cannot publish ads or listings", () => {
+  const layout = read("frontend/app/(app)/_layout.tsx");
+  const activationGuard = read("frontend/src/components/ActivationGuard.tsx");
+  const dashboard = read("frontend/app/(app)/dashboard.tsx");
+  const home = read("frontend/src/components/UnactivatedHomeSections.tsx");
+  const marketplace = read("frontend/app/(app)/marketplace.tsx");
+  const ads = read("frontend/app/(app)/ads.tsx");
+  const backend = read("backend/marketplace.py");
+
+  assert.match(layout, /"task-earnings", "marketplace"/);
+  assert.match(activationGuard, /"\/\(app\)\/marketplace"/);
+  assert.match(dashboard, /onMarketplacePress=\{\(\) => guardedNavigate\("\/\(app\)\/marketplace"\)\}/);
+  assert.match(home, /testID="unactivated-service-marketplace"/);
+  assert.doesNotMatch(home, /slideCount|\/ 06/);
+  assert.match(marketplace, /!isPending \? \([\s\S]*?testID="mk-create"/);
+  assert.match(ads, /!isPending \? \([\s\S]*?testID="ads-create"/);
+  assert.match(backend, /async def public_feed[\s\S]*?user=Depends\(get_current_user\)/);
+  assert.match(backend, /async def toggle_listing_like[\s\S]*?user=Depends\(get_current_user\)/);
+  assert.match(backend, /async def add_listing_comment[\s\S]*?user=Depends\(get_current_user\)/);
 });
 
 test("pending menu exposes only special-task earnings and withdrawal asks for activation", () => {

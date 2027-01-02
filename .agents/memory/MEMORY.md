@@ -45,6 +45,7 @@
 - [URL du cache média](media-cache-url-lifetime.md) — ne pas révoquer une URL Blob partagée par le cache; révoquer uniquement les URL créées et détenues par le composant.
 - [Position de la liste des échanges](chat-list-position.md) — commencer en haut et ne restaurer que la position issue d’un défilement manuel.
 - [Cadrage des annonces Marketplace](marketplace-card-framing.md) — garder les fiches centrées et les textes/actions visibles au-dessus de la navigation flottante.
+- [Marketplace avant activation](marketplace-pending-access.md) — comptes non activés peuvent parcourir, aimer et commenter, mais pas publier.
 - [Articles et astuces officiels](official-news-media-policy.md) — reprendre l’éditeur et la visionneuse des statuts, sans donner aux actualités officielles leur expiration.
 - [Dégagement de la navigation flottante](floating-navigation-clearance.md) — la fin de chaque page doit pouvoir défiler entièrement au-dessus de la barre fixe.
 - [Chargement des discussions](chat-list-loading.md) — montrer le cache immédiatement, puis synchroniser les pages sans bloquer l’ouverture sur l’historique complet.

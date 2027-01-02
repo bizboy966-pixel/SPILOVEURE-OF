@@ -104,6 +104,7 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     "/(app)/tasks",
     "/(app)/tasks-more",
     "/(app)/task-earnings",
+    "/(app)/marketplace",
     "/(app)/profile",
     "/(app)/notifications",
     // v25 (2026-02-14) — Dépôt / Envoyer / Échanger débloqués pour les

@@ -218,6 +218,7 @@ export default function Dashboard() {
           <UnactivatedHomeSections
             onCampaignPress={() => guardedNavigate("/(app)/advertising")}
             onSeeAllPress={() => guardedNavigate("/(app)/services-all")}
+            onMarketplacePress={() => guardedNavigate("/(app)/marketplace")}
           />
         ) : (
         <>

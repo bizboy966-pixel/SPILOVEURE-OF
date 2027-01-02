@@ -44,7 +44,7 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
 const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "pay", "pay-ashtec",
   "activation", "activation-ashtec", "activation-crypto-auto",
-  "dashboard", "transactions", "advertising", "ads", "tasks", "tasks-more", "task-earnings",
+  "dashboard", "transactions", "advertising", "ads", "tasks", "tasks-more", "task-earnings", "marketplace",
   "ad-create", "special-task-create", "campaign-history", "purchase-payment",
   "profile",
 ]);

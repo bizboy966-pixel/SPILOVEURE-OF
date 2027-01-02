@@ -9,6 +9,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
+import { useActivationGuard } from "@/src/components/ActivationGuard";
 import { BottomNav } from "@/src/components/BottomNav";
 import { theme } from "../../src/theme";
 import { api, resolveMediaUrl } from "../../src/api";
@@ -60,6 +61,7 @@ function MarketplaceScreenInner() {
   const isApkWebView = isAndroidApkWebView();
   const ScreenContainer = isApkWebView ? View : SafeAreaView;
   const { user: mainUser } = useAuth();
+  const { isPending } = useActivationGuard();
   const insets = useSafeAreaInsets();
   const parentSafeAreaIncludesBottom = Platform.OS === "ios" && !isApkWebView;
   const safeAreaBottomForNav = parentSafeAreaIncludesBottom ? 0 : insets.bottom;
@@ -1060,9 +1062,11 @@ function MarketplaceScreenInner() {
         >
           <Ionicons name={searchOpen ? "close" : "search"} size={22} color="#fff" />
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => router.push("/(app)/marketplace-create" as any)} style={styles.createButton} testID="mk-create" accessibilityLabel="Publier une annonce">
-          <Ionicons name="add" size={25} color="#fff" />
-        </TouchableOpacity>
+        {!isPending ? (
+          <TouchableOpacity onPress={() => router.push("/(app)/marketplace-create" as any)} style={styles.createButton} testID="mk-create" accessibilityLabel="Publier une annonce">
+            <Ionicons name="add" size={25} color="#fff" />
+          </TouchableOpacity>
+        ) : null}
       </View>
       {notice && (
         <View style={[styles.notice, notice.error && styles.noticeError]} testID="mk-notice">

@@ -15,6 +15,7 @@ import { theme } from "@/src/theme";
 type UnactivatedHomeSectionsProps = {
   onCampaignPress: () => void;
   onSeeAllPress: () => void;
+  onMarketplacePress: () => void;
 };
 
 const PROMO_DURATION_MS = 4700;
@@ -74,6 +75,7 @@ const PROMOTION_SLIDES = [
 export function UnactivatedHomeSections({
   onCampaignPress,
   onSeeAllPress,
+  onMarketplacePress,
 }: UnactivatedHomeSectionsProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const fade = useRef(new Animated.Value(1)).current;
@@ -139,9 +141,6 @@ export function UnactivatedHomeSections({
                   <View style={styles.promoBadgeDot} />
                   <Text style={styles.promoBadgeText}>SPILOVEURE • VISIBILITÉ</Text>
                 </View>
-                <Text style={styles.slideCount}>
-                  {String(activeIndex + 1).padStart(2, "0")} / 06
-                </Text>
               </View>
 
               <View style={styles.slideCopy}>
@@ -233,6 +232,23 @@ export function UnactivatedHomeSections({
           <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
         </TouchableOpacity>
       </View>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Ouvrir le Marketplace"
+        activeOpacity={0.86}
+        onPress={onMarketplacePress}
+        style={styles.marketplaceCard}
+        testID="unactivated-service-marketplace"
+      >
+        <View style={styles.marketplaceIcon}>
+          <Ionicons name="cart-outline" size={22} color={theme.colors.primary} />
+        </View>
+        <View style={styles.marketplaceCopy}>
+          <Text style={styles.marketplaceTitle}>Marketplace</Text>
+          <Text style={styles.marketplaceDescription}>Parcourez les publications, aimez-les et commentez.</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -287,17 +303,6 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.65,
-  },
-  slideCount: {
-    color: theme.colors.textInverse,
-    backgroundColor: "rgba(7, 31, 79, 0.48)",
-    overflow: "hidden",
-    borderRadius: theme.radius.round,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.8,
   },
   slideCopy: {
     maxWidth: 310,
@@ -457,5 +462,37 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
     fontSize: 12,
     fontWeight: "800",
+  },
+  marketplaceCard: {
+    minHeight: 78,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13,
+    padding: 13,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    ...theme.shadow.card,
+  },
+  marketplaceIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.primaryBg,
+  },
+  marketplaceCopy: { flex: 1 },
+  marketplaceTitle: {
+    color: theme.colors.textPrimary,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  marketplaceDescription: {
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 3,
   },
 });
