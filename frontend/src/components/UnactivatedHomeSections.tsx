@@ -222,7 +222,7 @@ export function UnactivatedHomeSections({
               <View style={styles.campaignIcon}>
                 <Ionicons name="megaphone-outline" size={19} color={theme.colors.brandGold} />
               </View>
-              <Text style={styles.campaignTitle}>Campagne</Text>
+              <Text style={styles.campaignTitle}>Campagne publicitaire</Text>
             </View>
             <Text style={styles.campaignDescription}>
               Développez votre visibilité et faites connaître vos produits, services et activités.

@@ -10,6 +10,7 @@ test("campaign screen uses icon-only headings and preserves its three creation r
   const screen = read("frontend/app/(app)/advertising.tsx");
   const dashboard = read("frontend/app/(app)/dashboard.tsx");
   const services = read("frontend/app/(app)/services-all.tsx");
+  const unactivatedHome = read("frontend/src/components/UnactivatedHomeSections.tsx");
   const translations = read("frontend/src/i18n/translations.ts");
 
   assert.doesNotMatch(screen, /🎥|🖼|🎯|📣/);
@@ -22,10 +23,13 @@ test("campaign screen uses icon-only headings and preserves its three creation r
   assert.match(screen, /router\.push\("\/\(app\)\/ad-create\?type=poster" as any\)/);
   assert.match(screen, /router\.push\("\/\(app\)\/special-task-create" as any\)/);
   assert.doesNotMatch(screen, /Voir mes campagnes lancées|adv-campaign-history/);
-  assert.match(dashboard, /label: "Campagne", icon: "megaphone"/);
-  assert.match(services, /label: "Campagne", icon: "megaphone"/);
-  assert.match(translations, /"dashboard\.service\.ad_space": "Campagne"/);
-  assert.match(translations, /"services_all\.ad_space": "Campagne"/);
+  assert.match(dashboard, /label: "Campagne publicitaire", icon: "megaphone".*route: "\/\(app\)\/advertising"/);
+  assert.match(services, /label: "Campagne publicitaire", icon: "megaphone".*route: "\/\(app\)\/advertising"/);
+  assert.match(unactivatedHome, /testID="unactivated-campaign-card"[\s\S]*?<Text style={styles\.campaignTitle}>Campagne publicitaire<\/Text>/);
+  assert.match(translations, /"dashboard\.service\.ad_space": "Campagne publicitaire"/);
+  assert.match(translations, /"services_all\.ad_space": "Campagne publicitaire"/);
+  assert.match(translations, /"dashboard\.service\.ad_space": "Advertising campaign"/);
+  assert.match(translations, /"services_all\.ad_space": "Advertising campaign"/);
   assert.match(translations, /"ad_campaign\.task_title": "Créer une tâche publicitaire spéciale"/);
   assert.match(translations, /"ad_campaign\.title": "Campaign"/);
 });
