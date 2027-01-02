@@ -747,7 +747,9 @@ async def toggle_like(ad_id: str, request: Request, user=Depends(get_current_use
         await db.ads.update_one({"id": ad_id}, {"$pull": {"likes": user["id"]}})
         return {"liked": False, "likes_count": len((ad.get("likes") or [])) - 1, "reward": None}
     await db.ads.update_one({"id": ad_id}, {"$addToSet": {"likes": user["id"]}})
-    reward = await _credit_reactor(db, ad, user["id"], user.get("username"), "like")
+    reward = None if _is_unactivated_user(user) else await _credit_reactor(
+        db, ad, user["id"], user.get("username"), "like",
+    )
     return {"liked": True, "likes_count": len((ad.get("likes") or [])) + 1, "reward": reward}
 
 
@@ -790,8 +792,18 @@ def _is_spam_comment(text: str, existing_comments: list) -> tuple[bool, str]:
     return False, ""
 
 
+def _is_unactivated_user(user: dict) -> bool:
+    if user.get("role") == "admin":
+        return False
+    try:
+        level = int(user.get("max_level") or 0)
+    except (TypeError, ValueError):
+        level = 0
+    return user.get("status") == "pending" and level == 0
+
+
 @public.post("/ads/{ad_id}/comment")
-async def add_comment(ad_id: str, data: AdComment, request: Request, user=Depends(require_active_user)):
+async def add_comment(ad_id: str, data: AdComment, request: Request, user=Depends(get_current_user)):
     db = request.app.state.db
     ad = await db.ads.find_one({"id": ad_id, "status": "published"})
     if not ad:
@@ -811,7 +823,9 @@ async def add_comment(ad_id: str, data: AdComment, request: Request, user=Depend
         "at": datetime.now(timezone.utc),
     }
     await db.ads.update_one({"id": ad_id}, {"$push": {"comments": comment}})
-    reward = await _credit_reactor(db, ad, user["id"], user.get("username"), "comment")
+    reward = None if _is_unactivated_user(user) else await _credit_reactor(
+        db, ad, user["id"], user.get("username"), "comment",
+    )
 
     # 🔔 Push notification to the ad creator (skip self-comments).
     if ad.get("user_id") and ad["user_id"] != user["id"]:
@@ -836,7 +850,7 @@ async def add_comment(ad_id: str, data: AdComment, request: Request, user=Depend
 
 @public.post("/ads/{ad_id}/comment/reply")
 async def add_comment_reply(ad_id: str, data: AdCommentReply, request: Request,
-                            user=Depends(require_active_user)):
+                            user=Depends(get_current_user)):
     """Only the ad creator can reply. FREE (no anti-spam heuristic, no reward)
     per spec 2026-08. The reply quotes the parent comment WhatsApp-style so
     the UI can render it inline without extra fetches."""

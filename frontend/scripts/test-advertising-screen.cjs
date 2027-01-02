@@ -21,6 +21,7 @@ test("campaign screen uses icon-only headings and preserves its three creation r
   assert.match(screen, /router\.push\("\/\(app\)\/ad-create" as any\)/);
   assert.match(screen, /router\.push\("\/\(app\)\/ad-create\?type=poster" as any\)/);
   assert.match(screen, /router\.push\("\/\(app\)\/special-task-create" as any\)/);
+  assert.doesNotMatch(screen, /Voir mes campagnes lancées|adv-campaign-history/);
   assert.match(dashboard, /label: "Campagne", icon: "megaphone"/);
   assert.match(services, /label: "Campagne", icon: "megaphone"/);
   assert.match(translations, /"dashboard\.service\.ad_space": "Campagne"/);

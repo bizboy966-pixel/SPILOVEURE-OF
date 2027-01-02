@@ -91,6 +91,7 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     "/(app)/dashboard",
     "/(app)/transactions",
     "/(app)/advertising",
+    "/(app)/ads",
     "/(app)/ad-create",
     "/(app)/special-task-create",
     "/(app)/campaign-history",
@@ -101,8 +102,8 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     "/(app)/activation-ashtec",
     "/(app)/activation-crypto-auto",
     "/(app)/tasks",
-    "/(app)/missions",
-    "/(app)/reactor-rewards",
+    "/(app)/tasks-more",
+    "/(app)/task-earnings",
     "/(app)/profile",
     "/(app)/notifications",
     // v25 (2026-02-14) — Dépôt / Envoyer / Échanger débloqués pour les

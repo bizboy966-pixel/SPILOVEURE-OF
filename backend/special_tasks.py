@@ -9,7 +9,8 @@ Flow (2026-07-24):
        approves it before it becomes active. Rejections are flagged for manual
        refund review; no automatic refund is issued.
     6. Feed shows only active tasks (quantity_completed < quantity_target).
-    7. Users complete → reward credited to their balance_profit; counter increments.
+    7. Active users receive the verified reward; unactivated users submit proof
+       for admin review before any reward is credited.
     8. When quantity_completed == quantity_target → status=completed, task disappears.
     9. Task remains in DB for history.
 
@@ -28,7 +29,11 @@ from pydantic import BaseModel, Field
 from auth import get_current_user, require_admin
 from admin_two_factor import require_admin_operation, record_admin_operation_change
 from feature_flags import is_enabled as feature_enabled
-from finance_tracking import credit_profit_balance
+from finance_tracking import (
+    BUCKET_FIELDS,
+    credit_profit_balance,
+    ensure_user_tracking,
+)
 
 
 public = APIRouter(prefix="/api", tags=["special_tasks"])
@@ -91,11 +96,25 @@ class ConfigUpdate(BaseModel):
 
 def _serialize(doc: dict) -> dict:
     out = {k: v for k, v in doc.items() if k != "_id"}
-    for k in ("created_at", "updated_at", "payment_confirmed_at", "activated_at", "completed_at"):
+    for k in (
+        "created_at", "updated_at", "payment_confirmed_at", "activated_at",
+        "completed_at", "at", "reviewed_at", "credited_at",
+    ):
         v = out.get(k)
         if isinstance(v, datetime):
             out[k] = v.astimezone(timezone.utc).isoformat()
     return out
+
+
+def _is_unactivated_user(user: dict) -> bool:
+    """Match the dashboard's pending state; admins and activated accounts are excluded."""
+    if user.get("role") == "admin":
+        return False
+    try:
+        level = int(user.get("max_level") or 0)
+    except (TypeError, ValueError):
+        level = 0
+    return user.get("status") == "pending" and level == 0
 
 
 async def _get_config(db) -> dict:
@@ -309,6 +328,205 @@ async def admin_list_completions(task_id: str, request: Request):
     async for c in db.special_task_completions.find({"task_id": task_id}).sort("at", -1):
         items.append(_serialize(c))
     return {"items": items}
+
+
+@admin.get("/special-task-completions")
+async def admin_list_worker_completions(
+    request: Request, status: str = "pending_admin_review",
+):
+    """Show task proofs submitted by participants for admin review."""
+    allowed_statuses = {"pending_admin_review", "approving", "approved", "rejected", "all"}
+    if status not in allowed_statuses:
+        raise HTTPException(400, "Filtre de validation invalide.")
+    db = request.app.state.db
+    query = {} if status == "all" else {"status": status}
+    completions = await db.special_task_completions.find(query).sort("at", -1).limit(500).to_list(500)
+    task_ids = list({row.get("task_id") for row in completions if row.get("task_id")})
+    tasks_by_id = {}
+    if task_ids:
+        async for task in db.special_tasks.find(
+            {"id": {"$in": task_ids}},
+            {"_id": 0, "id": 1, "action_type": 1, "network": 1, "description": 1},
+        ):
+            tasks_by_id[task["id"]] = task
+    items = []
+    for completion in completions:
+        row = _serialize(completion)
+        row["task"] = tasks_by_id.get(completion.get("task_id"), {})
+        items.append(row)
+    return {"items": items}
+
+
+async def _review_worker_completion(
+    db, completion_id: str, decision: str, admin_user: dict,
+) -> dict:
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(400, "Décision invalide.")
+    completion = await db.special_task_completions.find_one({"id": completion_id})
+    if not completion:
+        raise HTTPException(404, "Preuve de tâche introuvable.")
+    if completion.get("status") != "pending_admin_review":
+        raise HTTPException(409, "Cette preuve n’est plus en attente de validation.")
+
+    now = datetime.now(timezone.utc)
+    claim = await db.special_task_completions.update_one(
+        {"id": completion_id, "status": "pending_admin_review"},
+        {"$set": {
+            "status": "approving" if decision == "approve" else "rejected",
+            "reviewed_at": now,
+            "reviewed_by": admin_user["id"],
+            "review_decision": decision,
+        }},
+    )
+    if claim.modified_count != 1:
+        raise HTTPException(409, "Cette preuve est déjà en cours de validation.")
+
+    task = await db.special_tasks.find_one({"id": completion.get("task_id")})
+    if decision == "approve":
+        reward = max(0.0, float(completion.get("reward") or 0))
+        try:
+            await ensure_user_tracking(db, completion["user_id"])
+            credited = await db.users.update_one(
+                {
+                    "id": completion["user_id"],
+                    "special_task_reward_completion_ids": {"$ne": completion_id},
+                },
+                {
+                    "$inc": {
+                        "balance_profit": reward,
+                        BUCKET_FIELDS["tasks"]: reward,
+                    },
+                    "$addToSet": {"special_task_reward_completion_ids": completion_id},
+                },
+            )
+            if credited.modified_count != 1:
+                already_credited = await db.users.find_one({
+                    "id": completion["user_id"],
+                    "special_task_reward_completion_ids": completion_id,
+                }, {"_id": 1})
+                if not already_credited:
+                    raise RuntimeError("Le solde du participant n’a pas pu être crédité.")
+            await db.commissions.update_one(
+                {
+                    "user_id": completion["user_id"],
+                    "kind": "special_task_reward",
+                    "meta.completion_id": completion_id,
+                },
+                {"$setOnInsert": {
+                    "id": str(uuid.uuid4()),
+                    "user_id": completion["user_id"],
+                    "from_user_id": (task or {}).get("user_id"),
+                    "level": None,
+                    "kind": "special_task_reward",
+                    "amount": reward,
+                    "profit_share": reward,
+                    "upgrade_share": 0,
+                    "meta": {
+                        "task_id": completion.get("task_id"),
+                        "completion_id": completion_id,
+                        "action_type": (task or {}).get("action_type"),
+                        "network": (task or {}).get("network"),
+                    },
+                    "created_at": now,
+                }},
+                upsert=True,
+            )
+            await db.special_task_completions.update_one(
+                {"id": completion_id, "status": "approving"},
+                {"$set": {"status": "approved", "credited_at": now}},
+            )
+        except Exception:
+            await db.special_task_completions.update_one(
+                {"id": completion_id, "status": "approving"},
+                {
+                    "$set": {"status": "pending_admin_review"},
+                    "$unset": {"reviewed_at": "", "reviewed_by": "", "review_decision": ""},
+                },
+            )
+            raise
+
+        try:
+            await db.notifications.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": completion["user_id"],
+                "kind": "special_task_reward",
+                "title": f"+{reward:g} FCFA gagnés",
+                "body": "Votre preuve de tâche spéciale a été validée par l’administration.",
+                "meta": {"task_id": completion.get("task_id"), "amount": reward},
+                "read": False,
+                "created_at": now,
+            })
+        except Exception:
+            pass
+    else:
+        if task:
+            await db.special_tasks.update_one(
+                {
+                    "id": task["id"],
+                    "quantity_completed": {"$gt": 0},
+                    "status": {"$in": ["active", "completed"]},
+                },
+                {
+                    "$inc": {"quantity_completed": -1},
+                    "$set": {"status": "active", "updated_at": now},
+                    "$unset": {"completed_at": ""},
+                },
+            )
+        try:
+            await db.notifications.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": completion["user_id"],
+                "kind": "special_task_proof_rejected",
+                "title": "Preuve de tâche refusée",
+                "body": "L’administration n’a pas validé votre preuve. Vous pouvez réessayer la tâche si elle reste disponible.",
+                "meta": {"task_id": completion.get("task_id")},
+                "read": False,
+                "created_at": now,
+            })
+        except Exception:
+            pass
+
+    return await db.special_task_completions.find_one({"id": completion_id}, {"_id": 0})
+
+
+@admin.post(
+    "/special-task-completions/{completion_id}/approve",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_approve_worker_completion(
+    completion_id: str, request: Request, admin_user=Depends(require_admin),
+):
+    db = request.app.state.db
+    before = await db.special_task_completions.find_one({"id": completion_id}, {"_id": 0})
+    result = await _review_worker_completion(db, completion_id, "approve", admin_user)
+    await record_admin_operation_change(
+        request, admin_user, "special_task_worker_completion_approved", completion_id,
+        before={"status": (before or {}).get("status"), "user_id": (before or {}).get("user_id"),
+                "reward": (before or {}).get("reward")},
+        after={"status": result.get("status"), "user_id": result.get("user_id"),
+               "reward": result.get("reward")},
+    )
+    return result
+
+
+@admin.post(
+    "/special-task-completions/{completion_id}/reject",
+    dependencies=[Depends(require_admin_operation)],
+)
+async def admin_reject_worker_completion(
+    completion_id: str, request: Request, admin_user=Depends(require_admin),
+):
+    db = request.app.state.db
+    before = await db.special_task_completions.find_one({"id": completion_id}, {"_id": 0})
+    result = await _review_worker_completion(db, completion_id, "reject", admin_user)
+    await record_admin_operation_change(
+        request, admin_user, "special_task_worker_completion_rejected", completion_id,
+        before={"status": (before or {}).get("status"), "user_id": (before or {}).get("user_id"),
+                "reward": (before or {}).get("reward")},
+        after={"status": result.get("status"), "user_id": result.get("user_id"),
+               "reward": result.get("reward")},
+    )
+    return result
 
 
 # ---------- USER — config + create ----------
@@ -683,6 +901,49 @@ async def my_tasks(request: Request, user=Depends(get_current_user)):
     return {"items": items}
 
 
+@public.get("/special-tasks/earnings")
+async def my_special_task_earnings(request: Request, user=Depends(get_current_user)):
+    """Return only special-task rewards, with proof review status and paid total."""
+    db = request.app.state.db
+    total_earned = 0.0
+    async for paid in db.special_task_completions.find(
+        {"user_id": user["id"], "status": "approved"},
+        {"_id": 0, "reward": 1},
+    ):
+        total_earned += max(0.0, float(paid.get("reward") or 0))
+
+    completions = await db.special_task_completions.find(
+        {"user_id": user["id"]},
+    ).sort("at", -1).limit(500).to_list(500)
+    task_ids = list({row.get("task_id") for row in completions if row.get("task_id")})
+    tasks_by_id = {}
+    if task_ids:
+        async for task in db.special_tasks.find(
+            {"id": {"$in": task_ids}},
+            {"_id": 0, "id": 1, "action_type": 1, "network": 1},
+        ):
+            tasks_by_id[task["id"]] = task
+
+    items = []
+    for completion in completions:
+        status = str(completion.get("status") or "pending_admin_review")
+        reward = max(0.0, float(completion.get("reward") or 0))
+        credited = reward if status == "approved" else 0.0
+        task = tasks_by_id.get(completion.get("task_id"), {})
+        items.append({
+            "id": completion.get("id"),
+            "task_id": completion.get("task_id"),
+            "action_type": task.get("action_type"),
+            "network": task.get("network"),
+            "status": status,
+            "amount": reward,
+            "credited": credited,
+            "at": completion.get("at"),
+            "proof_url": completion.get("proof_url"),
+        })
+    return {"total_earned": total_earned, "items": items}
+
+
 @public.get("/special-tasks/{task_id}/completions")
 async def owner_list_completions(task_id: str, request: Request, user=Depends(get_current_user)):
     """Campaign creator can see the screenshots submitted for their own task."""
@@ -700,16 +961,16 @@ async def owner_list_completions(task_id: str, request: Request, user=Depends(ge
 
 @public.post("/special-tasks/{task_id}/complete")
 async def complete_task(task_id: str, data: TaskComplete, request: Request, user=Depends(get_current_user)):
-    """Credit reward atomically. Requires a screenshot proof URL. Prevents
+    """Record a screenshot proof and reward the worker. Prevents
     double-claim via unique completion record. Auto-closes the campaign when
-    quantity_target is reached.
+    quantity_target is reached. Pending accounts are paid only after admin review.
 
     Runs an AI vision check on the screenshot first (Gemini 3 Flash via
     Emergent LLM Key). Behaviour:
-        * `verified=True` and `confidence >= 0.7`  → auto-approve, credit
-        * otherwise                                → auto-reject with reason
-    Verification failures never crash the flow: on infra outage the
-    verifier soft-approves and the completion is stored for admin audit.
+        * active user: verified evidence auto-approves; rejected evidence is declined
+        * pending user: evidence is always held for admin review, regardless of AI result
+    Verification failures never crash the flow. Pending users still require
+    explicit admin approval before credit.
     """
     db = request.app.state.db
     t = await db.special_tasks.find_one({"id": task_id})
@@ -719,7 +980,9 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
         raise HTTPException(400, "Cette tâche n'est plus disponible.")
     if t["user_id"] == user["id"]:
         raise HTTPException(400, "Vous ne pouvez pas gagner sur votre propre campagne.")
-    existing = await db.special_task_completions.find_one({"task_id": task_id, "user_id": user["id"]})
+    existing = await db.special_task_completions.find_one({
+        "task_id": task_id, "user_id": user["id"], "status": {"$ne": "rejected"},
+    })
     if existing:
         raise HTTPException(400, "Vous avez déjà complété cette tâche.")
 
@@ -738,7 +1001,8 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
     APPROVE_THRESHOLD = 0.7
 
     # Auto-reject when the model is confident the action was NOT done.
-    if not ai_verified or ai_conf < APPROVE_THRESHOLD:
+    requires_admin_review = _is_unactivated_user(user)
+    if (not ai_verified or ai_conf < APPROVE_THRESHOLD) and not requires_admin_review:
         # Store the rejected attempt for admin audit — no slot consumed.
         await db.special_task_completions.insert_one({
             "id": str(uuid.uuid4()),
@@ -765,7 +1029,9 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
     if r.modified_count == 0:
         raise HTTPException(400, "La campagne est complète.")
 
-    # Insert completion record (with screenshot proof + AI verdict)
+    # Unactivated accounts always wait for an administrator to inspect the
+    # screenshot, even when the AI verifier accepts it.
+    completion_status = "pending_admin_review" if requires_admin_review else "approved"
     await db.special_task_completions.insert_one({
         "id": str(uuid.uuid4()),
         "task_id": task_id,
@@ -773,40 +1039,54 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
         "username": user.get("username"),
         "reward": reward,
         "proof_url": data.proof_url,
-        "status": "approved",
+        "status": completion_status,
         "ai_verified": ai_verified,
         "ai_confidence": ai_conf,
         "ai_reason": ai_reason,
         "at": now,
     })
-    # Credit user
-    await credit_profit_balance(db, user["id"], reward, "tasks")
-    # Log a commission entry so it shows up in the transaction history
-    await db.commissions.insert_one({
-        "user_id": user["id"],
-        "from_user_id": t["user_id"],
-        "level": None,
-        "kind": "special_task_reward",
-        "amount": reward,
-        "profit_share": reward,
-        "upgrade_share": 0,
-        "meta": {"task_id": task_id, "action_type": t["action_type"], "network": t["network"]},
-        "created_at": now,
-    })
-    # In-app notification for the worker
-    try:
-        await db.notifications.insert_one({
+    if not requires_admin_review:
+        # Preserve the existing automatic verification/credit path for active accounts.
+        await credit_profit_balance(db, user["id"], reward, "tasks")
+        await db.commissions.insert_one({
             "id": str(uuid.uuid4()),
             "user_id": user["id"],
+            "from_user_id": t["user_id"],
+            "level": None,
             "kind": "special_task_reward",
-            "title": f"+{reward:g} FCFA gagnés 🎯",
-            "body": f"Vous avez complété une tâche « {t.get('action_type')} » sur {t.get('network')}.",
-            "meta": {"task_id": task_id, "amount": reward},
-            "read": False,
+            "amount": reward,
+            "profit_share": reward,
+            "upgrade_share": 0,
+            "meta": {"task_id": task_id, "action_type": t["action_type"], "network": t["network"]},
             "created_at": now,
         })
-    except Exception:
-        pass
+        try:
+            await db.notifications.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": user["id"],
+                "kind": "special_task_reward",
+                "title": f"+{reward:g} FCFA gagnés",
+                "body": f"Vous avez complété une tâche « {t.get('action_type')} » sur {t.get('network')}.",
+                "meta": {"task_id": task_id, "amount": reward},
+                "read": False,
+                "created_at": now,
+            })
+        except Exception:
+            pass
+    else:
+        try:
+            await db.notifications.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": user["id"],
+                "kind": "special_task_submitted",
+                "title": "Preuve envoyée",
+                "body": "Votre capture attend la validation de l’administration. Aucun montant n’est crédité avant cette validation.",
+                "meta": {"task_id": task_id, "amount": reward},
+                "read": False,
+                "created_at": now,
+            })
+        except Exception:
+            pass
     # Close campaign if reached target
     fresh = await db.special_tasks.find_one({"id": task_id})
     if fresh and fresh["quantity_completed"] >= fresh["quantity_target"]:
@@ -815,7 +1095,10 @@ async def complete_task(task_id: str, data: TaskComplete, request: Request, user
             {"$set": {"status": "completed", "completed_at": now, "updated_at": now}},
         )
     return {
-        "credited": reward,
+        "credited": 0 if requires_admin_review else reward,
+        "amount": reward,
+        "status": completion_status,
+        "review_required": requires_admin_review,
         "task_status": (await db.special_tasks.find_one({"id": task_id}))["status"],
         "ai": {"verified": ai_verified, "confidence": ai_conf, "reason": ai_reason},
     }

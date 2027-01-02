@@ -13,11 +13,9 @@ import { useBottomNavContentPadding } from "@/src/components/BottomNavClearance"
 /**
  * TÂCHES — new v17 landing (2026-02-14).
  *
- * Per the product spec, the tasks hub is now streamlined to only two
- * priority entry points: Missions rémunérées and Publicités rémunérées.
- * Every other tasks-related feature (Tâches spéciales, Challenges actifs
- * and the active user-submitted tasks list) has been moved behind the
- * `Voir plus` button that opens `/(app)/tasks-more`.
+ * Activated accounts keep the full card list. Before activation, the hub
+ * shows unpaid advertising and special tasks, but hides paid missions.
+ * Detailed special-task listings remain behind `Voir plus`.
  *
  * No business logic is changed — cards are just new access points to the
  * existing routes.
@@ -56,7 +54,10 @@ export default function TasksScreen() {
   const { t } = useI18n();
   const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
-  const { showModal, isPending } = useActivationGuard();
+  const { isPending } = useActivationGuard();
+  const cards = isPending
+    ? MAIN_CARDS.filter((card) => card.key !== "missions")
+    : MAIN_CARDS;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -75,11 +76,11 @@ export default function TasksScreen() {
       </LinearGradient>
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 760, alignSelf: "center" }} showsVerticalScrollIndicator={false}>
-        {MAIN_CARDS.map((c) => (
+        {cards.map((c) => (
           <TouchableOpacity
             key={c.key}
             style={styles.card}
-            onPress={() => (c.key === "special-tasks" && isPending) ? showModal() : router.push(c.route as any)}
+            onPress={() => router.push(c.route as any)}
             activeOpacity={0.85}
             testID={`tasks-card-${c.key}`}
           >
@@ -87,8 +88,18 @@ export default function TasksScreen() {
               <Ionicons name={c.icon as any} size={28} color={c.color} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.cardTitle}>{t(`tasks.${c.key === "ads-rewards" ? "ads" : c.key === "special-tasks" ? "special" : "missions"}`)}</Text>
-              <Text style={styles.cardSub} numberOfLines={2}>{t(`tasks.${c.key === "ads-rewards" ? "ads_desc" : c.key === "special-tasks" ? "special_desc" : "missions_desc"}`)}</Text>
+              <Text style={styles.cardTitle}>
+                {isPending && c.key === "ads-rewards"
+                  ? "Publicités sans rémunération"
+                  : t(`tasks.${c.key === "ads-rewards" ? "ads" : c.key === "special-tasks" ? "special" : "missions"}`)}
+              </Text>
+              <Text style={styles.cardSub} numberOfLines={2}>
+                {isPending && c.key === "ads-rewards"
+                  ? "Vous pouvez aimer et commenter, sans rémunération avant l’activation."
+                  : isPending && c.key === "special-tasks"
+                    ? "Envoyez une capture de votre preuve; le paiement suit la validation admin."
+                    : t(`tasks.${c.key === "ads-rewards" ? "ads_desc" : c.key === "special-tasks" ? "special_desc" : "missions_desc"}`)}
+              </Text>
             </View>
             <Ionicons name="chevron-forward" size={22} color={theme.colors.textSecondary} />
           </TouchableOpacity>

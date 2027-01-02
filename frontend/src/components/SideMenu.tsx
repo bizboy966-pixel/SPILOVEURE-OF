@@ -14,6 +14,7 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
   const { user, signOut, refresh } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
+  const isPending = user?.role !== "admin" && user?.status === "pending" && Number(user?.max_level ?? 0) === 0;
   const [adminGateOpen, setAdminGateOpen] = useState(false);
   const levelTaps = useRef(0);
   const levelTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -71,7 +72,15 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
     }
   };
 
-  const items: { icon: keyof typeof Ionicons.glyphMap; label: string; path: string; testID: string; color: string }[] = [
+  const items: { icon: keyof typeof Ionicons.glyphMap; label: string; path: string; testID: string; color: string }[] = isPending
+    ? [{
+        icon: "cash-outline",
+        label: "menu.task_earnings",
+        path: "/(app)/task-earnings",
+        testID: "menu-task-earnings",
+        color: theme.colors.success,
+      }]
+    : [
     { icon: "home", label: "menu.dashboard", path: "/(app)/dashboard", testID: "menu-dashboard", color: "#3B82F6" },
     ...(user?.promoter_salary_enabled ? [{
       icon: "cash-outline" as const,
@@ -87,7 +96,7 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
     { icon: "receipt", label: "menu.transactions", path: "/(app)/transactions", testID: "menu-transactions", color: "#EC4899" },
     { icon: "megaphone", label: "menu.community", path: "/(app)/community", testID: "menu-community", color: "#F97316" },
     { icon: "settings", label: "menu.settings", path: "/(app)/settings", testID: "menu-settings", color: theme.colors.textSecondary },
-  ];
+    ];
 
   return (
     <>
@@ -143,32 +152,36 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
                 <Ionicons name="chevron-forward" size={18} color={theme.colors.textSecondary} />
               </TouchableOpacity>
             ))}
-            <TouchableOpacity
-              style={[styles.item, { marginTop: 4 }]}
-              onPress={refreshPage}
-              testID="menu-refresh"
-            >
-              <View style={[styles.itemIcon, { backgroundColor: "#0EA5E922" }]}>
-                <Ionicons name="refresh" size={20} color="#0EA5E9" />
-              </View>
-              <Text style={styles.itemLabel}>{t("menu.refresh")}</Text>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSecondary} />
-            </TouchableOpacity>
+            {!isPending ? (
+              <>
+                <TouchableOpacity
+                  style={[styles.item, { marginTop: 4 }]}
+                  onPress={refreshPage}
+                  testID="menu-refresh"
+                >
+                  <View style={[styles.itemIcon, { backgroundColor: "#0EA5E922" }]}>
+                    <Ionicons name="refresh" size={20} color="#0EA5E9" />
+                  </View>
+                  <Text style={styles.itemLabel}>{t("menu.refresh")}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.textSecondary} />
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.item, { marginTop: 8 }]}
-              onPress={async () => {
-                await signOut();
-                onClose();
-                router.replace("/(auth)/login");
-              }}
-              testID="menu-signout"
-            >
-              <View style={[styles.itemIcon, { backgroundColor: theme.colors.dangerBg }]}>
-                <Ionicons name="power" size={20} color={theme.colors.danger} />
-              </View>
-              <Text style={[styles.itemLabel, { color: theme.colors.danger, fontWeight: "700" }]}>{t("menu.signout")}</Text>
-            </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.item, { marginTop: 8 }]}
+                  onPress={async () => {
+                    await signOut();
+                    onClose();
+                    router.replace("/(auth)/login");
+                  }}
+                  testID="menu-signout"
+                >
+                  <View style={[styles.itemIcon, { backgroundColor: theme.colors.dangerBg }]}>
+                    <Ionicons name="power" size={20} color={theme.colors.danger} />
+                  </View>
+                  <Text style={[styles.itemLabel, { color: theme.colors.danger, fontWeight: "700" }]}>{t("menu.signout")}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
           </ScrollView>
         </Pressable>
       </Pressable>

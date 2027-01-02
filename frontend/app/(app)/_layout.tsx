@@ -28,6 +28,8 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
  *   - /activation, /activation-ashtec, /activation-crypto-auto
  *   - /dashboard (accueil gratuit)
  *   - /transactions (historique)
+ *   - /tasks + /tasks-more + /task-earnings (tâches accessibles avant activation)
+ *   - /ads (participation sans récompense avant activation)
  *   - /advertising + /ad-create + /special-task-create (campagnes ouvertes
  *     jusqu'au paiement; leur diffusion reste soumise au paiement et à la validation)
  *   - /purchase-payment uniquement pour les campagnes (ads/special_task)
@@ -42,7 +44,7 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
 const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "pay", "pay-ashtec",
   "activation", "activation-ashtec", "activation-crypto-auto",
-  "dashboard", "transactions", "advertising",
+  "dashboard", "transactions", "advertising", "ads", "tasks", "tasks-more", "task-earnings",
   "ad-create", "special-task-create", "campaign-history", "purchase-payment",
   "profile",
 ]);

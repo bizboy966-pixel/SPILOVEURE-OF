@@ -53,3 +53,4 @@
 - [Aperçu relié à la production](preview-shared-production.md) — garder la même base que le site en ligne ; ne pas la séparer.
 - [Ouverture instantanée du Chat](chat-opening.md) — sans rechargement, sauf si le code d’accès vit sur `chat.` ; session ouverte avant tout changement d’adresse.
 - [Ouverture rapide](fast-opening.md) — gros blocs chargés à part, session mémorisée sans montants, 404 pour les fichiers d’une ancienne version.
+- [Gains des tâches avant activation](nonactivated-task-earnings.md) — preuve de tâche spéciale validée par l’admin avant crédit; aucun gain publicitaire ni retrait avant activation.

@@ -12,6 +12,7 @@ import { api, peek, resolveMediaUrl } from "@/src/api";
 import { useI18n } from "@/src/i18n";
 import { useFeatures } from "@/src/features";
 import { BottomNav } from "@/src/components/BottomNav";
+import { useActivationGuard } from "@/src/components/ActivationGuard";
 import { ChallengeCard, CurrentChallenge } from "@/src/components/tasks/ChallengeCard";
 import { FileUploadStatus } from "@/src/components/FileUploadStatus";
 import { UPLOAD_EXTENSIONS, uploadErrorMessage, validateUploadFile } from "@/src/uploadPolicy";
@@ -33,6 +34,7 @@ export default function TasksMoreScreen() {
   const { task: focusTaskId } = useLocalSearchParams<{ task?: string }>();
   const [focus, setFocus] = useState<{ available: boolean; message: string } | null>(null);
   const { features } = useFeatures();
+  const { isPending } = useActivationGuard();
   const [tasks, setTasks] = useState<any[]>(() => peek("/special-tasks")?.items || []);
   const [challenge, setChallenge] = useState<CurrentChallenge | null>(() => peek<CurrentChallenge>("/challenges/current"));
   const [loading, setLoading] = useState(() => !peek("/special-tasks"));
@@ -119,12 +121,19 @@ export default function TasksMoreScreen() {
     if (!proofTask || !proofUrl) { setProofErr("Ajoutez une capture d'écran pour valider."); return; }
     setSubmitting(true); setProofErr(null);
     try {
-      const r = await api.post<{ credited: number; ai?: { verified: boolean; confidence: number } }>(
+      const r = await api.post<{
+        credited: number;
+        review_required?: boolean;
+        status?: string;
+        ai?: { verified: boolean; confidence: number };
+      }>(
         `/special-tasks/${proofTask.id}/complete`, { proof_url: proofUrl },
       );
       if (typeof window !== "undefined") {
         const conf = r.ai ? ` (IA : ${(r.ai.confidence * 100).toFixed(0)}%)` : "";
-        window.alert(translate("tasks_more.success", { confirmation: conf, reward: r.credited }));
+        window.alert(r.review_required || r.status === "pending_admin_review"
+          ? "Capture envoyée. Votre gain sera crédité après validation par l’administration."
+          : translate("tasks_more.success", { confirmation: conf, reward: r.credited }));
       }
       setProofTask(null); setProofUrl(""); setProofFile(null); setProofProgress(null); setProofStatus(""); setProofCanRetry(false); load();
     } catch (e: any) { setProofErr(e?.detail || "Impossible de valider la tâche."); }
@@ -141,7 +150,7 @@ export default function TasksMoreScreen() {
       subtitle: "Créez votre campagne de likes, abonnements, vues, partages ou groupes.",
       icon: "add-circle", color: "#7B61FF", bg: "#EDE9FE",
       route: "/(app)/special-task-create",
-      hidden: !features.special_tasks,
+      hidden: !features.special_tasks || isPending,
     },
   ];
 
@@ -213,14 +222,18 @@ export default function TasksMoreScreen() {
           </>
         ) : null}
 
-        <Text style={[styles.sectionTitle, { marginTop: 10 }]}>{translate("tasks_more.active_challenge")}</Text>
-        {challenge?.challenge ? (
-          <ChallengeCard data={challenge} />
-        ) : !loading ? (
-          <View style={styles.empty} testID="challenge-empty">
-            <Ionicons name="trophy-outline" size={22} color={theme.colors.textMuted} />
-            <Text style={styles.emptyTxt}>{translate("tasks_more.no_challenge")}</Text>
-          </View>
+        {!isPending ? (
+          <>
+            <Text style={[styles.sectionTitle, { marginTop: 10 }]}>{translate("tasks_more.active_challenge")}</Text>
+            {challenge?.challenge ? (
+              <ChallengeCard data={challenge} />
+            ) : !loading ? (
+              <View style={styles.empty} testID="challenge-empty">
+                <Ionicons name="trophy-outline" size={22} color={theme.colors.textMuted} />
+                <Text style={styles.emptyTxt}>{translate("tasks_more.no_challenge")}</Text>
+              </View>
+            ) : null}
+          </>
         ) : null}
 
         {features.special_tasks ? <Text style={[styles.sectionTitle, { marginTop: 10 }]}>{translate("tasks_more.campaign")}</Text> : null}

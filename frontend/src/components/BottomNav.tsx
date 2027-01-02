@@ -93,6 +93,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
   useEffect(() => () => register(navMeasurementKey, null), [navMeasurementKey, register]);
 
   const homeActive = pathname.includes("/dashboard") || pathname === "/(app)";
+  const tasksActive = pathname.includes("/tasks") || pathname.includes("/task-earnings");
   const historyActive = pathname.includes("/campaign-history");
 
   return (
@@ -130,6 +131,17 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
           </TouchableOpacity>
           <Text style={styles.centreLabel}>Activation</Text>
         </View>
+
+        <TouchableOpacity
+          style={styles.item}
+          onPress={() => router.push("/(app)/tasks" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Tâches"
+          testID="bottom-nav-tasks"
+        >
+          <Ionicons name="clipboard" size={22} color={tasksActive ? theme.colors.primary : "#8FA6C4"} />
+          <Text style={[styles.label, tasksActive && styles.labelActive]}>Tâches</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.item}

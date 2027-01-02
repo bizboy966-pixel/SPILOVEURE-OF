@@ -142,12 +142,14 @@ class TestSpecialTaskFullFlow:
         )
         assert r.status_code == 200, r.text
         data = r.json()
-        assert data["credited"] == 5
+        assert data["credited"] == 0
+        assert data["status"] == "pending_admin_review"
+        assert data["review_required"] is True
         assert data["task_status"] in ("active", "completed")
 
         me_after = requests.get(f"{API}/auth/me", headers=_headers(test_user["token"]), timeout=30).json()
         bal_after = float(me_after.get("balance_profit") or 0)
-        assert bal_after - bal_before == 5, f"balance did not increment by 5: {bal_before}->{bal_after}"
+        assert bal_after == bal_before, f"pending proof changed balance: {bal_before}->{bal_after}"
 
     def test_complete_second_time_400(self, test_user, active_task):
         r = requests.post(
@@ -188,18 +190,16 @@ class TestSpecialTaskFullFlow:
         items = r.json().get("items") or []
         assert any(c.get("proof_url") for c in items)
 
-    def test_commission_entry_recorded(self, test_user, active_task):
-        # Check unified transactions endpoint for special_task_reward
+    def test_pending_proof_has_no_commission_entry(self, test_user, active_task):
+        # Unactivated users do not receive a special-task reward before admin approval.
         r = requests.get(f"{API}/transactions", headers=_headers(test_user["token"]), timeout=30)
         assert r.status_code == 200, r.text
         data = r.json()
         items = data.get("items") if isinstance(data, dict) else data
-        assert items, f"no transactions returned: {data}"
-        assert any(
+        assert not any(
             (c.get("type") == "commission_special_task_reward" or (c.get("meta") or {}).get("kind") == "special_task_reward")
-            and c.get("amount") == 5.0
             for c in items
-        ), f"no special_task_reward transaction in {items[:3]}"
+        ), f"pending proof created a special-task reward transaction: {items[:3]}"
 
 
 # ---------- landing regression ----------

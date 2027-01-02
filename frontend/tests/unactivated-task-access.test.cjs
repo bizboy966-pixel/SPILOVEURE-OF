@@ -1,0 +1,56 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const root = path.join(__dirname, "..", "..");
+const read = relative => fs.readFileSync(path.join(root, relative), "utf8");
+
+test("pending users get four nav destinations and no paid missions card", () => {
+  const nav = read("frontend/src/components/BottomNav.tsx");
+  const tasks = read("frontend/app/(app)/tasks.tsx");
+  const layout = read("frontend/app/(app)/_layout.tsx");
+  const activationGuard = read("frontend/src/components/ActivationGuard.tsx");
+
+  for (const id of ["bottom-nav-home", "bottom-nav-activation", "bottom-nav-tasks", "bottom-nav-history"]) {
+    assert.ok(nav.includes(`testID="${id}"`), `missing pending nav item ${id}`);
+  }
+  assert.match(nav, /router\.push\("\/\(app\)\/tasks" as any\)/);
+  assert.match(tasks, /MAIN_CARDS\.filter\(\(card\) => card\.key !== "missions"\)/);
+  assert.match(tasks, /Vous pouvez aimer et commenter, sans rémunération/);
+  assert.match(tasks, /Publicités sans rémunération/);
+  assert.match(tasks, /paiement suit la validation admin/);
+  assert.match(layout, /"ads", "tasks", "tasks-more", "task-earnings"/);
+  assert.match(activationGuard, /"\/\(app\)\/ads"/);
+  assert.match(activationGuard, /"\/\(app\)\/tasks-more"/);
+  assert.match(activationGuard, /"\/\(app\)\/task-earnings"/);
+  assert.doesNotMatch(activationGuard, /"\/\(app\)\/missions"/);
+});
+
+test("pending menu exposes only special-task earnings and withdrawal asks for activation", () => {
+  const menu = read("frontend/src/components/SideMenu.tsx");
+  const earnings = read("frontend/app/(app)/task-earnings.tsx");
+
+  assert.match(menu, /const isPending = user\?\.role !== "admin" && user\?\.status === "pending"/);
+  assert.match(menu, /menu\.task_earnings/);
+  assert.match(menu, /path: "\/\(app\)\/task-earnings"/);
+  assert.match(menu, /!isPending \? \(/);
+  assert.match(earnings, /showModal\("Activez votre compte pour retirer les gains de tâches spéciales\."\)/);
+  assert.match(earnings, /api\.get<EarningsResponse>\("\/special-tasks\/earnings"\)/);
+  assert.match(earnings, /task-earnings-tab-history/);
+});
+
+test("special-task proof waits for admin approval and admin can review it", () => {
+  const taskPage = read("frontend/app/(app)/tasks-more.tsx");
+  const backend = read("backend/special_tasks.py");
+  const admin = read("frontend/src/adminScreens/AdminHome.tsx");
+  const ads = read("backend/ads.py");
+
+  assert.match(taskPage, /r\.review_required \|\| r\.status === "pending_admin_review"/);
+  assert.match(backend, /completion_status = "pending_admin_review" if requires_admin_review else "approved"/);
+  assert.match(backend, /@admin\.post\(\s*"\/special-task-completions\/\{completion_id\}\/approve"/);
+  assert.match(admin, /admin-special-task-proof-approve-/);
+  assert.match(admin, /admin-special-task-proof-reject-/);
+  assert.match(ads, /reward = None if _is_unactivated_user\(user\) else await _credit_reactor/);
+  assert.match(ads, /async def add_comment[\s\S]*?user=Depends\(get_current_user\)/);
+});

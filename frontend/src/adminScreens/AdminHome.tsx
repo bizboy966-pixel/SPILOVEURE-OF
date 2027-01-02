@@ -120,6 +120,7 @@ export default function AdminHome() {
   // Special tasks admin state
   const [stCfg, setStCfg] = useState<any>({});
   const [stList, setStList] = useState<any[]>([]);
+  const [stCompletions, setStCompletions] = useState<any[]>([]);
   const [stFilter, setStFilter] = useState<"pending_payment" | "pending_admin_review" | "active" | "rejected" | "completed" | "cancelled" | "all">("pending_admin_review");
   const [stDistPct, setStDistPct] = useState<number>(70);
   const [adsReactor, setAdsReactor] = useState<any>({
@@ -366,14 +367,16 @@ export default function AdminHome() {
         setAdsReactor(rc || { distribution_percentage: 70, active_users_count: 0 });
       }
       if (tab === "special_tasks") {
-        const [cfg, tl] = await Promise.all([
+        const [cfg, tl, completions] = await Promise.all([
           api.get<any>("/admin/special-tasks/config"),
           api.get<any>("/admin/special-tasks").catch(() => null),
+          api.get<any>("/admin/special-task-completions?status=pending_admin_review").catch(() => null),
         ]);
         setStCfg(cfg?.action_types || {});
         setStDistPct(Number(cfg?.distribution_percentage) || 70);
         // List all campaigns so the admin can review their content in full.
         setStList(tl?.items || []);
+        setStCompletions(completions?.items || []);
       }
       if (tab === "marketplace") {
         const [c, ls] = await Promise.all([
@@ -2054,6 +2057,89 @@ export default function AdminHome() {
         {tab === "special_tasks" && (
           <>
             <View style={{ height: 12 }} />
+            <Card testID="admin-special-task-proof-review">
+              <Text style={styles.section}>Preuves des participants à valider ({stCompletions.length})</Text>
+              {stCompletions.length === 0 ? (
+                <Text style={styles.empty}>Aucune preuve en attente de validation.</Text>
+              ) : stCompletions.map((completion) => {
+                const task = completion.task || {};
+                const actionLabel: Record<string, string> = {
+                  video: "Visionnage", subscribe: "Abonnement", like: "J’aime",
+                  comment: "Commentaire", share: "Partage", group: "Groupe",
+                };
+                const proofPath = String(completion.proof_url || "");
+                const proofUrl = /^https?:\/\//i.test(proofPath)
+                  ? proofPath
+                  : `${getApiBaseUrl()}${proofPath.startsWith("/") ? "" : "/"}${proofPath}`;
+                return (
+                  <View
+                    key={completion.id}
+                    style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }}
+                    testID={`admin-special-task-proof-${completion.id}`}
+                  >
+                    <Text style={styles.userName}>
+                      {actionLabel[task.action_type] || "Tâche spéciale"}{task.network ? ` · ${task.network}` : ""}
+                    </Text>
+                    <Text style={styles.userMeta}>
+                      @{completion.username || completion.user_id?.slice(0, 8)} · {Number(completion.reward || 0).toLocaleString("fr-FR")} FCFA après validation
+                    </Text>
+                    {completion.ai_confidence != null ? (
+                      <Text style={styles.userMeta}>
+                        Indication IA : {Math.round(Number(completion.ai_confidence) * 100)} % · vérification admin obligatoire
+                      </Text>
+                    ) : null}
+                    {proofPath ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          if (Platform.OS === "web" && typeof window !== "undefined") window.open(proofUrl, "_blank");
+                          else void Linking.openURL(proofUrl);
+                        }}
+                        style={{ alignSelf: "flex-start", marginTop: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.primaryBg }}
+                        testID={`admin-special-task-proof-open-${completion.id}`}
+                      >
+                        <Text style={{ color: theme.colors.primary, fontWeight: "800", fontSize: 12 }}>Ouvrir la capture</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.userMeta}>Aucune capture associée.</Text>
+                    )}
+                    <View style={[styles.actRow, { marginTop: 10 }]}>
+                      <TouchableOpacity
+                        style={[styles.actBtn, { backgroundColor: theme.colors.success }]}
+                        disabled={actionBusy === `special-task-proof-${completion.id}`}
+                        onPress={() => action(
+                          () => api.post(`/admin/special-task-completions/${completion.id}/approve`, {}),
+                          "✅ Preuve validée et gain crédité",
+                          () => setStCompletions((prev) => prev.filter((row) => row.id !== completion.id)),
+                          `special-task-proof-${completion.id}`,
+                        )}
+                        testID={`admin-special-task-proof-approve-${completion.id}`}
+                      >
+                        <Ionicons name="checkmark-circle" size={14} color="#fff" />
+                        <Text style={styles.actT}>Valider et payer</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.actBtn, { backgroundColor: theme.colors.danger }]}
+                        disabled={actionBusy === `special-task-proof-${completion.id}`}
+                        onPress={() => {
+                          if (typeof window !== "undefined" && !window.confirm("Refuser cette preuve ? Aucun gain ne sera crédité.")) return;
+                          action(
+                            () => api.post(`/admin/special-task-completions/${completion.id}/reject`, {}),
+                            "Preuve refusée, aucun gain crédité",
+                            () => setStCompletions((prev) => prev.filter((row) => row.id !== completion.id)),
+                            `special-task-proof-${completion.id}`,
+                          );
+                        }}
+                        testID={`admin-special-task-proof-reject-${completion.id}`}
+                      >
+                        <Ionicons name="close-circle" size={14} color="#fff" />
+                        <Text style={styles.actT}>Refuser</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+            </Card>
+            <View style={{ height: 8 }} />
             <Card>
               <Text style={styles.section}>📋 Campagnes de tâches spéciales</Text>
               <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 8, marginBottom: 6 }}>

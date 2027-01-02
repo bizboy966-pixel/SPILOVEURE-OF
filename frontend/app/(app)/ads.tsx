@@ -27,6 +27,7 @@ import { LinkifiedText } from "@/src/components/LinkifiedText";
 import { FeatureGuard } from "@/src/components/FeatureGuard";
 import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
+import { useActivationGuard } from "@/src/components/ActivationGuard";
 
 type Comment = {
   id: string;
@@ -73,6 +74,7 @@ function AdsScreenInner() {
   const { t } = useI18n();
   const router = useRouter();
   const { user } = useAuth();
+  const { isPending } = useActivationGuard();
   const [ads, setAds] = useState<Ad[]>(() => peek<{ items: Ad[] }>("/ads")?.items || []);
   const [loading, setLoading] = useState(() => !peek("/ads"));
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -320,6 +322,14 @@ function AdsScreenInner() {
           keyExtractor={(a) => a.id}
           renderItem={renderAd}
           contentContainerStyle={{ padding: 12, paddingBottom: 40 }}
+          ListHeaderComponent={isPending ? (
+            <View style={styles.pendingNotice} testID="ads-pending-no-reward">
+              <Ionicons name="information-circle-outline" size={19} color={theme.colors.warning} />
+              <Text style={styles.pendingNoticeText}>
+                Vous pouvez aimer et commenter les publicités. Ces actions ne sont pas rémunérées avant l’activation du compte.
+              </Text>
+            </View>
+          ) : null}
           refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}
           ListEmptyComponent={
             <View style={styles.empty}>
@@ -525,6 +535,12 @@ const styles = StyleSheet.create({
     alignItems: "center", justifyContent: "center",
   },
   title: { color: "#fff", fontWeight: "900", fontSize: 18 },
+  pendingNotice: {
+    flexDirection: "row", alignItems: "center", gap: 9,
+    backgroundColor: theme.colors.warningBg, borderColor: theme.colors.warning,
+    borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12,
+  },
+  pendingNoticeText: { flex: 1, color: theme.colors.textPrimary, fontSize: 11.5, lineHeight: 17, fontWeight: "700" },
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg, marginBottom: 14, overflow: "hidden",

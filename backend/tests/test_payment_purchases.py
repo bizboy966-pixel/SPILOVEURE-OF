@@ -19,15 +19,18 @@ def _route_dependencies(router, path: str, method: str):
     return {dependency.call for dependency in route.dependant.dependencies}
 
 
-def test_only_campaign_creation_and_publish_routes_are_open_before_activation():
+def test_pending_campaigns_and_ad_comments_are_accessible_before_activation():
     assert get_current_user in _route_dependencies(ads_router, "/api/ads", "POST")
     assert get_current_user in _route_dependencies(ads_router, "/api/ads/{ad_id}/publish", "POST")
     assert get_current_user in _route_dependencies(special_tasks_router, "/api/special-tasks", "POST")
     assert get_current_user in _route_dependencies(
         special_tasks_router, "/api/special-tasks/{task_id}/publish", "POST",
     )
-    assert require_active_user in _route_dependencies(
+    assert get_current_user in _route_dependencies(
         ads_router, "/api/ads/{ad_id}/comment", "POST",
+    )
+    assert get_current_user in _route_dependencies(
+        ads_router, "/api/ads/{ad_id}/comment/reply", "POST",
     )
     assert require_active_user in _route_dependencies(
         ads_router, "/api/ads/{ad_id}/confirm-payment", "POST",

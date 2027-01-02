@@ -6546,7 +6546,7 @@ from ads import public as ads_public, admin as ads_admin  # noqa: E402
 app.include_router(ads_public)
 app.include_router(ads_admin)
 
-# Special Tasks — paid micro-tasks (auto-credit on completion).
+# Special Tasks — paid micro-tasks (admin approval before pending-user credit).
 from special_tasks import public as st_public, admin as st_admin  # noqa: E402
 app.include_router(st_public)
 app.include_router(st_admin)

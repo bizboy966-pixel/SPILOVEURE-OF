@@ -1,6 +1,6 @@
-"""Verify that completing a special task credits `reward_per_action` FCFA
-to the worker's balance_profit + logs a commission entry + emits a
-notification. This locks in the P0 "workers get paid" invariant.
+"""Verify that pending workers submit proofs without immediate credit.
+
+Active-account immediate-credit behavior is covered by local isolated tests.
 """
 from __future__ import annotations
 import os
@@ -96,8 +96,10 @@ def test_complete_credits_reward(active_task):
                       timeout=15)
     if r.status_code != 200:
         pytest.skip(f"Task not active in this env: {r.text[:200]}")
-    assert r.json()["credited"] == 35
-    assert _balance(worker_hdrs) - before == 35
+    assert r.json()["credited"] == 0
+    assert r.json()["status"] == "pending_admin_review"
+    assert r.json()["review_required"] is True
+    assert _balance(worker_hdrs) == before
 
 
 def test_complete_is_idempotent_per_user(active_task):
