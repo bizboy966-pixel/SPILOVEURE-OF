@@ -232,23 +232,21 @@ export function UnactivatedHomeSections({
           <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
         </TouchableOpacity>
       </View>
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="Ouvrir le Marketplace"
-        activeOpacity={0.86}
-        onPress={onMarketplacePress}
-        style={styles.marketplaceCard}
-        testID="unactivated-service-marketplace"
-      >
-        <View style={styles.marketplaceIcon}>
-          <Ionicons name="cart-outline" size={22} color={theme.colors.primary} />
-        </View>
-        <View style={styles.marketplaceCopy}>
-          <Text style={styles.marketplaceTitle}>Marketplace</Text>
-          <Text style={styles.marketplaceDescription}>Parcourez les publications, aimez-les et commentez.</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
-      </TouchableOpacity>
+      <View style={styles.servicesGrid}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Ouvrir le Marketplace"
+          activeOpacity={0.86}
+          onPress={onMarketplacePress}
+          style={styles.marketplaceCard}
+          testID="unactivated-service-marketplace"
+        >
+          <View style={styles.marketplaceIcon}>
+            <Ionicons name="cart" size={22} color="#F59E0B" />
+          </View>
+          <Text style={styles.marketplaceTitle} numberOfLines={2}>Marketplace</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -463,36 +461,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
-  marketplaceCard: {
-    minHeight: 78,
+  servicesGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 13,
-    padding: 13,
-    borderRadius: theme.radius.lg,
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  marketplaceCard: {
+    width: "23%",
+    aspectRatio: 0.9,
+    marginBottom: 10,
     backgroundColor: theme.colors.surface,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: theme.colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    paddingVertical: 8,
     ...theme.shadow.card,
   },
   marketplaceIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: theme.colors.primaryBg,
+    backgroundColor: "#FEF3C7",
+    marginBottom: 6,
   },
-  marketplaceCopy: { flex: 1 },
   marketplaceTitle: {
     color: theme.colors.textPrimary,
-    fontSize: 14,
-    fontWeight: "900",
-  },
-  marketplaceDescription: {
-    color: theme.colors.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 3,
+    fontSize: 10,
+    fontWeight: "800",
+    textAlign: "center",
   },
 });

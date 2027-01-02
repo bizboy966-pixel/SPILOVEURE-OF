@@ -126,7 +126,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
           accessibilityLabel="Activation"
           testID="bottom-nav-activation"
         >
-          <Ionicons name="flash" size={22} color={activationActive ? theme.colors.primary : "#8FA6C4"} />
+          <Ionicons name="lock-closed" size={22} color={activationActive ? theme.colors.primary : "#8FA6C4"} />
           <Text style={[styles.label, activationActive && styles.labelActive]}>Activation</Text>
         </TouchableOpacity>
 

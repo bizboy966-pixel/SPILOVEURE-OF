@@ -17,6 +17,7 @@ test("pending users get four nav destinations and no paid missions card", () => 
     assert.ok(nav.includes(`testID="${id}"`), `missing pending nav item ${id}`);
   }
   assert.match(pendingNav, /style=\{styles\.item\}[\s\S]{0,180}accessibilityLabel="Activation"/);
+  assert.match(pendingNav, /<Ionicons name="lock-closed" size=\{22\} color=\{activationActive/);
   assert.doesNotMatch(pendingNav, /styles\.centreSlot|styles\.centreBtn|styles\.centreLabel/);
   assert.match(nav, /router\.push\("\/\(app\)\/tasks" as any\)/);
   assert.match(tasks, /MAIN_CARDS\.filter\(\(card\) => card\.key !== "missions"\)/);
@@ -43,12 +44,31 @@ test("pending users can browse Marketplace but cannot publish ads or listings", 
   assert.match(activationGuard, /"\/\(app\)\/marketplace"/);
   assert.match(dashboard, /onMarketplacePress=\{\(\) => guardedNavigate\("\/\(app\)\/marketplace"\)\}/);
   assert.match(home, /testID="unactivated-service-marketplace"/);
+  assert.match(home, /<View style=\{styles\.servicesGrid\}>[\s\S]*?testID="unactivated-service-marketplace"/);
+  assert.match(home, /width: "23%",[\s\S]*aspectRatio: 0\.9,[\s\S]*backgroundColor: theme\.colors\.surface/);
+  assert.match(home, /<Ionicons name="cart" size=\{22\} color="#F59E0B" \/>/);
+  assert.doesNotMatch(home, /marketplaceDescription|chevron-forward" size=\{20\}/);
   assert.doesNotMatch(home, /slideCount|\/ 06/);
   assert.match(marketplace, /!isPending \? \([\s\S]*?testID="mk-create"/);
   assert.match(ads, /!isPending \? \([\s\S]*?testID="ads-create"/);
   assert.match(backend, /async def public_feed[\s\S]*?user=Depends\(get_current_user\)/);
   assert.match(backend, /async def toggle_listing_like[\s\S]*?user=Depends\(get_current_user\)/);
   assert.match(backend, /async def add_listing_comment[\s\S]*?user=Depends\(get_current_user\)/);
+});
+
+test("campaign history reads are allowed for onboarding accounts and share the standard fixed nav", () => {
+  const policy = read("backend/identity_policy.py");
+  const identityTests = read("backend/tests/test_identity.py");
+  const history = read("frontend/app/(app)/campaign-history.tsx");
+  const nav = read("frontend/src/components/BottomNav.tsx");
+
+  assert.match(policy, /method == "GET" and path in \("\/api\/ads\/mine", "\/api\/special-tasks\/mine"\)/);
+  assert.match(identityTests, /for path in \("\/api\/ads\/mine", "\/api\/special-tasks\/mine"\):[\s\S]*?assert onboarding_path_allowed\(path, "GET"\)[\s\S]*?assert not onboarding_path_allowed\(path, "POST"\)/);
+  assert.match(history, /api\.get<\{ items: Campaign\[\] \}>\("\/ads\/mine"\)/);
+  assert.match(history, /api\.get<\{ items: Campaign\[\] \}>\("\/special-tasks\/mine"\)/);
+  assert.match(history, /<View style=\{styles\.safe\}>[\s\S]*?<BottomNav \/>[\s\S]*?<\/View>\s*\);/);
+  assert.match(history, /<SafeAreaView edges=\{\["top"\]\} style=\{styles\.headerSafeArea\}>/);
+  assert.match(nav, /<PendingBottomNav \{\.\.\.props\} \/>[\s\S]*?<ActiveBottomNav \{\.\.\.props\} \/>/);
 });
 
 test("pending menu exposes only special-task earnings and withdrawal asks for activation", () => {

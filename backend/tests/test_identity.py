@@ -334,6 +334,9 @@ def test_registration_creates_password_without_bypassing_referral_or_activation(
     from identity_policy import onboarding_path_allowed
     assert onboarding_path_allowed("/api/settings/activation-videos", "GET")
     assert not onboarding_path_allowed("/api/settings/activation-videos", "POST")
+    for path in ("/api/ads/mine", "/api/special-tasks/mine"):
+        assert onboarding_path_allowed(path, "GET")
+        assert not onboarding_path_allowed(path, "POST")
     response = register(identity_app)
     assert response.status_code == 200
     data = response.json()

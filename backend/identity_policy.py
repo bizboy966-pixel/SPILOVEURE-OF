@@ -43,6 +43,8 @@ def onboarding_path_allowed(path, method="GET"):
     # exposes marketplace, balances, transfers, withdrawals or admin APIs.
     if path in ("/api/auth/me", "/api/config", "/api/settings/activation-videos"):
         return method == "GET"
+    if method == "GET" and path in ("/api/ads/mine", "/api/special-tasks/mine"):
+        return True
     if method == "GET" and re.fullmatch(r"/api/payments/[^/]+/status", path):
         return True
     return path.startswith((

@@ -157,27 +157,31 @@ export default function CampaignHistoryScreen() {
   const openCampaigns = () => router.push("/(app)/advertising" as any);
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <View style={styles.safe}>
       <LinearGradient
         colors={theme.colors.primaryGradient}
         style={[styles.header, Platform.OS === "web" ? styles.webHeader : null]}
       >
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          accessibilityRole="button"
-          accessibilityLabel="Retour"
-        >
-          <Ionicons name="arrow-back" size={21} color={theme.colors.textInverse} />
-        </TouchableOpacity>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>SUIVI PERSONNEL</Text>
-          <Text style={styles.title}>Historique des campagnes</Text>
-          <Text style={styles.subtitle}>Statuts et résultats actualisés automatiquement</Text>
-        </View>
-        <View style={styles.headerIcon}>
-          <Ionicons name="megaphone-outline" size={23} color={theme.colors.textInverse} />
-        </View>
+        <SafeAreaView edges={["top"]} style={styles.headerSafeArea}>
+          <View style={styles.headerContents}>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Retour"
+            >
+              <Ionicons name="arrow-back" size={21} color={theme.colors.textInverse} />
+            </TouchableOpacity>
+            <View style={styles.headerCopy}>
+              <Text style={styles.eyebrow}>SUIVI PERSONNEL</Text>
+              <Text style={styles.title}>Historique des campagnes</Text>
+              <Text style={styles.subtitle}>Statuts et résultats actualisés automatiquement</Text>
+            </View>
+            <View style={styles.headerIcon}>
+              <Ionicons name="megaphone-outline" size={23} color={theme.colors.textInverse} />
+            </View>
+          </View>
+        </SafeAreaView>
       </LinearGradient>
 
       <ScrollView
@@ -273,7 +277,7 @@ export default function CampaignHistoryScreen() {
         ) : null}
       </ScrollView>
       <BottomNav />
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -376,9 +380,12 @@ function AdMetrics({ campaign }: { campaign: Campaign }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.background },
   header: {
-    minHeight: 106,
+    minHeight: 130,
     paddingHorizontal: 17,
     paddingVertical: 17,
+  },
+  headerSafeArea: { flex: 1, justifyContent: "center" },
+  headerContents: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
