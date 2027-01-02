@@ -205,22 +205,6 @@ export default function NewLandingPage({
                 <Text style={styles.languageText}>{lang.toUpperCase()}</Text>
                 {!tinyHeader ? <Ionicons name="chevron-down" size={compactHeader ? 12 : 13} color="#D5E8FF" /> : null}
               </Pressable>
-              <Pressable
-                onPress={onLogin}
-                style={({ pressed }) => [
-                  styles.headerLogin,
-                  compactHeader && styles.headerLoginCompact,
-                  pressed && styles.pressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={t("landingRedesign.header.login")}
-                testID="landing-redesign-header-login"
-              >
-                <Text style={[styles.headerLoginText, compactHeader && styles.headerLoginTextCompact]}>
-                  {t("landingRedesign.header.login")}
-                </Text>
-                <Ionicons name="arrow-forward" size={compactHeader ? 14 : 16} color="#062EAE" />
-              </Pressable>
             </View>
           </View>
 

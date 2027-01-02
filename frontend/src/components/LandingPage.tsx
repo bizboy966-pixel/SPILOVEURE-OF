@@ -59,8 +59,9 @@ export default function LandingPage({ refCode = "", hideEntryActions = false }: 
   const isTablet = width >= 720;
   const isDesktop = width >= 1080;
 
-  const refQS = refCode ? `?ref=${encodeURIComponent(refCode)}` : "";
-  const goRegister = () => router.push(`/welcome${refQS}` as any);
+  const goRegister = () => router.push(
+    `/(auth)/register?via=landing${refCode ? `&ref=${encodeURIComponent(refCode)}` : ""}` as any,
+  );
   const goLogin = () => router.push(`/(auth)/login${refCode ? `?ref=${encodeURIComponent(refCode)}` : ""}` as any);
   const toggleLang = () => setLang(lang === "fr" ? "en" : "fr");
 
@@ -88,13 +89,6 @@ export default function LandingPage({ refCode = "", hideEntryActions = false }: 
             >
               <Ionicons name="globe-outline" size={16} color={theme.colors.textPrimary} />
               <Text style={styles.langText}>{lang.toUpperCase()}</Text>
-            </Pressable>
-            <Pressable
-              onPress={goLogin}
-              style={styles.loginBtn}
-              testID="landing-login-btn"
-            >
-              <Text style={styles.loginText}>{t("landing.nav.login")}</Text>
             </Pressable>
           </View>
         </View>
@@ -383,13 +377,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   langText: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
-  loginBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: theme.colors.textPrimary,
-  },
-  loginText: { color: "#fff", fontWeight: "700", fontSize: 13 },
 
   // Hero
   hero: {

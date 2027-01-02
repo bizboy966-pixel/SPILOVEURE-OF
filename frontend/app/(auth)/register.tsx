@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, Modal, Pressable, Image,
+  Animated, Easing, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, Modal, Pressable, Image,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter, useLocalSearchParams } from "expo-router";
@@ -67,6 +67,18 @@ export default function Register() {
   const [accept, setAccept] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const formIntro = React.useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.timing(formIntro, {
+      toValue: 1,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [formIntro]);
 
   useEffect(() => {
     (async () => {
@@ -160,7 +172,15 @@ export default function Register() {
             <Text style={styles.sub}>{t("auth.register_welcome_desc")}</Text>
           </LinearGradient>
 
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                transform: [{ translateY: formIntro.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+              },
+            ]}
+            testID="register-form-card"
+          >
             <Text style={styles.title}>{t("auth.register_title")}</Text>
             <Text style={styles.subtitle}>{t("auth.register_desc")}</Text>
 
@@ -303,7 +323,7 @@ export default function Register() {
                 <Text style={styles.link}> {t("auth.login_link")}</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
 

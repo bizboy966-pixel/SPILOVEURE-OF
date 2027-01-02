@@ -1165,7 +1165,7 @@ export const fr: Record<string, string> = {
   "landingRedesign.benefit.books": "Accédez à des e-books",
   "landingRedesign.actions.preview": "Aperçu",
   "landingRedesign.actions.login": "J’ai déjà un compte",
-  "landingRedesign.actions.register": "Commencer maintenant",
+  "landingRedesign.actions.register": "Débuter maintenant",
   "landingRedesign.mockupLabel": "Aperçu de la plateforme",
   "landingRedesign.promo.market": "Marketplace · Vendre & acheter",
   "landingRedesign.promo.learning": "Formation en ligne & e-books",

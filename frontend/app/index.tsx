@@ -84,7 +84,9 @@ function ExpoIndex() {
       showPreview={!featuresLoading && features.landing_page}
       onPreview={() => router.push(`/legacy-landing${refQS}` as any)}
       onLogin={() => router.push(`/(auth)/login${refQS}` as any)}
-      onRegister={() => router.push(`/welcome${refQS}` as any)}
+      onRegister={() => router.push(
+        `/(auth)/register?via=landing${refCode ? `&ref=${encodeURIComponent(refCode)}` : ""}` as any,
+      )}
     />
   );
 }
