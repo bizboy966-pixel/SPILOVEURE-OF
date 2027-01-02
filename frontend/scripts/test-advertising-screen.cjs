@@ -25,7 +25,7 @@ test("campaign screen uses icon-only headings and preserves its three creation r
   assert.doesNotMatch(screen, /Voir mes campagnes lancées|adv-campaign-history/);
   assert.match(dashboard, /label: "Campagne publicitaire", icon: "megaphone".*route: "\/\(app\)\/advertising"/);
   assert.match(services, /label: "Campagne publicitaire", icon: "megaphone".*route: "\/\(app\)\/advertising"/);
-  assert.match(unactivatedHome, /testID="unactivated-campaign-card"[\s\S]*?<Text style={styles\.campaignTitle}>Campagne publicitaire<\/Text>/);
+  assert.match(unactivatedHome, /testID="unactivated-campaign-card"[\s\S]*?<Text style={styles\.marketplaceTitle} numberOfLines=\{2\}>Campagne publicitaire<\/Text>/);
   assert.match(translations, /"dashboard\.service\.ad_space": "Campagne publicitaire"/);
   assert.match(translations, /"services_all\.ad_space": "Campagne publicitaire"/);
   assert.match(translations, /"dashboard\.service\.ad_space": "Advertising campaign"/);

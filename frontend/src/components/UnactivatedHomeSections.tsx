@@ -81,6 +81,7 @@ const PROMOTION_SLIDES = [
     description: "Préparez la conversion de vos actifs numériques en FCFA.",
     image: require("../../assets/images/spiloveure-crypto-to-xof.jpg"),
     icon: "swap-horizontal" as const,
+    badge: "SPILOVEURE • NUMÉRIQUE",
   },
   {
     id: "cfa-to-crypto",
@@ -89,6 +90,7 @@ const PROMOTION_SLIDES = [
     description: "Achetez bientôt des actifs numériques avec vos FCFA.",
     image: require("../../assets/images/spiloveure-xof-to-crypto.jpg"),
     icon: "wallet-outline" as const,
+    badge: "SPILOVEURE • NUMÉRIQUE",
   },
 ] as const;
 
@@ -163,7 +165,9 @@ export function UnactivatedHomeSections({
               <View style={styles.slideTopRow}>
                 <View style={styles.promoBadge}>
                   <View style={styles.promoBadgeDot} />
-                  <Text style={styles.promoBadgeText}>SPILOVEURE • VISIBILITÉ</Text>
+                  <Text style={styles.promoBadgeText}>
+                    {"badge" in currentSlide ? currentSlide.badge : "SPILOVEURE • VISIBILITÉ"}
+                  </Text>
                 </View>
               </View>
 
@@ -265,23 +269,15 @@ export function UnactivatedHomeSections({
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Découvrir les campagnes"
-          activeOpacity={0.88}
+          activeOpacity={0.86}
           onPress={onCampaignPress}
-          style={styles.campaignCard}
+          style={styles.marketplaceCard}
           testID="unactivated-campaign-card"
         >
-          <LinearGradient
-            colors={theme.colors.primaryGradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.campaignGradient}
-          >
-            <View style={styles.campaignIcon}>
-              <Ionicons name="megaphone-outline" size={19} color={theme.colors.brandGold} />
-            </View>
-            <Text style={styles.campaignTitle}>Campagne publicitaire</Text>
-            <Ionicons name="arrow-forward" size={17} color={theme.colors.brandGold} />
-          </LinearGradient>
+          <View style={styles.marketplaceIcon}>
+            <Ionicons name="megaphone" size={22} color="#F59E0B" />
+          </View>
+          <Text style={styles.marketplaceTitle} numberOfLines={2}>Campagne publicitaire</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -405,37 +401,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.32)",
   },
-  campaignCard: {
-    width: "74%",
-    marginBottom: 10,
-    borderRadius: 16,
-    overflow: "hidden",
-    ...theme.shadow.card,
-  },
-  campaignGradient: {
-    flex: 1,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  campaignIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
-  },
-  campaignTitle: {
-    flex: 1,
-    color: theme.colors.textInverse,
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: "900",
-  },
   sectionHead: {
     marginTop: 19,
     marginBottom: 10,
@@ -464,7 +429,7 @@ const styles = StyleSheet.create({
   servicesGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    gap: 10,
   },
   quickActionsRow: {
     flexDirection: "row",

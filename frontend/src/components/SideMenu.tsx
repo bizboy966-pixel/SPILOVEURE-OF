@@ -11,13 +11,30 @@ import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { api, peek, setAdminStepUpToken } from "@/src/api";
 import { formatAssetAmount, formatFCFA } from "@/src/utils/format";
 
+function accountBalances(user: any) {
+  const codes = user?.wallet_asset_codes || {};
+  return {
+    wallet_deposit_balance: user?.wallet_deposit_balance,
+    balance_profit: user?.balance_profit,
+    balance_crypto: user?.balance_crypto,
+    wallet_balances: Object.fromEntries(
+      Object.entries(user?.wallet_balances || {}).map(
+        ([key, value]) => [codes[key] || key.replace(/_/g, "."), value],
+      ),
+    ),
+  };
+}
+
 export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { user, signOut, refresh } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
   const isPending = user?.role !== "admin" && user?.status === "pending" && Number(user?.max_level ?? 0) === 0;
   const [adminGateOpen, setAdminGateOpen] = useState(false);
-  const [portfolio, setPortfolio] = useState<any>(() => peek("/dashboard"));
+  const [dashboard, setPortfolio] = useState<any>(() => peek("/dashboard"));
+  // /auth/me already carries the account's balances: show them at once and let
+  // /dashboard complete them (currency catalogue) when it answers.
+  const portfolio = dashboard ?? accountBalances(user);
   const [selectedAsset, setSelectedAsset] = useState("XOF");
   const [assetSelectorOpen, setAssetSelectorOpen] = useState(false);
   const levelTaps = useRef(0);
@@ -166,12 +183,7 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
                     </View>
                   )}
               </View>
-              {isPending && !portfolio ? (
-                <Text style={[styles.balanceBreakdownText, { marginTop: 9 }]} testID="menu-balance-loading">
-                  Soldes en cours de chargement…
-                </Text>
-              ) : null}
-              {isPending && portfolio ? (<>
+              {isPending ? (<>
               <TouchableOpacity
                 style={styles.balanceSelector}
                 onPress={() => setAssetSelectorOpen((open) => !open)}
