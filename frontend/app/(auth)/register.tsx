@@ -139,7 +139,7 @@ export default function Register() {
         password, password_confirm: passwordConfirm,
       });
       armWelcomeSplash();
-      router.replace("/(app)/pay");
+      router.replace("/(app)/dashboard");
     } catch (e: any) {
       setErr(e?.detail || t("auth.register_error"));
     } finally {

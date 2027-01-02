@@ -86,12 +86,12 @@ export const ActivationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // v24 (2026-02-14) — guardedNavigate wraps expo-router's push with the
   // activation check. Any destination NOT in the allow-list opens the
-  // activation modal for pending users. The allow-list mirrors the
-  // product spec: only /dashboard, /pay (activation flow itself),
-  // /tasks + /missions + /reactor-rewards (Missions/Publicités
-  // rémunérées) and /profile (read-only account state) remain open.
+  // activation modal for pending users. The free home, transaction history,
+  // Campaign entry page, activation flow, tasks and profile remain open.
   const PENDING_ALLOWED = useMemo(() => new Set<string>([
     "/(app)/dashboard",
+    "/(app)/transactions",
+    "/(app)/advertising",
     "/(app)/pay",
     "/(app)/pay-ashtec",
     "/(app)/activation",

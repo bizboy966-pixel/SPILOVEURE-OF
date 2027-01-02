@@ -7,13 +7,14 @@ import { useFocusEffect } from "expo-router";
  * the connection comes back, and every `intervalMs` while it stays open.
  * `refresh` must be silent (no spinner, no alert, keep data on failure).
  */
-export function useLiveRefresh(refresh: () => Promise<unknown>, intervalMs = 5000) {
+export function useLiveRefresh(refresh: () => Promise<unknown>, intervalMs = 5000, enabled = true) {
   const latest = useRef(refresh);
   latest.current = refresh;
   const running = useRef(false);
   const visited = useRef(false);
 
   useFocusEffect(useCallback(() => {
+    if (!enabled) return;
     let visible = AppState.currentState !== "background";
     const run = () => {
       const hidden = Platform.OS === "web" && typeof document !== "undefined"
@@ -38,5 +39,5 @@ export function useLiveRefresh(refresh: () => Promise<unknown>, intervalMs = 500
       appState.remove();
       if (web) window.removeEventListener("online", run);
     };
-  }, [intervalMs]));
+  }, [intervalMs, enabled]));
 }

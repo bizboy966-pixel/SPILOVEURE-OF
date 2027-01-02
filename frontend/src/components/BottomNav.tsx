@@ -70,10 +70,83 @@ function isActive(pathname: string, matchers: string[] | undefined): boolean {
   return matchers.some((m) => pathname.includes(m));
 }
 
-export const BottomNav: React.FC<{
+type BottomNavProps = {
   onHeightChange?: (height: number) => void;
   bottomInsetOverride?: number;
-}> = ({ onHeightChange, bottomInsetOverride }) => {
+};
+
+export const BottomNav: React.FC<BottomNavProps> = (props) => {
+  const { isPending } = useActivationGuard();
+  return isPending
+    ? <PendingBottomNav {...props} />
+    : <ActiveBottomNav {...props} />;
+};
+
+const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInsetOverride }) => {
+  const router = useRouter();
+  const pathname = usePathname() || "";
+  const insets = useSafeAreaInsets();
+  const bottomInset = bottomInsetOverride ?? floatingBottomNavVisualBottomInset(insets.bottom);
+  const { register } = useBottomNavMeasurement();
+  const navMeasurementKey = useRef({}).current;
+
+  useEffect(() => () => register(navMeasurementKey, null), [navMeasurementKey, register]);
+
+  const homeActive = pathname.includes("/dashboard") || pathname === "/(app)";
+  const historyActive = pathname.includes("/transactions");
+
+  return (
+    <Animated.View
+      style={[styles.floater, { bottom: bottomInset }]}
+      pointerEvents="box-none"
+      onLayout={event => {
+        const height = Math.round(event.nativeEvent.layout.height) + bottomInset;
+        register(navMeasurementKey, height);
+        onHeightChange?.(height);
+      }}
+    >
+      <View style={styles.bar} testID="bottom-nav">
+        <TouchableOpacity
+          style={styles.item}
+          onPress={() => router.replace("/(app)/dashboard" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Accueil"
+          testID="bottom-nav-home"
+        >
+          <Ionicons name="home" size={22} color={homeActive ? theme.colors.primary : "#8FA6C4"} />
+          <Text style={[styles.label, homeActive && styles.labelActive]}>Accueil</Text>
+        </TouchableOpacity>
+
+        <View style={styles.centreSlot}>
+          <TouchableOpacity
+            style={[styles.centreBtn, pathname.includes("/pay") && styles.centreBtnActive]}
+            onPress={() => router.push("/(app)/pay" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Activation"
+            testID="bottom-nav-activation"
+            activeOpacity={0.88}
+          >
+            <Ionicons name="flash" size={25} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.centreLabel}>Activation</Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.item}
+          onPress={() => router.push("/(app)/transactions" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Historique"
+          testID="bottom-nav-history"
+        >
+          <Ionicons name="time" size={22} color={historyActive ? theme.colors.primary : "#8FA6C4"} />
+          <Text style={[styles.label, historyActive && styles.labelActive]}>Historique</Text>
+        </TouchableOpacity>
+      </View>
+    </Animated.View>
+  );
+};
+
+const ActiveBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInsetOverride }) => {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const bottomInset = bottomInsetOverride ?? floatingBottomNavVisualBottomInset(insets.bottom);

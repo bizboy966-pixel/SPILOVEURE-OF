@@ -21,12 +21,14 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
 /**
  * v27c (2026-02-14) — activation flow rétabli.
  *
- * L'utilisateur veut : après inscription (ou login sans avoir activé),
- * on tombe DIRECTEMENT sur `/(app)/pay` (sélecteur Paiement Mobile /
- * Crypto). Impossible d'accéder au dashboard tant que le compte n'est
- * pas activé. Les seules routes ouvertes aux comptes pending sont donc :
+ * L'utilisateur non activé arrive sur le dashboard gratuit. L'activation
+ * reste accessible depuis son bouton dédié, tandis que les opérations et
+ * services payants restent protégés. Les routes ouvertes aux comptes pending :
  *   - /pay, /pay-ashtec (sélecteur + gateway direct)
  *   - /activation, /activation-ashtec, /activation-crypto-auto
+ *   - /dashboard (accueil gratuit)
+ *   - /transactions (historique)
+ *   - /advertising (section Campagne; les créations payantes restent protégées)
  *   - /profile (permet à l'utilisateur de vérifier/modifier ses infos)
  * Toute autre route protégée bounce automatiquement vers `/(app)/pay`.
  *
@@ -37,6 +39,7 @@ import { buildRoute, getUserSubdomainDestination, getUserSubdomainHostForRoute, 
 const PENDING_ALLOWED_SEGMENTS = new Set<string>([
   "pay", "pay-ashtec",
   "activation", "activation-ashtec", "activation-crypto-auto",
+  "dashboard", "transactions", "advertising",
   "profile",
 ]);
 

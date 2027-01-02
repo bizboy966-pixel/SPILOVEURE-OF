@@ -29,7 +29,7 @@ const ZERO: ServiceBadges = {
 };
 const POLL_MS = 60_000;
 
-export function useServiceBadges() {
+export function useServiceBadges(enabled = true) {
   const [badges, setBadges] = useState<ServiceBadges>(ZERO);
   const pathname = usePathname();
 
@@ -58,11 +58,12 @@ export function useServiceBadges() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     (async () => { if (!cancelled) await fetchAll(); })();
     const iv = setInterval(() => { fetchAll(); }, POLL_MS);
     return () => { cancelled = true; clearInterval(iv); };
-  }, [pathname, fetchAll]);
+  }, [pathname, fetchAll, enabled]);
 
   // Expose a refresh fn so pages that mark items seen can bust the cache
   // without waiting 60 s for the next poll.

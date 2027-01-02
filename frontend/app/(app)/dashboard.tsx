@@ -14,6 +14,7 @@ import { SideMenu } from "@/src/components/SideMenu";
 import { BottomNav } from "@/src/components/BottomNav";
 import ProfilePhotoManager from "@/src/components/ProfilePhotoManager";
 import { DashboardHero } from "@/src/components/DashboardHero";
+import { UnactivatedHomeSections } from "@/src/components/UnactivatedHomeSections";
 import { TradingCard } from "@/src/components/TradingCard";
 import { UnreadRing } from "@/src/components/UnreadRing";
 import { ActivityStatsSection } from "@/src/components/ActivityStatsSection";
@@ -75,11 +76,12 @@ export default function Dashboard() {
   const [balanceHidden, setBalanceHidden] = useState(false);
   const [trading, setTrading] = useState<{ enabled: boolean; telegram_url: string; title: string; description: string; button_label: string } | null>(() => peek("/settings/trading"));
   const [chatEmailUnverified, setChatEmailUnverified] = useState(false);
-  const badges = useServiceBadges();
   const { guardAction, guardedNavigate, showModal, isPending } = useActivationGuard();
+  const badges = useServiceBadges(!isPending);
 
   // NOTE: activation guard is centralised in `(app)/_layout.tsx`.
   useEffect(() => {
+    if (isPending) return;
     refresh().catch(() => {});
     if (typeof window === "undefined") return;
     let raw: string | null = null;
@@ -94,10 +96,10 @@ export default function Dashboard() {
     const id = setInterval(() => { refresh().catch(() => {}); }, 500);
     const stop = setTimeout(() => clearInterval(id), 60_000 - (Date.now() - flag.ts));
     return () => { clearInterval(id); clearTimeout(stop); };
-  }, []);
+  }, [isPending, refresh]);
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || isPending) return;
     // Warm the two small content catalogs while the dashboard is open so
     // their cards and covers are ready before a user enters either section.
     api.get<any[]>("/formations")
@@ -106,41 +108,43 @@ export default function Dashboard() {
     api.get<any[]>("/ebooks")
       .then(rows => { if (Array.isArray(rows)) setPublicCatalog(user.id, "ebooks", rows); })
       .catch(() => {});
-  }, [user?.id]);
+  }, [user?.id, isPending]);
 
   const load = useCallback(async () => {
+    if (isPending) return;
     try {
       const d = await api.get("/dashboard");
       setStats(d);
     } catch (e: any) {
       console.log("dashboard error", e);
     }
-  }, []);
+  }, [isPending]);
 
   useFocusEffect(useCallback(() => {
-    void load();
-  }, [load]));
+    if (!isPending) void load();
+  }, [isPending, load]));
 
-  useLiveRefresh(() => Promise.all([load(), refresh()]));
+  useLiveRefresh(() => Promise.all([load(), refresh()]), 5000, !isPending);
 
   useEffect(() => {
-    if (!user?.id) { setChatEmailUnverified(false); return; }
+    if (!user?.id || isPending) { setChatEmailUnverified(false); return; }
     let active = true;
     api.get<{ email_verified?: boolean }>("/identity/state")
       .then(state => { if (active) setChatEmailUnverified(state.email_verified === false); })
       .catch(() => { if (active) setChatEmailUnverified((user as any)?.email_verified === false); });
     return () => { active = false; };
-  }, [user?.id, (user as any)?.email_verified]);
+  }, [user?.id, (user as any)?.email_verified, isPending]);
 
   // v26 (2026-02-14) — Trading Telegram card (config from Admin Panel).
   useEffect(() => {
+    if (isPending) return;
     (async () => {
       try {
         const t = await api.get<any>("/settings/trading");
         setTrading(t);
       } catch {}
     })();
-  }, []);
+  }, [isPending]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -185,7 +189,7 @@ export default function Dashboard() {
               </View>
             </View>
             <View style={{ flexDirection: "row" }}>
-              <TouchableOpacity
+              {!isPending ? <TouchableOpacity
                 style={[styles.headerIconBtn, isApkWebView && styles.apkHeaderIconBtn]}
                 onPress={() => guardedNavigate("/(app)/notifications")}
                 testID="dashboard-notifications-btn"
@@ -196,8 +200,8 @@ export default function Dashboard() {
                     <Text style={styles.notifBadgeTxt}>{Math.min(stats.unread_notifications, 99)}</Text>
                   </View>
                 ) : null}
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.headerIconBtn, isApkWebView && styles.apkHeaderIconBtn]} onPress={() => { if (isPending) return showModal(); setMenuOpen(true); }} testID="dashboard-menu-btn">
+              </TouchableOpacity> : null}
+              <TouchableOpacity style={[styles.headerIconBtn, isApkWebView && styles.apkHeaderIconBtn]} onPress={() => setMenuOpen(true)} testID="dashboard-menu-btn">
                 <Ionicons name="ellipsis-vertical" size={18} color="#fff" />
               </TouchableOpacity>
             </View>
@@ -207,9 +211,16 @@ export default function Dashboard() {
 
       <ScrollView
         contentContainerStyle={{ padding: 14, paddingBottom: user ? bottomNavPadding : 24, width: "100%", maxWidth: 1160, alignSelf: "center" }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        refreshControl={isPending ? undefined : <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >
+        {isPending ? (
+          <UnactivatedHomeSections
+            onCampaignPress={() => guardedNavigate("/(app)/advertising")}
+            onSeeAllPress={() => guardedNavigate("/(app)/services-all")}
+          />
+        ) : (
+        <>
         {/* ─── HERO CARD (v14) ─── */}
         <DashboardHero
           user={user}
@@ -391,6 +402,8 @@ export default function Dashboard() {
             per user clarification 2026-03-04. Reads /api/stats/activity +
             /api/stats/activity/day. Real data only. */}
         <ActivityStatsSection stats={stats} />
+        </>
+        )}
       </ScrollView>
 
       <SideMenu visible={menuOpen} onClose={() => setMenuOpen(false)} />
