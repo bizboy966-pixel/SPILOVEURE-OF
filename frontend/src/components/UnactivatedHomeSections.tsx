@@ -70,6 +70,22 @@ const PROMOTION_SLIDES = [
     image: require("../../assets/images/spiloveure-advertising-campaign.jpg"),
     icon: "chatbubble-ellipses-outline" as const,
   },
+  {
+    id: "crypto-to-cfa",
+    eyebrow: "ÉCHANGE CRYPTO · À VENIR",
+    title: "Crypto vers\nfranc CFA.",
+    description: "Préparez la conversion de vos actifs numériques en FCFA.",
+    image: require("../../assets/images/spiloveure-crypto-to-xof.jpg"),
+    icon: "swap-horizontal" as const,
+  },
+  {
+    id: "cfa-to-crypto",
+    eyebrow: "ACHAT CRYPTO · À VENIR",
+    title: "Franc CFA vers\ncrypto.",
+    description: "Achetez bientôt des actifs numériques avec vos FCFA.",
+    image: require("../../assets/images/spiloveure-xof-to-crypto.jpg"),
+    icon: "wallet-outline" as const,
+  },
 ] as const;
 
 export function UnactivatedHomeSections({
