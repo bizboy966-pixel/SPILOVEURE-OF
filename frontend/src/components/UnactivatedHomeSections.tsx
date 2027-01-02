@@ -271,13 +271,14 @@ export function UnactivatedHomeSections({
           accessibilityLabel="Découvrir les campagnes"
           activeOpacity={0.86}
           onPress={onCampaignPress}
-          style={styles.marketplaceCard}
+          style={styles.campaignCard}
           testID="unactivated-campaign-card"
         >
-          <View style={styles.marketplaceIcon}>
+          <View style={[styles.marketplaceIcon, styles.campaignIcon]}>
             <Ionicons name="megaphone" size={22} color="#F59E0B" />
           </View>
-          <Text style={styles.marketplaceTitle} numberOfLines={2}>Campagne publicitaire</Text>
+          <Text style={styles.campaignTitle}>Campagne publicitaire</Text>
+          <Ionicons name="arrow-forward" size={17} color="#F59E0B" />
         </TouchableOpacity>
       </View>
     </View>
@@ -401,6 +402,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.32)",
   },
+  campaignCard: {
+    width: "74%",
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    backgroundColor: theme.colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    ...theme.shadow.card,
+  },
+  campaignIcon: {
+    marginBottom: 0,
+  },
+  campaignTitle: {
+    flex: 1,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: "900",
+  },
   sectionHead: {
     marginTop: 19,
     marginBottom: 10,
@@ -429,7 +453,7 @@ const styles = StyleSheet.create({
   servicesGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 10,
+    justifyContent: "space-between",
   },
   quickActionsRow: {
     flexDirection: "row",

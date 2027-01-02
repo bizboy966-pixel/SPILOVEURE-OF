@@ -9,13 +9,12 @@ import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { AdminTwoFactorGate } from "@/src/components/admin/AdminTwoFactorGate";
 import { api, peek, setAdminStepUpToken } from "@/src/api";
-import { formatAssetAmount, formatFCFA } from "@/src/utils/format";
+import { formatAssetAmount } from "@/src/utils/format";
 
 function accountBalances(user: any) {
   const codes = user?.wallet_asset_codes || {};
   return {
     wallet_deposit_balance: user?.wallet_deposit_balance,
-    balance_profit: user?.balance_profit,
     balance_crypto: user?.balance_crypto,
     wallet_balances: Object.fromEntries(
       Object.entries(user?.wallet_balances || {}).map(
@@ -52,19 +51,17 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
   }, [visible, refresh, isPending]);
 
   const currencyOptions = (() => {
-    const balances = portfolio?.wallet_balances || {};
-    const options = [
+    const balances = Object.entries(portfolio?.wallet_balances || {});
+    // One line per coin: every network of USDT (or USDC) is added together.
+    const total = (coin: string) => balances
+      .filter(([code]) => code.toUpperCase().startsWith(coin))
+      .reduce((sum, [, balance]) => sum + (Number(balance) || 0), 0);
+    return [
       { asset_code: "XOF", balance: Number(portfolio?.wallet_deposit_balance || 0) },
-      ...Object.entries(balances).map(([asset_code, balance]) => ({
-        asset_code, balance: Number(balance) || 0,
-      })),
+      { asset_code: "XAF", balance: Number(portfolio?.wallet_balances?.XAF || 0) },
+      { asset_code: "USDT", balance: total("USDT") + Number(portfolio?.balance_crypto || 0) },
+      { asset_code: "USDC", balance: total("USDC") },
     ];
-    if (!options.some((item) => item.asset_code === "XAF")) {
-      options.push({ asset_code: "XAF", balance: 0 });
-    }
-    return options.filter((item, index, all) =>
-      all.findIndex((other) => other.asset_code === item.asset_code) === index,
-    );
   })();
   const selectedBalance = currencyOptions.find((item) => item.asset_code === selectedAsset)
     || currencyOptions[0];
@@ -213,17 +210,6 @@ export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () =
                   ))}
                 </View>
               ) : null}
-              <View style={styles.balanceBreakdown}>
-                <Text style={styles.balanceBreakdownText}>
-                  Dépôts confirmés · XOF  {formatFCFA(Number(portfolio?.wallet_deposit_balance || 0))}
-                </Text>
-                <Text style={styles.balanceBreakdownText}>
-                  Revenus  {formatFCFA(Number(portfolio?.balance_profit || 0))}
-                </Text>
-                <Text style={styles.balanceBreakdownText}>
-                  Crypto dédié · USDT.BEP20  {formatAssetAmount(Number(portfolio?.balance_crypto || 0), "USDT.BEP20")}
-                </Text>
-              </View>
               </>) : null}
             </View>
           </View>
@@ -339,8 +325,6 @@ const styles = StyleSheet.create({
   },
   balanceOptionText: { color: theme.colors.textPrimary, fontSize: 11, fontWeight: "800" },
   balanceOptionValue: { color: theme.colors.textSecondary, fontSize: 10, fontWeight: "700" },
-  balanceBreakdown: { marginTop: 7, gap: 3 },
-  balanceBreakdownText: { color: theme.colors.textSecondary, fontSize: 9, fontWeight: "600" },
   item: {
     flexDirection: "row", alignItems: "center",
     paddingVertical: 12, paddingHorizontal: 10,
