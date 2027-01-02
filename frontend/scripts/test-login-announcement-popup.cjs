@@ -193,8 +193,9 @@ test("a fresh authenticated session fetches announcements once and waits before 
   assert.match(layout, /onDone=\{\(\) => setAnnouncementsDone\(true\)\}/);
   assert.match(layout, /\}, \[user\?\.id\]\)/);
   assert.match(layout, /user && inAppGroup && \([\s\S]*?<LoginAnnouncementPopup/);
-  assert.match(layout, /isActivated && announcementsDone && <CommunityPopup/);
-  assert.match(layout, /announcementsDone && <SupportGroupPopup/);
+  assert.match(layout, /const canShowCommunityPopup = isActivated \|\| isPending/);
+  assert.match(layout, /canShowCommunityPopup && announcementsDone && <CommunityPopup/);
+  assert.match(layout, /isActivated && announcementsDone && <SupportGroupPopup/);
   assert.match(layout, /announcementsDone && <PushBootstrap/);
   assert.match(layout, /announcementsDone && <NotificationToaster/);
 });

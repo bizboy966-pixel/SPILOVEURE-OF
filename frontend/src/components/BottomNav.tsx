@@ -107,7 +107,7 @@ const PendingBottomNav: React.FC<BottomNavProps> = ({ onHeightChange, bottomInse
         onHeightChange?.(height);
       }}
     >
-      <View style={styles.bar} testID="bottom-nav">
+      <View style={[styles.bar, styles.pendingBar]} testID="bottom-nav">
         <TouchableOpacity
           style={styles.item}
           onPress={() => router.replace("/(app)/dashboard" as any)}
@@ -579,6 +579,7 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
   bar: floatingBottomNavStyles.bar,
+  pendingBar: { borderRadius: 28 },
   item: floatingBottomNavStyles.item,
   label: {
     fontSize: 10,

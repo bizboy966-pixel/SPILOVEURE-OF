@@ -28,19 +28,19 @@ type Cfg = {
 
 const SESSION_KEY = "spilo_community_popup_seen";
 
-function hasSeen() {
+function hasSeen(userId: string) {
   if (typeof window === "undefined") return false;
   try {
-    return window.sessionStorage?.getItem(SESSION_KEY) === "1";
+    return window.sessionStorage?.getItem(`${SESSION_KEY}:${userId}`) === "1";
   } catch {
     return false;
   }
 }
 
-function markSeen() {
+function markSeen(userId: string) {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage?.setItem(SESSION_KEY, "1");
+    window.sessionStorage?.setItem(`${SESSION_KEY}:${userId}`, "1");
   } catch {}
 }
 
@@ -57,7 +57,7 @@ export const CommunityPopup: React.FC<{ userId: string | null | undefined; onDon
   useEffect(() => {
     let cancelled = false;
     if (!userId) return;
-    if (hasSeen()) { done(); return; }
+    if (hasSeen(userId)) { done(); return; }
     (async () => {
       try {
         const data = await api.get<Cfg>("/settings/community-popup", { auth: false });
@@ -66,7 +66,7 @@ export const CommunityPopup: React.FC<{ userId: string | null | undefined; onDon
         setCfg(data);
         setVisible(true);
         setRemaining(Math.max(0, Math.floor(data.auto_close_seconds || 0)));
-        markSeen();
+        markSeen(userId);
         Animated.timing(scale, {
           toValue: 1,
           duration: 220,

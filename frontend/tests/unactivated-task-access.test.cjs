@@ -11,6 +11,7 @@ test("pending users get four nav destinations and no paid missions card", () => 
   const tasks = read("frontend/app/(app)/tasks.tsx");
   const layout = read("frontend/app/(app)/_layout.tsx");
   const activationGuard = read("frontend/src/components/ActivationGuard.tsx");
+  const landingStyles = read("frontend/src/components/landing-redesign/landingStyles.ts");
   const pendingNav = nav.split("const PendingBottomNav")[1].split("const ActiveBottomNav")[0];
 
   for (const id of ["bottom-nav-home", "bottom-nav-activation", "bottom-nav-tasks", "bottom-nav-history"]) {
@@ -18,6 +19,10 @@ test("pending users get four nav destinations and no paid missions card", () => 
   }
   assert.match(pendingNav, /style=\{styles\.item\}[\s\S]{0,180}accessibilityLabel="Activation"/);
   assert.match(pendingNav, /<Ionicons name="lock-closed" size=\{22\} color=\{activationActive/);
+  assert.match(pendingNav, /style=\{\[styles\.bar, styles\.pendingBar\]\}/);
+  assert.match(nav, /pendingBar:\s*\{\s*borderRadius:\s*28\s*\}/);
+  assert.match(landingStyles, /loginAction:\s*\{[^}]*borderRadius:\s*28/);
+  assert.match(landingStyles, /registerAction:\s*\{[^}]*borderRadius:\s*28/);
   assert.doesNotMatch(pendingNav, /styles\.centreSlot|styles\.centreBtn|styles\.centreLabel/);
   assert.match(nav, /router\.push\("\/\(app\)\/tasks" as any\)/);
   assert.match(tasks, /MAIN_CARDS\.filter\(\(card\) => card\.key !== "missions"\)/);
@@ -69,6 +74,16 @@ test("campaign history reads are allowed for onboarding accounts and share the s
   assert.match(history, /<View style=\{styles\.safe\}>[\s\S]*?<BottomNav \/>[\s\S]*?<\/View>\s*\);/);
   assert.match(history, /<SafeAreaView edges=\{\["top"\]\} style=\{styles\.headerSafeArea\}>/);
   assert.match(nav, /<PendingBottomNav \{\.\.\.props\} \/>[\s\S]*?<ActiveBottomNav \{\.\.\.props\} \/>/);
+});
+
+test("pending users receive the community invite once per account session", () => {
+  const layout = read("frontend/app/(app)/_layout.tsx");
+  const popup = read("frontend/src/components/CommunityPopup.tsx");
+  assert.match(layout, /const canShowCommunityPopup = isActivated \|\| isPending/);
+  assert.match(layout, /canShowCommunityPopup && announcementsDone && <CommunityPopup/);
+  assert.match(popup, /function hasSeen\(userId: string\)/);
+  assert.match(popup, /getItem\(`\$\{SESSION_KEY\}:\$\{userId\}`\)/);
+  assert.match(popup, /setItem\(`\$\{SESSION_KEY\}:\$\{userId\}`, "1"\)/);
 });
 
 test("pending menu exposes only special-task earnings and withdrawal asks for activation", () => {

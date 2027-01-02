@@ -94,6 +94,7 @@ export default function AppLayout() {
     if (!user) return false;
     return user.status === "active" && (user.max_level || 0) >= 1;
   }, [user]);
+  const canShowCommunityPopup = isActivated || isPending;
   const needsAccountAccess = !!user && user.role !== "admin" && user.auth_flow_version === 2 && isActivated &&
     !user.main_password_created;
 
@@ -241,7 +242,7 @@ export default function AppLayout() {
                   {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && announcementsDone && (
                     <PwaLoginInstallPrompt />
                   )}
-                  {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && isActivated && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
+                  {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && canShowCommunityPopup && announcementsDone && <CommunityPopup userId={user.id} onDone={() => setCommunityDone(true)} />}
                   {!quietAddress && !isMessenger && currentSeg !== "withdrawal" && isActivated && announcementsDone && <SupportGroupPopup enabled={communityDone} />}
                   {!isMessenger && announcementsDone && <NotificationToaster />}
                   {!isMessenger && announcementsDone && <PushBootstrap />}
