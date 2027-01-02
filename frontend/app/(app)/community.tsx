@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Linking, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { Card } from "@/src/components/Card";
 import { api } from "@/src/api";
@@ -23,6 +23,8 @@ const PLATFORM_ICONS: any = {
 export default function Community() {
   const { t } = useI18n();
   const router = useRouter();
+  const { announcement_id: announcementId } = useLocalSearchParams<{ announcement_id?: string }>();
+  const scrollRef = useRef<ScrollView | null>(null);
   const [channels, setChannels] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
 
@@ -39,6 +41,19 @@ export default function Community() {
     })();
   }, []);
 
+  useEffect(() => {
+    if (!announcementId || !announcements.some((item) => item.id === announcementId)) return;
+    const frame = requestAnimationFrame(() => {
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.getElementById(`official-announcement-${announcementId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [announcementId, announcements]);
+
   return (
     <SafeAreaView style={styles.container}>
       <LinearGradient colors={theme.colors.primaryGradient} style={styles.header}>
@@ -49,12 +64,17 @@ export default function Community() {
         <Text style={styles.sub}>{t("community.subtitle")}</Text>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
         {announcements.length > 0 && (
           <Card>
             <Text style={styles.section}>{t("community.announcements")}</Text>
             {announcements.map((a) => (
-              <View key={a.id} style={styles.annItem}>
+              <View
+                key={a.id}
+                nativeID={`official-announcement-${a.id}`}
+                style={[styles.annItem, a.id === announcementId && styles.annItemFocused]}
+                testID={`official-announcement-${a.id}`}
+              >
                 <View style={[styles.priority, { backgroundColor: a.priority === "urgente" ? theme.colors.dangerBg : a.priority === "importante" ? theme.colors.warningBg : "#DBEAFE" }]}>
                   <Text style={{ color: a.priority === "urgente" ? theme.colors.danger : a.priority === "importante" ? theme.colors.warning : theme.colors.primary, fontWeight: "700", fontSize: 10 }}>
                     {a.priority === "urgente" ? t("community.priority_urgent") : a.priority === "importante" ? t("community.priority_important") : t("community.priority_normal")}
@@ -104,6 +124,7 @@ const styles = StyleSheet.create({
   sub: { color: "#C7D9FF" },
   section: { fontWeight: "800", color: theme.colors.textPrimary, marginBottom: 8, fontSize: 16 },
   annItem: { backgroundColor: theme.colors.surfaceSecondary, padding: 12, borderRadius: 14, marginBottom: 8 },
+  annItemFocused: { borderColor: theme.colors.primary, borderWidth: 2, backgroundColor: theme.colors.primaryBg },
   priority: { alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, marginBottom: 6 },
   annTitle: { fontWeight: "800", color: theme.colors.textPrimary, marginBottom: 4 },
   annMsg: { color: theme.colors.textSecondary, fontSize: 13 },

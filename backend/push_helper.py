@@ -246,3 +246,35 @@ async def push_to_all_registered(db, *, title: str, body: str,
     except Exception as e:
         log.exception("push_to_all_registered failed: %s", e)
         return {"error": str(e), "requested": 0}
+
+
+@_without_waiting
+async def push_to_all_web_registered(db, *, title: str, body: str,
+                                     link: Optional[str] = None,
+                                     data: Optional[dict] = None,
+                                     tag: Optional[str] = None,
+                                     exclude_user_id: Optional[str] = None,
+                                     target_countries: Optional[Iterable[str]] = None) -> dict:
+    """Broadcast new-content notifications only to opted-in Web/PWA tokens."""
+    try:
+        query: dict = {"platform": {"$in": ["web", "pwa"]}}
+        countries = [str(code).strip().upper() for code in (target_countries or []) if code]
+        if countries:
+            allowed_ids = [
+                user["id"] async for user in db.users.find(
+                    {"country": {"$in": countries}}, {"_id": 0, "id": 1},
+                )
+            ]
+            query["user_id"] = {"$in": allowed_ids}
+        if exclude_user_id:
+            query.setdefault("user_id", {})["$ne"] = exclude_user_id
+        tokens = []
+        async for row in db.push_tokens.find(query, {"_id": 0, "token": 1}):
+            token = row.get("token")
+            if token:
+                tokens.append(token)
+        return await _send(db, tokens, title=title, body=body,
+                           link=link, data=data, tag=tag)
+    except Exception as e:
+        log.exception("push_to_all_web_registered failed: %s", e)
+        return {"error": str(e), "requested": 0}

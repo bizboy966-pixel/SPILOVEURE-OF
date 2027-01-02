@@ -32,6 +32,8 @@ export default function TasksMoreScreen() {
   const bottomNavPadding = useBottomNavContentPadding();
   const router = useRouter();
   const { task: focusTaskId } = useLocalSearchParams<{ task?: string }>();
+  const scrollRef = useRef<ScrollView | null>(null);
+  const taskCardOffsets = useRef<Record<string, number>>({});
   const [focus, setFocus] = useState<{ available: boolean; message: string } | null>(null);
   const { features } = useFeatures();
   const { isPending } = useActivationGuard();
@@ -70,6 +72,17 @@ export default function TasksMoreScreen() {
     api.get<{ available: boolean; message: string }>(`/special-tasks/${focusTaskId}/availability`)
       .then(setFocus).catch(() => setFocus(null));
   }, [focusTaskId]);
+
+  useEffect(() => {
+    if (!focusTaskId || taskCardOffsets.current[focusTaskId] === undefined) return;
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollTo({
+        y: Math.max(taskCardOffsets.current[focusTaskId] - 24, 0),
+        animated: true,
+      });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [focusTaskId, tasks]);
 
   const openTaskLink = (t: any) => {
     if (typeof window !== "undefined") window.open(t.link, "_blank");
@@ -172,7 +185,7 @@ export default function TasksMoreScreen() {
         </SafeAreaView>
       </LinearGradient>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 760, alignSelf: "center" }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: 16, paddingBottom: bottomNavPadding, width: "100%", maxWidth: 760, alignSelf: "center" }}>
         {loading ? <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 24 }} testID="tasks-more-loading" /> : null}
 
         {focus ? (
@@ -194,7 +207,21 @@ export default function TasksMoreScreen() {
         {tasks.length > 0 ? (
           <>
             {[...tasks].sort((a, b) => Number(b.id === focusTaskId) - Number(a.id === focusTaskId)).map((t) => (
-              <View key={t.id} style={[styles.taskCard, t.id === focusTaskId && styles.taskFocused]} testID={`st-card-${t.id}`}>
+              <View
+                key={t.id}
+                onLayout={(event) => {
+                  const offset = event.nativeEvent.layout.y;
+                  taskCardOffsets.current[t.id] = offset;
+                  if (t.id === focusTaskId) {
+                    requestAnimationFrame(() => scrollRef.current?.scrollTo({
+                      y: Math.max(offset - 24, 0),
+                      animated: true,
+                    }));
+                  }
+                }}
+                style={[styles.taskCard, t.id === focusTaskId && styles.taskFocused]}
+                testID={`st-card-${t.id}`}
+              >
                 <View style={styles.taskIcon}>
                   <Ionicons name={ACTION_ICONS[t.action_type]} size={22} color="#fff" />
                 </View>

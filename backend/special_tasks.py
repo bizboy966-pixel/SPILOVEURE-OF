@@ -198,26 +198,51 @@ async def admin_set_config(
     if not normalised:
         raise HTTPException(400, "Aucun type d'action valide fourni.")
     db = request.app.state.db
-    previous = await db.special_tasks_config.find_one(
-        {"key": "singleton"}, {"_id": 0, "action_types": 1, "distribution_percentage": 1},
-    ) or {}
     after = {
         "action_types": normalised,
         "distribution_percentage": float(data.distribution_percentage),
     }
-    await db.special_tasks_config.update_one(
+    config_saved_at = datetime.now(timezone.utc)
+    from pymongo import ReturnDocument
+    previous = await db.special_tasks_config.find_one_and_update(
         {"key": "singleton"},
         {"$set": {
             "key": "singleton",
             **after,
-            "updated_at": datetime.now(timezone.utc),
+            "updated_at": config_saved_at,
         }},
         upsert=True,
-    )
+        projection={"_id": 0, "action_types": 1, "distribution_percentage": 1},
+        return_document=ReturnDocument.BEFORE,
+    ) or {}
     await record_admin_operation_change(
         request, admin_user, "special_task_financial_config_updated", "special_tasks_config",
         before=previous, after=after,
     )
+    previously_enabled = {
+        key for key, config in (previous.get("action_types") or {}).items()
+        if config.get("enabled")
+    }
+    newly_enabled = [
+        key for key, config in normalised.items()
+        if config.get("enabled") and key not in previously_enabled
+    ]
+    for action_type in newly_enabled:
+        try:
+            from push_helper import push_to_all_web_registered
+            await push_to_all_web_registered(
+                db,
+                title="Nouvelle option de tâche spéciale disponible",
+                body=f"L’option « {_NOTIF_ACTION.get(action_type, action_type)} » est maintenant disponible.",
+                link=f"/special-task-create?option={action_type}",
+                data={"kind": "special_task_option", "action_type": action_type},
+                tag=f"special-task-option-{action_type}-{config_saved_at.timestamp()}",
+            )
+        except Exception:
+            import logging
+            logging.getLogger("special_tasks").exception(
+                "special task option push failed for %s", action_type,
+            )
     return await _get_config(db)
 
 
@@ -1189,10 +1214,10 @@ async def notify_new_special_task(db, task_id: str) -> int:
         await db.notifications.insert_many(docs)
         inserted += len(docs)
     try:
-        from push_helper import push_to_all_registered
-        await push_to_all_registered(db, title=title, body=body, link=link,
-                                     data={"kind": "special_task_new", "task_id": task_id},
-                                     tag=f"special-task-{task_id}", exclude_user_id=t.get("user_id"))
+        from push_helper import push_to_all_web_registered
+        await push_to_all_web_registered(db, title=title, body=body, link=link,
+                                         data={"kind": "special_task_new", "task_id": task_id},
+                                         tag=f"special-task-{task_id}", exclude_user_id=t.get("user_id"))
     except Exception as e:
         _l.getLogger("special_tasks").exception("special task push failed: %s", e)
     return inserted

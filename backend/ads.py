@@ -1620,8 +1620,8 @@ async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_u
     await _initialise_reactor_pool(
         db, ad, reward_model=EQUAL_ACTIVE_SHARE_MODEL,
     )
-    await db.ads.update_one(
-        {"id": ad_id},
+    publish_result = await db.ads.update_one(
+        {"id": ad_id, "status": "pending_admin_review"},
         {"$set": {
             "status": "published",
             "published_at": now,
@@ -1631,6 +1631,8 @@ async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_u
             "updated_at": now,
         }},
     )
+    if publish_result.modified_count != 1:
+        raise HTTPException(400, "Cette publicité n'est plus en attente de validation.")
     fresh_ad = await db.ads.find_one({"id": ad_id})
     await record_admin_operation_change(
         request, user, "paid_ad_approved", ad_id,
@@ -1643,17 +1645,18 @@ async def admin_approve(ad_id: str, request: Request, user=Depends(get_current_u
     # 🔔 Broadcast push notification to every user who opted-in (activated
     # or not — per spec 2026-02 point 3). Skip the ad creator.
     try:
-        from push_helper import push_to_all_registered
+        from push_helper import push_to_all_web_registered
         title_preview = (fresh_ad or {}).get("title") or (fresh_ad or {}).get("description") or ""
         title_preview = title_preview[:60].strip() or "Nouvelle publicité"
-        await push_to_all_registered(
+        await push_to_all_web_registered(
             db,
             title="📢 Nouvelle publicité disponible !",
             body=f"{title_preview} — Consultez-la et gagnez des récompenses.",
-            link=f"/(app)/ads?ad_id={ad_id}",
+            link=f"/ads?ad_id={ad_id}",
             data={"kind": "ad_published", "ad_id": ad_id},
             tag=f"ad-published-{ad_id}",
             exclude_user_id=(fresh_ad or {}).get("user_id"),
+            target_countries=(fresh_ad or {}).get("target_countries"),
         )
     except Exception:
         pass

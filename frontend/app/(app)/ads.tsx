@@ -18,7 +18,7 @@ import {
 } from "react-native";
 import { KeyboardAvoidingView } from "@/src/components/KeyboardViews";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api, peek } from "../../src/api";
 import { useLiveRefresh } from "@/src/hooks/use-live-refresh";
@@ -73,6 +73,7 @@ type Ad = {
 function AdsScreenInner() {
   const { t } = useI18n();
   const router = useRouter();
+  const { ad_id: targetAdId } = useLocalSearchParams<{ ad_id?: string }>();
   const { user } = useAuth();
   const { isPending } = useActivationGuard();
   const [ads, setAds] = useState<Ad[]>(() => peek<{ items: Ad[] }>("/ads")?.items || []);
@@ -131,7 +132,22 @@ function AdsScreenInner() {
   const [commentPosting, setCommentPosting] = useState<Record<string, boolean>>({});
   const [commentError, setCommentError] = useState<Record<string, string>>({});
   const commentsScrollRef = useRef<ScrollView | null>(null);
+  const adsListRef = useRef<FlatList<Ad> | null>(null);
+  const handledAdTargetRef = useRef<string | null>(null);
+  const [focusedAdId, setFocusedAdId] = useState<string | null>(null);
   const expandedAd = ads.find((ad) => ad.id === expandedId) || null;
+
+  useEffect(() => {
+    if (!targetAdId || !ads.length || handledAdTargetRef.current === targetAdId) return;
+    const index = ads.findIndex((ad) => ad.id === targetAdId);
+    if (index < 0) return;
+    handledAdTargetRef.current = targetAdId;
+    setFocusedAdId(targetAdId);
+    const frame = requestAnimationFrame(() => {
+      adsListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.08 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [targetAdId, ads]);
 
   const onComment = async (adId: string) => {
     const text = (newComment[adId] || "").trim();
@@ -220,7 +236,11 @@ function AdsScreenInner() {
     const videoSrc = item.video_url && !item.video_url.startsWith("http") ? `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}${item.video_url}` : item.video_url;
     const coverSrc = item.cover_image_url.startsWith("http") ? item.cover_image_url : `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}${item.cover_image_url}`;
     return (
-      <View style={styles.card} testID={`ad-card-${item.id}`}>
+      <View
+        nativeID={`published-ad-${item.id}`}
+        style={[styles.card, item.id === focusedAdId && styles.adFocused]}
+        testID={`ad-card-${item.id}`}
+      >
         <View style={styles.cardHead}>
           <View style={styles.avatar}>
             <Ionicons name="person" size={16} color="#fff" />
@@ -320,10 +340,20 @@ function AdsScreenInner() {
         </View>
       ) : (
         <FlatList
+          ref={adsListRef}
           data={ads}
           keyExtractor={(a) => a.id}
           renderItem={renderAd}
           contentContainerStyle={{ padding: 12, paddingBottom: 40 }}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            adsListRef.current?.scrollToOffset({
+              offset: Math.max(0, averageItemLength * index),
+              animated: true,
+            });
+            setTimeout(() => {
+              adsListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.08 });
+            }, 250);
+          }}
           ListHeaderComponent={isPending ? (
             <View style={styles.pendingNotice} testID="ads-pending-no-reward">
               <Ionicons name="information-circle-outline" size={19} color={theme.colors.warning} />
@@ -549,6 +579,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: theme.colors.border,
     ...theme.shadow.card,
   },
+  adFocused: { borderColor: theme.colors.primary, borderWidth: 3, backgroundColor: theme.colors.primaryBg },
   cardHead: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10 },
   avatar: {
     width: 32, height: 32, borderRadius: 20,

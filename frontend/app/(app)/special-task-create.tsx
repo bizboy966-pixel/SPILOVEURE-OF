@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { theme } from "../../src/theme";
 import { api } from "../../src/api";
 import { useI18n } from "@/src/i18n";
@@ -38,6 +38,7 @@ const NETWORKS_GROUP = [
 
 function SpecialTaskCreateInner() {
   const router = useRouter();
+  const { option } = useLocalSearchParams<{ option?: string }>();
   const { t } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [cfg, setCfg] = useState<Record<string, Cfg>>({});
@@ -59,7 +60,17 @@ function SpecialTaskCreateInner() {
   const [cryptoPayEnabled, setCryptoPayEnabled] = useState<boolean>(true);
 
   useEffect(() => {
-    (async () => { try { const r = await api.get<any>("/special-tasks/config"); setCfg(r.action_types || {}); } catch {} })();
+    (async () => {
+      try {
+        const r = await api.get<any>("/special-tasks/config");
+        const nextCfg = r.action_types || {};
+        setCfg(nextCfg);
+        if (option && TYPE_LABELS[option as ActionType] && nextCfg[option]?.enabled) {
+          setActionType(option as ActionType);
+          setStep(2);
+        }
+      } catch {}
+    })();
     (async () => {
       try {
         const catalog = await api.get<any>("/payments/activation-catalog");

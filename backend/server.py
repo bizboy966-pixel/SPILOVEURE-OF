@@ -228,6 +228,7 @@ async def lifespan(app: FastAPI):
     # and permanently removes messages older than the admin-configured window.
     retention_task = None
     moneyfusion_payout_task = None
+    announcement_push_task = None
     try:
         from chat import start_retention_worker as _start_retention  # noqa: WPS433
         retention_task = asyncio.create_task(_start_retention(db))
@@ -263,6 +264,16 @@ async def lifespan(app: FastAPI):
         log.info("Special task watcher scheduled (20-sec interval)")
     except Exception as _st_e:
         log.warning("Special task watcher failed to start: %s", _st_e)
+    try:
+        from official_news_notifications import (
+            announcement_push_watcher,
+            initialize_announcement_push_notifications,
+        )
+        await initialize_announcement_push_notifications(db)
+        announcement_push_task = asyncio.create_task(announcement_push_watcher(db))
+        log.info("Official announcement push watcher scheduled")
+    except Exception as _announcement_push_error:
+        log.warning("Official announcement push watcher failed to start: %s", _announcement_push_error)
     from messenger_delivery import delivery_worker
     messenger_delivery_task = asyncio.create_task(delivery_worker(db))
     from messenger_files import file_retention_worker
@@ -270,6 +281,12 @@ async def lifespan(app: FastAPI):
     yield
     messenger_delivery_task.cancel()
     messenger_file_retention_task.cancel()
+    if announcement_push_task:
+        announcement_push_task.cancel()
+        try:
+            await announcement_push_task
+        except asyncio.CancelledError:
+            pass
     if moneyfusion_payout_task:
         moneyfusion_payout_task.cancel()
         try:
@@ -5832,6 +5849,12 @@ async def admin_create_announcement(data: AnnouncementIn, request: Request):
     doc["created_at"] = datetime.now(timezone.utc)
     await db.announcements.insert_one(doc)
     doc.pop("_id", None)
+    if doc.get("active", True):
+        try:
+            from official_news_notifications import notify_visible_announcement
+            await notify_visible_announcement(db, doc["id"])
+        except Exception:
+            log.exception("Could not notify users about announcement %s", doc["id"])
     return doc
 
 
@@ -5848,7 +5871,14 @@ async def admin_toggle_announcement(aid: str, request: Request):
     a = await db.announcements.find_one({"id": aid})
     if not a:
         raise HTTPException(404, "Introuvable.")
-    await db.announcements.update_one({"id": aid}, {"$set": {"active": not a.get("active", True)}})
+    becoming_visible = not a.get("active", True)
+    await db.announcements.update_one({"id": aid}, {"$set": {"active": becoming_visible}})
+    if becoming_visible:
+        try:
+            from official_news_notifications import notify_visible_announcement
+            await notify_visible_announcement(db, aid)
+        except Exception:
+            log.exception("Could not notify users about announcement %s", aid)
     return {"ok": True}
 
 
